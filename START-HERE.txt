@@ -1,0 +1,63 @@
+RELAY 0.5   /   AUTOMATIC DJ FOR DJAY ON MAC
+
+Relay plays a timed DJ set from one of your Apple Music playlists inside djay
+Pro. It picks the order (harmonic keys, tempo, energy shape, artist spacing),
+loads songs onto both decks and mixes them with djay's own free controls:
+long bass-swapped blends, loop build-ups into drops, rolls, echo and brake
+exits, cuts and djay's transition. It only ever controls djay. It never buys,
+starts trials, opens Automix, Sampler or Neural Mix, records, or uses the
+network. Switching away from djay stops Relay instantly.
+
+ONE-TIME SETUP
+  1  Done on this Mac (19 Dec 2026; confirmed by live check D4AD9AB1).
+     On another Mac, or if Relay ever loses access: System Settings →
+     Privacy & Security → Accessibility, select any old "Relay Decks 0.4.3"
+     and click –, then click + and add it from this folder and switch it on.
+     Builds are signed with a stable local identity, so the grant survives
+     rebuilds.
+  2  In djay: Two Decks layout, Apple Music → Playlists visible, keyboard
+     shortcuts on with the Default set.
+
+PLAY A SET
+  Run   bash Build-Relay-Mac.command      (builds if needed and opens Relay)
+  • Pause both decks and set a comfortable volume.
+  • Click Read djay, set the length, energy shape and mixing style, then
+    click a playlist and Start.
+  • Relay brings djay to the front. Watch the floating Relay panel or the
+    Relay window. Click any other app (or swipe to another space) to release
+    control; the current song keeps playing.
+
+MIXING STYLES
+  Relay maps every song's sections (intro, build-up, drop, break, outro) and
+  lands each transition on a section boundary: a new drop where the old song
+  breaks down, or exactly where its own drop would have been.
+  Auto          picks the move from both songs' structure, keys and tempo
+  Festival      drop swaps, double drops, switch-ups and loop builds, with
+                filter rises and rolls, slammed on the 1 (Martin Garrix)
+  Hypnotic      drum-layer and filter blends: the next song's hats come in
+                first, basses swap on the 1 (Boris Brejcha)
+  Live edits    roll-ins, switch-ups, loop builds, echo and brake exits
+                (Fred again..)
+  djay transition / Cut
+  Sync is on only while two songs overlap; afterwards each song glides back
+  to its own tempo. Quantize is switched on during a set and put back.
+
+LIVE CHECKS (optional, measured)
+  bash Check-Relay-Mac.command --autostart            3 songs, 2 handoffs
+  bash Check-Relay-Mac.command --autostart --extras   loops, EQ, FX, brake…
+  bash Check-Relay-Mac.command --autostart --set "Playlist" --minutes 6 --style auto
+  Keep hands off while a check runs. Reports: Checks/<run>/report.json
+  PASS = measured success · ASSISTED = Relay finished a slow djay fade ·
+  INCONCLUSIVE = missing evidence · FAILED / BLOCKED = see the report.
+
+FEATURE CHECKLIST
+  Open Relay-djay-Checklist.html: 110 djay features with their status on this
+  Mac and the run that proves each one. Add your own listening notes.
+
+GOOD TO KNOW
+  • djay on this Mac starts a song as soon as it is loaded; Relay pauses the
+    silent deck and returns it to the beginning.
+  • Songs gain BPM and key when djay analyses them on load; Relay learns them
+    and swaps in another song if a loaded one clashes in tempo.
+  • No automatic check can judge how the mix sounds. Listen and adjust the
+    style to taste.

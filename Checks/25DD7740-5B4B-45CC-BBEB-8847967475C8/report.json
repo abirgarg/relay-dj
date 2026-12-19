@@ -1,0 +1,359 @@
+{
+  "assisted": false,
+  "buildHash": "f5953a27203394e0e35d0d17a255ec8e94d710a9ef87a5f6fb911bfbd80a926d",
+  "clocks": [
+    {
+      "after": [
+        249,
+        307
+      ],
+      "before": [
+        250,
+        307
+      ],
+      "live": 1,
+      "moving": [
+        true,
+        false
+      ],
+      "playing": [
+        true,
+        false
+      ]
+    },
+    {
+      "after": [
+        157,
+        259
+      ],
+      "before": [
+        157,
+        261
+      ],
+      "live": 2,
+      "moving": [
+        false,
+        true
+      ],
+      "playing": [
+        false,
+        true
+      ]
+    },
+    {
+      "after": [
+        160,
+        170
+      ],
+      "before": [
+        162,
+        170
+      ],
+      "live": 1,
+      "moving": [
+        true,
+        false
+      ],
+      "playing": [
+        true,
+        false
+      ]
+    },
+    {
+      "after": [
+        62,
+        368
+      ],
+      "before": [
+        62,
+        369
+      ],
+      "live": 2,
+      "moving": [
+        false,
+        true
+      ],
+      "playing": [
+        false,
+        true
+      ]
+    },
+    {
+      "after": [
+        164,
+        312
+      ],
+      "before": [
+        166,
+        312
+      ],
+      "live": 1,
+      "moving": [
+        true,
+        false
+      ],
+      "playing": [
+        true,
+        false
+      ]
+    }
+  ],
+  "completed": true,
+  "djayVersion": "6.0.2",
+  "features": [
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "brake",
+      "deck": 1,
+      "outcome": "stopped"
+    },
+    {
+      "control": "echo",
+      "deck": 2,
+      "outcome": "on"
+    },
+    {
+      "control": "echo",
+      "deck": 2,
+      "outcome": "restored"
+    }
+  ],
+  "finalPaused": true,
+  "handoffs": [
+    {
+      "barsToKey": 4,
+      "bpm": [
+        134,
+        134
+      ],
+      "from": 1,
+      "harmony": "Key clash",
+      "incomingPlaying": true,
+      "key": [
+        "Bb",
+        "Db"
+      ],
+      "move": "rollCut",
+      "outgoingPaused": true,
+      "outgoingSection": "Buildup",
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 17.053797875,
+      "tempo": "Tempo \u22126.0%",
+      "to": 2
+    },
+    {
+      "barsToKey": 0,
+      "bpm": [
+        134,
+        134
+      ],
+      "from": 2,
+      "harmony": "Energy boost +2",
+      "incomingPlaying": true,
+      "key": [
+        "Db",
+        "Eb"
+      ],
+      "move": "cut",
+      "outgoingPaused": true,
+      "outgoingSection": "Chorus",
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 19.052681667,
+      "tempo": "Tempo +4.8%",
+      "to": 1
+    },
+    {
+      "barsToKey": 2,
+      "bpm": [
+        134,
+        134
+      ],
+      "from": 1,
+      "harmony": "Harmonic +1",
+      "incomingPlaying": true,
+      "key": [
+        "Eb",
+        "Bb"
+      ],
+      "move": "brakeCut",
+      "outgoingPaused": true,
+      "outgoingSection": "Buildup",
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 21.942364709,
+      "tempo": "Tempo +6.1%",
+      "to": 2
+    },
+    {
+      "barsToKey": 3,
+      "bpm": [
+        134,
+        134
+      ],
+      "from": 2,
+      "harmony": "Same key",
+      "incomingPlaying": true,
+      "key": [
+        "Bb",
+        "Bb"
+      ],
+      "move": "echoCut",
+      "outgoingPaused": true,
+      "outgoingSection": "Drop",
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 18.107813209,
+      "tempo": "Tempo \u221212.1%",
+      "to": 1
+    }
+  ],
+  "history": [
+    "   4.9  Connecting to djay\u2026",
+    "  11.2  \u2328\ufe0e Load deck 1",
+    "  15.6  Deck 1 paused",
+    "  15.9  djay started deck 1 on load \u00b7 Relay paused it and returned to the start",
+    "  16.2  \u2328\ufe0e Load deck 2",
+    "  18.2  Deck 2 paused",
+    "  18.5  djay started deck 2 on load \u00b7 Relay paused it and returned to the start",
+    "  21.7  \u2328\ufe0e Crossfader left",
+    "  21.8  Deck 1 playing",
+    "  23.1  Set started on deck 1",
+    "  99.1  Roll and cut \u00b7 deck 1 \u2192 2 \u00b7 Key clash \u00b7 Tempo \u22126.0%",
+    "  99.1  \u2328\ufe0e Deck 2 beat jump forward",
+    "  99.7  Incoming deck cued at its Chorus",
+    "  99.7  \u25b8 Sync",
+    "  99.9  Lining up the drop with the end of this section (4 bars)",
+    " 111.4  \u25b8 Roll",
+    " 111.4  \u2328\ufe0e Deck 1 roll 1/2 held",
+    " 113.2  \u25b8 Roll",
+    " 113.2  \u2328\ufe0e Deck 1 roll 1/4 held",
+    " 114.1  \u25b8 Roll",
+    " 114.1  \u2328\ufe0e Deck 1 roll 1/8 held",
+    " 115.0  \u25b8 Drop",
+    " 115.1  Deck 2 playing",
+    " 115.1  \u2328\ufe0e Crossfader right",
+    " 115.4  \u25b8 Stop outgoing",
+    " 115.5  Deck 1 paused",
+    " 116.8  Roll and cut done \u00b7 deck 2 playing, deck 1 paused",
+    " 117.0  \u2328\ufe0e Load deck 1",
+    " 119.5  Deck 1 paused",
+    " 119.9  djay started deck 1 on load \u00b7 Relay paused it and returned to the start",
+    " 182.9  Phrase cut \u00b7 deck 2 \u2192 1 \u00b7 Energy boost +2 \u00b7 Tempo +4.8%",
+    " 182.9  \u2328\ufe0e Deck 1 beat jump forward",
+    " 183.5  Incoming deck cued at its Chorus",
+    " 183.5  \u25b8 Sync",
+    " 183.7  Waiting for the next section of deck 2",
+    " 200.8  \u25b8 Drop",
+    " 200.8  Deck 1 playing",
+    " 200.8  \u2328\ufe0e Crossfader left",
+    " 201.2  \u25b8 Stop outgoing",
+    " 201.3  Deck 2 paused",
+    " 202.6  Phrase cut done \u00b7 deck 1 playing, deck 2 paused",
+    " 202.8  \u2328\ufe0e Load deck 2",
+    " 205.6  Deck 2 paused",
+    " 205.9  djay started deck 2 on load \u00b7 Relay paused it and returned to the start",
+    " 280.4  Brake and drop \u00b7 deck 1 \u2192 2 \u00b7 Harmonic +1 \u00b7 Tempo +6.1%",
+    " 280.4  \u2328\ufe0e Deck 2 beat jump forward",
+    " 281.4  Incoming deck cued at its Chorus",
+    " 281.4  Lining up the drop with the end of this section (2 bars)",
+    " 298.0  \u25b8 Brake",
+    " 298.0  \u2328\ufe0e Deck 1 brake",
+    " 301.6  \u25b8 Drop",
+    " 301.7  Deck 2 playing",
+    " 301.7  \u2328\ufe0e Crossfader right",
+    " 302.1  \u25b8 Stop outgoing",
+    " 303.4  Brake and drop done \u00b7 deck 2 playing, deck 1 paused",
+    " 303.6  \u2328\ufe0e Load deck 1",
+    " 307.9  Deck 1 paused",
+    " 308.2  djay started deck 1 on load \u00b7 Relay paused it and returned to the start",
+    " 345.0  Echo out \u00b7 deck 2 \u2192 1 \u00b7 Same key \u00b7 Tempo \u221212.1%",
+    " 345.0  \u2328\ufe0e Deck 1 beat jump forward",
+    " 345.7  Incoming deck cued at its Chorus",
+    " 345.7  Lining up the drop with the end of this section (3 bars)",
+    " 356.1  \u25b8 Echo on",
+    " 356.1  \u2328\ufe0e Deck 2 FX 1",
+    " 361.4  \u25b8 Drop",
+    " 361.5  Deck 1 playing",
+    " 361.5  \u2328\ufe0e Crossfader left",
+    " 361.9  \u25b8 Stop outgoing",
+    " 362.0  Deck 2 paused",
+    " 362.3  \u25b8 Echo off",
+    " 362.3  \u2328\ufe0e Deck 2 FX 1",
+    " 363.8  Echo out done \u00b7 deck 1 playing, deck 2 paused",
+    " 363.9  Set complete \u00b7 4 transitions. The last song keeps playing."
+  ],
+  "keysSent": 30,
+  "kind": "set",
+  "loads": [
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 1,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 2,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 1,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 2,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 1,
+      "paused": true,
+      "titleMatched": true
+    }
+  ],
+  "macOS": "Version 27.2 (Build 26B123)",
+  "result": "PASS",
+  "version": "0.5.0"
+}

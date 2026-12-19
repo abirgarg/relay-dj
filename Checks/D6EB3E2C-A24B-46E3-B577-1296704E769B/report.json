@@ -1,0 +1,429 @@
+{
+  "assisted" : false,
+  "buildHash" : "28d801eb513017a3d10c5abd6606edd5daac0f704d73de92ed6b473a8813b0f7",
+  "clocks" : [
+    {
+      "after" : [
+        335,
+        130
+      ],
+      "before" : [
+        337,
+        130
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        217,
+        150
+      ],
+      "before" : [
+        217,
+        151
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    },
+    {
+      "after" : [
+        165,
+        74
+      ],
+      "before" : [
+        167,
+        74
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        77,
+        59
+      ],
+      "before" : [
+        77,
+        60
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    }
+  ],
+  "completed" : true,
+  "djayVersion" : "6.0.2",
+  "features" : [
+    {
+      "control" : "sections",
+      "deck" : 1,
+      "outcome" : "11"
+    },
+    {
+      "control" : "quantize",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "quantize",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "sections",
+      "deck" : 2,
+      "outcome" : "10"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "filter",
+      "deck" : 1,
+      "outcome" : "moved"
+    },
+    {
+      "control" : "roll",
+      "deck" : 1,
+      "outcome" : "held"
+    },
+    {
+      "control" : "roll",
+      "deck" : 1,
+      "outcome" : "held"
+    },
+    {
+      "control" : "filter",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sections",
+      "deck" : 1,
+      "outcome" : "10"
+    },
+    {
+      "control" : "glide",
+      "deck" : 2,
+      "outcome" : "own tempo"
+    },
+    {
+      "control" : "roll",
+      "deck" : 2,
+      "outcome" : "held"
+    },
+    {
+      "control" : "roll",
+      "deck" : 2,
+      "outcome" : "held"
+    },
+    {
+      "control" : "roll",
+      "deck" : 2,
+      "outcome" : "held"
+    },
+    {
+      "control" : "sections",
+      "deck" : 2,
+      "outcome" : "10"
+    },
+    {
+      "control" : "loop4",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loop2",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loop1",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loopHalf",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loopExit",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "quantize",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "quantize",
+      "deck" : 2,
+      "outcome" : "restored"
+    }
+  ],
+  "finalPaused" : true,
+  "handoffs" : [
+    {
+      "bpm" : [
+        121,
+        123
+      ],
+      "entry" : "Chorus",
+      "exit" : "Buildup → Drop",
+      "from" : 1,
+      "gridCorrections" : 0,
+      "gridMovedMs" : 0,
+      "harmony" : "Harmonic −1",
+      "incomingPlaying" : true,
+      "key" : [
+        "C",
+        "F"
+      ],
+      "lead" : 0,
+      "move" : "switchUp",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Buildup",
+      "paths" : [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds" : 14.561965292,
+      "slamMs" : -27,
+      "tempo" : "Tempo +1.7%",
+      "timing" : "grid",
+      "to" : 2
+    },
+    {
+      "bpm" : [
+        123,
+        123.40000000000001
+      ],
+      "entry" : "Chorus",
+      "exit" : "Instrumental → Instrumental",
+      "from" : 2,
+      "gridCorrections" : 0,
+      "gridMovedMs" : 0,
+      "harmony" : "Harmonic −1",
+      "incomingPlaying" : true,
+      "key" : [
+        "F",
+        "Bb"
+      ],
+      "lead" : 0,
+      "move" : "rollCut",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Instrumental",
+      "paths" : [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds" : 9.9122795420000003,
+      "slamMs" : -28,
+      "tempo" : "Tempo −15.4%",
+      "timing" : "grid",
+      "to" : 1
+    },
+    {
+      "bpm" : [
+        123.40000000000001,
+        132
+      ],
+      "entry" : "Chorus",
+      "exit" : "Instrumental → Bridge",
+      "from" : 1,
+      "gridCorrections" : 0,
+      "gridMovedMs" : 0,
+      "harmony" : "Harmonic −1",
+      "incomingPlaying" : true,
+      "key" : [
+        "Bb",
+        "Eb"
+      ],
+      "lead" : 0,
+      "move" : "loopBuild",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Instrumental",
+      "paths" : [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds" : 13.170211709,
+      "slamMs" : -28,
+      "tempo" : "Tempo +7.0%",
+      "timing" : "grid",
+      "to" : 2
+    }
+  ],
+  "history" : [
+    "   1.6  Connecting to djay…",
+    "   9.4  Read 82 songs in 9 s",
+    "   9.7  ⌨︎ Load deck 1",
+    "  12.0  Deck 1 paused",
+    "  12.3  djay started deck 1 on load · Relay paused it and returned to the start",
+    "  23.1  ⌨︎ Deck 1 beat jump forward",
+    "  28.1  Deck 1 sections · Intro 16 · Intro 8 · Groove 18 · Buildup 18 · Drop 25 · Break 6 · Breakdown 6 · Buildup 33 · Drop 17 · Outro 17",
+    "  28.7  ⌨︎ Deck 1 beat jump forward",
+    "  29.0  Deck 1 cued at its Intro",
+    "  29.0  ⌨︎ Crossfader left",
+    "  29.1  Deck 1 playing",
+    "  30.4  Set started on deck 1",
+    "  30.6  ⌨︎ Load deck 2",
+    "  32.5  Deck 2 paused",
+    "  32.9  djay started deck 2 on load · Relay paused it and returned to the start",
+    "  43.6  ⌨︎ Deck 2 beat jump forward",
+    "  49.3  Deck 2 sections · Chorus 4 · Verse 16 · Chorus 16 · Break 4 · Instrumental 4 · Instrumental 16 · Instrumental 16 · Chorus 12 · Outro 8",
+    "  49.3  Next: Switch-up on Buildup → Drop · incoming from its Chorus",
+    "  49.6  ⌨︎ Deck 2 beat jump forward",
+    "  53.2  Deck 2 cued at its Chorus",
+    " 136.2  Switch-up · deck 1 → 2 · Harmonic −1 · Tempo +1.7%",
+    " 136.2  Key moment: Buildup → Drop on deck 1",
+    " 140.1  ▸ Sync",
+    " 140.4  ▸ Filter rise",
+    " 146.0  ▸ Roll 1\/2",
+    " 146.0  ⌨︎ Deck 1 roll 1\/2 held",
+    " 147.0  ▸ Roll 1\/4",
+    " 147.0  ⌨︎ Deck 1 roll 1\/4 held",
+    " 147.9  ▸ Start incoming",
+    " 148.0  ▸ Drop · crossfader slam",
+    " 148.0  ⌨︎ Crossfader right",
+    " 148.1  Deck 2 playing",
+    " 148.5  ▸ Stop outgoing",
+    " 148.6  Deck 1 paused",
+    " 149.0  ▸ Filter neutral",
+    " 150.8  Timed on the bar grid",
+    " 150.8  Switch-up done · deck 2 playing, deck 1 paused",
+    " 150.8  Deck 2 glides back to its own tempo (+1.6 %)",
+    " 151.0  ⌨︎ Load deck 1",
+    " 153.4  Deck 1 paused",
+    " 153.7  djay started deck 1 on load · Relay paused it and returned to the start",
+    " 164.5  ⌨︎ Deck 1 beat jump forward",
+    " 175.7  Deck 1 sections · Verse 16 · Chorus 16 · Verse 16 · Chorus 12 · Instrumental 8 · Bridge 8 · Chorus 12 · Outro 7 · Outro 6",
+    " 175.7  Next: Roll into drop on Instrumental → Instrumental · incoming from its Chorus",
+    " 176.0  ⌨︎ Deck 1 beat jump forward",
+    " 179.4  Deck 1 cued at its Chorus",
+    " 180.3  ⌨︎ Deck 2 tempo +",
+    " 198.5  Deck 2 is back at its own tempo",
+    " 219.0  Roll into drop · deck 2 → 1 · Harmonic −1 · Tempo −15.4%",
+    " 219.0  Key moment: Instrumental → Instrumental on deck 2",
+    " 222.8  ▸ Roll 1\/2",
+    " 222.8  ⌨︎ Deck 2 roll 1\/2 held",
+    " 224.8  ▸ Roll 1\/4",
+    " 224.8  ⌨︎ Deck 2 roll 1\/4 held",
+    " 225.7  ▸ Roll 1\/8",
+    " 225.7  ⌨︎ Deck 2 roll 1\/8 held",
+    " 226.6  ▸ Start incoming",
+    " 226.8  ▸ Drop · crossfader slam",
+    " 226.8  ⌨︎ Crossfader left",
+    " 226.8  Deck 1 playing",
+    " 227.2  ▸ Stop outgoing",
+    " 227.3  Deck 2 paused",
+    " 228.9  Timed on the bar grid",
+    " 228.9  Roll into drop done · deck 1 playing, deck 2 paused",
+    " 229.1  ⌨︎ Load deck 2",
+    " 231.4  Deck 2 paused",
+    " 231.8  djay started deck 2 on load · Relay paused it and returned to the start",
+    " 242.5  ⌨︎ Deck 2 beat jump forward",
+    " 248.3  Deck 2 sections · Groove 8 · Chorus 8 · Post-Chorus 8 · Break 8 · Verse 8 · Buildup 8 · Chorus 16 · Post-Chorus 8 · Outro 8",
+    " 248.3  Next: Loop build into drop on Instrumental → Bridge · incoming from its Chorus",
+    " 248.7  ⌨︎ Deck 2 beat jump forward",
+    " 253.3  Deck 2 cued at its Chorus",
+    " 313.5  Loop build into drop · deck 1 → 2 · Harmonic −1 · Tempo +7.0%",
+    " 313.5  Key moment: Instrumental → Bridge on deck 1",
+    " 316.9  ▸ Loop 4",
+    " 321.0  ▸ Loop ÷2",
+    " 324.7  ▸ Start incoming",
+    " 324.8  ▸ Drop · crossfader slam",
+    " 324.8  ⌨︎ Crossfader right",
+    " 324.8  Deck 2 playing",
+    " 325.0  ▸ Loop off",
+    " 325.3  ▸ Stop outgoing",
+    " 325.3  Deck 1 paused",
+    " 326.6  Timed on the bar grid",
+    " 326.6  Loop build into drop done · deck 2 playing, deck 1 paused",
+    " 327.0  Set complete · 3 transitions. The last song keeps playing."
+  ],
+  "keysSent" : 95,
+  "kind" : "set",
+  "loads" : [
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    }
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "PASS",
+  "syncAfter" : [
+    false,
+    false
+  ],
+  "syncBefore" : [
+    false,
+    false
+  ],
+  "syncKept" : [
+
+  ],
+  "version" : "0.5.0"
+}

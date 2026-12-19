@@ -1,0 +1,346 @@
+{
+  "assisted": false,
+  "buildHash": "28fa1647d2754fc3ddb81a8e6b32213149f0cc16c40ae06b9bf9ba7ae83669af",
+  "clocks": [
+    {
+      "after": [
+        259,
+        241
+      ],
+      "before": [
+        260,
+        241
+      ],
+      "live": 1,
+      "moving": [
+        true,
+        false
+      ],
+      "playing": [
+        true,
+        false
+      ]
+    },
+    {
+      "after": [
+        168,
+        240
+      ],
+      "before": [
+        168,
+        241
+      ],
+      "live": 2,
+      "moving": [
+        false,
+        true
+      ],
+      "playing": [
+        false,
+        true
+      ]
+    },
+    {
+      "after": [
+        263,
+        158
+      ],
+      "before": [
+        264,
+        158
+      ],
+      "live": 1,
+      "moving": [
+        true,
+        false
+      ],
+      "playing": [
+        true,
+        false
+      ]
+    },
+    {
+      "after": [
+        244,
+        108
+      ],
+      "before": [
+        244,
+        109
+      ],
+      "live": 2,
+      "moving": [
+        false,
+        true
+      ],
+      "playing": [
+        false,
+        true
+      ]
+    },
+    {
+      "after": [
+        235,
+        70
+      ],
+      "before": [
+        237,
+        70
+      ],
+      "live": 1,
+      "moving": [
+        true,
+        false
+      ],
+      "playing": [
+        true,
+        false
+      ]
+    }
+  ],
+  "completed": false,
+  "djayVersion": "6.0.2",
+  "failure": "released",
+  "features": [
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 2,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 2,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 2,
+      "outcome": "held"
+    },
+    {
+      "control": "loop4",
+      "deck": 2,
+      "outcome": "on"
+    },
+    {
+      "control": "loop2",
+      "deck": 2,
+      "outcome": "on"
+    },
+    {
+      "control": "loop1",
+      "deck": 2,
+      "outcome": "on"
+    },
+    {
+      "control": "loopHalf",
+      "deck": 2,
+      "outcome": "on"
+    },
+    {
+      "control": "loopExit",
+      "deck": 2,
+      "outcome": "restored"
+    }
+  ],
+  "finalPaused": false,
+  "handoffs": [
+    {
+      "from": 1,
+      "incomingPlaying": true,
+      "move": "rollCut",
+      "outgoingPaused": true,
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 10.360284292,
+      "to": 2
+    },
+    {
+      "from": 2,
+      "incomingPlaying": true,
+      "move": "rollCut",
+      "outgoingPaused": true,
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 10.355065249999999,
+      "to": 1
+    },
+    {
+      "from": 1,
+      "incomingPlaying": true,
+      "move": "cut",
+      "outgoingPaused": true,
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 5.636942709,
+      "to": 2
+    },
+    {
+      "from": 2,
+      "incomingPlaying": true,
+      "move": "buildDrop",
+      "outgoingPaused": true,
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 20.821396875,
+      "to": 1
+    }
+  ],
+  "history": [
+    "   1.8  Connecting to djay\u2026",
+    "   7.8  \u2328\ufe0e Load deck 1",
+    "  12.9  Deck 1 paused",
+    "  13.3  djay started deck 1 on load \u00b7 Relay paused it and returned to the start",
+    "  13.5  \u2328\ufe0e Load deck 2",
+    "  16.7  Deck 2 paused",
+    "  17.0  djay started deck 2 on load \u00b7 Relay paused it and returned to the start",
+    "  17.1  \u2328\ufe0e Crossfader left",
+    "  17.2  Deck 1 playing",
+    "  18.5  Set started on deck 1",
+    "  98.8  Roll and cut \u00b7 deck 1 \u2192 2",
+    "  98.8  \u2328\ufe0e Deck 2 beat jump forward",
+    " 106.3  \u25b8 Roll",
+    " 106.3  \u2328\ufe0e Deck 1 roll 1/2 held",
+    " 108.1  \u25b8 Roll",
+    " 108.1  \u2328\ufe0e Deck 1 roll 1/4 held",
+    " 108.9  \u25b8 Roll",
+    " 108.9  \u2328\ufe0e Deck 1 roll 1/8 held",
+    " 109.8  \u25b8 Drop",
+    " 109.9  Deck 2 playing",
+    " 109.9  \u2328\ufe0e Crossfader right",
+    " 110.2  \u25b8 Stop outgoing",
+    " 110.3  Deck 1 paused",
+    " 111.6  Roll and cut done \u00b7 deck 2 playing, deck 1 paused",
+    " 111.8  \u2328\ufe0e Load deck 1",
+    " 117.8  Deck 1 paused",
+    " 118.2  djay started deck 1 on load \u00b7 Relay paused it and returned to the start",
+    " 172.1  Roll and cut \u00b7 deck 2 \u2192 1",
+    " 172.1  \u2328\ufe0e Deck 1 beat jump forward",
+    " 172.8  Incoming deck cued at its Chorus",
+    " 179.1  \u25b8 Roll",
+    " 179.1  \u2328\ufe0e Deck 2 roll 1/2 held",
+    " 180.9  \u25b8 Roll",
+    " 180.9  \u2328\ufe0e Deck 2 roll 1/4 held",
+    " 181.8  \u25b8 Roll",
+    " 181.8  \u2328\ufe0e Deck 2 roll 1/8 held",
+    " 182.6  \u25b8 Drop",
+    " 182.7  Deck 1 playing",
+    " 182.7  \u2328\ufe0e Crossfader left",
+    " 183.0  \u25b8 Stop outgoing",
+    " 183.1  Deck 2 paused",
+    " 184.4  Roll and cut done \u00b7 deck 1 playing, deck 2 paused",
+    " 184.6  \u2328\ufe0e Load deck 2",
+    " 188.8  Deck 2 paused",
+    " 189.1  djay started deck 2 on load \u00b7 Relay paused it and returned to the start",
+    " 201.2  Phrase cut \u00b7 deck 1 \u2192 2",
+    " 201.2  \u2328\ufe0e Deck 2 beat jump forward",
+    " 201.8  Incoming deck cued at its Drop",
+    " 207.5  \u25b8 Drop",
+    " 207.6  Deck 2 playing",
+    " 207.7  \u2328\ufe0e Crossfader right",
+    " 208.4  \u25b8 Stop outgoing",
+    " 208.5  Deck 1 paused",
+    " 209.7  Phrase cut done \u00b7 deck 2 playing, deck 1 paused",
+    " 209.9  \u2328\ufe0e Load deck 1",
+    " 212.0  Deck 1 paused",
+    " 212.3  djay started deck 1 on load \u00b7 Relay paused it and returned to the start",
+    " 236.8  Loop build into drop \u00b7 deck 2 \u2192 1",
+    " 236.8  \u2328\ufe0e Deck 1 beat jump forward",
+    " 237.2  Incoming deck cued at its Chorus",
+    " 239.5  \u25b8 Sync",
+    " 242.9  \u25b8 Loop 4",
+    " 249.8  \u25b8 Loop \u00f72",
+    " 256.6  \u25b8 Drop",
+    " 256.7  Deck 1 playing",
+    " 256.7  \u2328\ufe0e Crossfader left",
+    " 256.8  \u25b8 Loop off",
+    " 257.0  \u25b8 Stop outgoing",
+    " 257.1  Deck 2 paused",
+    " 258.6  Loop build into drop done \u00b7 deck 1 playing, deck 2 paused",
+    " 258.8  \u2328\ufe0e Load deck 2",
+    " 261.5  Deck 2 paused",
+    " 261.8  djay started deck 2 on load \u00b7 Relay paused it and returned to the start",
+    " 272.2  Released: Relay Decks 0.4.3 became the front app",
+    " 272.2  Control released. Music may still be playing in djay."
+  ],
+  "keysSent": 31,
+  "kind": "set",
+  "loads": [
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 1,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 2,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 1,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 2,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 1,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 2,
+      "paused": true,
+      "titleMatched": true
+    }
+  ],
+  "macOS": "Version 27.2 (Build 26B123)",
+  "result": "FAILED",
+  "version": "0.5.0"
+}

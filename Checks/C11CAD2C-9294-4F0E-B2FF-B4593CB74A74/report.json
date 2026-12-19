@@ -1,0 +1,134 @@
+{
+  "assisted" : false,
+  "buildHash" : "541a51235583f3b5f1e571e3f7e40a43c47efeeef40e4b5a57d53004428f81ce",
+  "clocks" : [
+    {
+      "after" : [
+        455,
+        251
+      ],
+      "before" : [
+        456,
+        251
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    }
+  ],
+  "completed" : false,
+  "djayVersion" : "6.0.2",
+  "failure" : "released",
+  "features" : [
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "filter",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "loop build 4 → 2 → 1",
+      "deck" : 1,
+      "outcome" : "failed"
+    },
+    {
+      "control" : "echo",
+      "deck" : 1,
+      "outcome" : "failed"
+    },
+    {
+      "control" : "beat jump",
+      "deck" : 1,
+      "outcome" : "failed"
+    },
+    {
+      "control" : "loop roll",
+      "deck" : 1,
+      "outcome" : "failed"
+    },
+    {
+      "control" : "bass-swap blend",
+      "deck" : 1,
+      "outcome" : "failed"
+    },
+    {
+      "control" : "brake stop",
+      "deck" : 1,
+      "outcome" : "failed"
+    }
+  ],
+  "finalPaused" : false,
+  "handoffs" : [
+
+  ],
+  "history" : [
+    "   4.8  Connecting to djay…",
+    "   7.5  ⌨︎ Load deck 1",
+    "  11.4  Deck 1 paused",
+    "  11.8  djay started deck 1 on load · Relay paused it and returned to the start",
+    "  12.0  ⌨︎ Load deck 2",
+    "  15.3  Deck 2 paused",
+    "  15.7  djay started deck 2 on load · Relay paused it and returned to the start",
+    "  15.7  ⌨︎ Crossfader left",
+    "  15.8  Deck 1 playing",
+    "  17.7  ✓ sync",
+    "  17.7  ⌨︎ Deck 1 low kill",
+    "  19.5  ✓ bass kill",
+    "  21.1  ✓ filter sweep",
+    "  25.1  ✗ loop build 4 → 2 → 1 · Control released. djay is no longer the front app.",
+    "  25.1  ✗ echo · Control released. djay is no longer the front app.",
+    "  25.1  ✗ beat jump · Control released. djay is no longer the front app.",
+    "  25.1  ✗ loop roll · Control released. djay is no longer the front app.",
+    "  25.2  Bass-swap blend · deck 1 → 2",
+    "  25.2  Released: Terminal became the front app",
+    "  25.2  ✗ bass-swap blend · The operation couldn’t be completed. (Swift.CancellationError error 1.)",
+    "  25.2  ✗ brake stop · The operation couldn’t be completed. (Swift.CancellationError error 1.)",
+    "  25.2  Control released. Music may still be playing in djay."
+  ],
+  "keysSent" : 5,
+  "kind" : "extras",
+  "loads" : [
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    }
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "FAILED",
+  "version" : "0.5.0"
+}

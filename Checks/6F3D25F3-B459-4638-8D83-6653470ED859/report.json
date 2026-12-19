@@ -1,0 +1,484 @@
+{
+  "assisted" : false,
+  "buildHash" : "66415e992951c7781dd581595f69847cd8c51c1318d2196e66b71a4548883575",
+  "clocks" : [
+    {
+      "after" : [
+        207,
+        142
+      ],
+      "before" : [
+        208,
+        142
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        78,
+        77
+      ],
+      "before" : [
+        78,
+        78
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    },
+    {
+      "after" : [
+        239,
+        48
+      ],
+      "before" : [
+        240,
+        48
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        101,
+        86
+      ],
+      "before" : [
+        101,
+        87
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    }
+  ],
+  "completed" : true,
+  "djayVersion" : "6.0.2",
+  "features" : [
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "loop4",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loop2",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loop1",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loopHalf",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loopExit",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sync",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "kept while playing"
+    }
+  ],
+  "finalPaused" : true,
+  "handoffs" : [
+    {
+      "barsToKey" : 0,
+      "bpm" : [
+        122,
+        125
+      ],
+      "from" : 1,
+      "harmony" : "Harmonic +1",
+      "incomingPlaying" : true,
+      "key" : [
+        "Db",
+        "Ab"
+      ],
+      "move" : "longBlend",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Groove",
+      "paths" : [
+        [
+          0,
+          0.02,
+          0.040000000000000001,
+          0.059999999999999998,
+          0.080000000000000002,
+          0.10000000000000001,
+          0.12,
+          0.14000000000000001,
+          0.16,
+          0.17999999999999999,
+          0.20000000000000001,
+          0.22,
+          0.23999999999999999,
+          0.26000000000000001,
+          0.28000000000000003,
+          0.29999999999999999,
+          0.32000000000000001,
+          0.34000000000000002,
+          0.35999999999999999,
+          0.38,
+          0.40000000000000002,
+          0.41999999999999998,
+          0.44,
+          0.46000000000000002,
+          0.47999999999999998,
+          0.5
+        ],
+        [
+          0.5,
+          0.52000000000000002,
+          0.54000000000000004,
+          0.56000000000000005,
+          0.57999999999999996,
+          0.59999999999999998,
+          0.62,
+          0.64000000000000001,
+          0.66000000000000003,
+          0.68000000000000005,
+          0.69999999999999996,
+          0.71999999999999997,
+          0.73999999999999999,
+          0.76000000000000001,
+          0.78000000000000003,
+          0.80000000000000004,
+          0.81999999999999995,
+          0.83999999999999997,
+          0.85999999999999999,
+          0.88,
+          0.90000000000000002,
+          0.92000000000000004,
+          0.93999999999999995,
+          0.95999999999999996,
+          0.97999999999999998,
+          1
+        ]
+      ],
+      "seconds" : 77.299377582999995,
+      "tempo" : "Tempo +2.5%",
+      "to" : 2
+    },
+    {
+      "barsToKey" : 8,
+      "bpm" : [
+        122,
+        122
+      ],
+      "from" : 2,
+      "harmony" : "Harmonic +1",
+      "incomingPlaying" : true,
+      "key" : [
+        "Ab",
+        "Eb"
+      ],
+      "move" : "buildDrop",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Verse",
+      "paths" : [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds" : 26.648346875000001,
+      "tempo" : "Tempo −2.4%",
+      "to" : 1
+    },
+    {
+      "barsToKey" : 0,
+      "bpm" : [
+        122,
+        125
+      ],
+      "from" : 1,
+      "harmony" : "Harmonic +1",
+      "incomingPlaying" : true,
+      "key" : [
+        "Eb",
+        "Bb"
+      ],
+      "move" : "longBlend",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Groove",
+      "paths" : [
+        [
+          0,
+          0.02,
+          0.040000000000000001,
+          0.059999999999999998,
+          0.080000000000000002,
+          0.10000000000000001,
+          0.12,
+          0.14000000000000001,
+          0.16,
+          0.17999999999999999,
+          0.20000000000000001,
+          0.22,
+          0.23999999999999999,
+          0.26000000000000001,
+          0.28000000000000003,
+          0.29999999999999999,
+          0.32000000000000001,
+          0.34000000000000002,
+          0.35999999999999999,
+          0.38,
+          0.40000000000000002,
+          0.41999999999999998,
+          0.44,
+          0.46000000000000002,
+          0.47999999999999998,
+          0.5
+        ],
+        [
+          0.5,
+          0.52000000000000002,
+          0.54000000000000004,
+          0.56000000000000005,
+          0.57999999999999996,
+          0.59999999999999998,
+          0.62,
+          0.64000000000000001,
+          0.66000000000000003,
+          0.68000000000000005,
+          0.69999999999999996,
+          0.71999999999999997,
+          0.73999999999999999,
+          0.76000000000000001,
+          0.78000000000000003,
+          0.80000000000000004,
+          0.81999999999999995,
+          0.83999999999999997,
+          0.85999999999999999,
+          0.88,
+          0.90000000000000002,
+          0.92000000000000004,
+          0.93999999999999995,
+          0.95999999999999996,
+          0.97999999999999998,
+          1
+        ]
+      ],
+      "seconds" : 87.237998000000005,
+      "tempo" : "Tempo +2.5%",
+      "to" : 2
+    }
+  ],
+  "history" : [
+    "   1.8  Connecting to djay…",
+    "  12.5  ⌨︎ Load deck 1",
+    "  15.7  Deck 1 paused",
+    "  16.0  djay started deck 1 on load · Relay paused it and returned to the start",
+    "  16.2  ⌨︎ Load deck 2",
+    "  18.8  Deck 2 paused",
+    "  19.2  djay started deck 2 on load · Relay paused it and returned to the start",
+    "  19.2  ⌨︎ Crossfader left",
+    "  19.3  Deck 1 playing",
+    "  20.6  Set started on deck 1",
+    "  73.5  Hypnotic bass-swap blend · deck 1 → 2 · Harmonic +1 · Tempo +2.5%",
+    "  73.6  ⌨︎ Deck 2 beat jump forward",
+    "  73.9  Incoming deck cued on its first downbeat",
+    "  73.9  ▸ Sync",
+    "  74.3  ▸ Cut incoming bass",
+    "  74.3  ⌨︎ Deck 2 low kill",
+    "  74.6  Waiting for the next section of deck 1",
+    "  86.3  ▸ Start incoming",
+    "  86.4  Deck 2 playing",
+    "  86.4  ▸ Fade 0→50%",
+    "  87.9  ⌨︎ Crossfader step right",
+    " 117.8  ▸ Cut outgoing bass",
+    " 117.8  ⌨︎ Deck 1 low kill",
+    " 118.0  ▸ Bass in",
+    " 118.0  ⌨︎ Deck 2 low kill",
+    " 118.1  ▸ Fade 50→100%",
+    " 119.6  ⌨︎ Crossfader step right",
+    " 149.2  ▸ Stop outgoing",
+    " 149.3  Deck 1 paused",
+    " 149.7  ▸ Restore bass",
+    " 149.7  ⌨︎ Deck 1 low kill",
+    " 151.2  Hypnotic bass-swap blend done · deck 2 playing, deck 1 paused",
+    " 151.4  ⌨︎ Load deck 1",
+    " 154.9  Deck 1 paused",
+    " 155.2  djay started deck 1 on load · Relay paused it and returned to the start",
+    " 170.5  Loop build into drop · deck 2 → 1 · Harmonic +1 · Tempo −2.4%",
+    " 170.5  ⌨︎ Deck 1 beat jump forward",
+    " 172.0  ▸ Sync",
+    " 172.3  Lining up the drop with the end of this section (8 bars)",
+    " 180.6  ▸ Loop 4",
+    " 188.5  ▸ Loop ÷2",
+    " 196.3  ▸ Drop",
+    " 196.4  Deck 1 playing",
+    " 196.4  ⌨︎ Crossfader left",
+    " 196.5  ▸ Loop off",
+    " 196.8  ▸ Stop outgoing",
+    " 196.9  Deck 2 paused",
+    " 198.7  Loop build into drop done · deck 1 playing, deck 2 paused",
+    " 198.9  ⌨︎ Load deck 2",
+    " 202.5  Deck 2 paused",
+    " 202.9  djay started deck 2 on load · Relay paused it and returned to the start",
+    " 251.9  Hypnotic bass-swap blend · deck 1 → 2 · Harmonic +1 · Tempo +2.5%",
+    " 251.9  ⌨︎ Deck 2 beat jump forward",
+    " 252.2  Incoming deck cued on its first downbeat",
+    " 252.2  ▸ Sync",
+    " 252.7  ▸ Cut incoming bass",
+    " 252.7  ⌨︎ Deck 2 low kill",
+    " 253.0  Waiting for the next section of deck 1",
+    " 274.6  ▸ Start incoming",
+    " 274.6  Deck 2 playing",
+    " 274.6  ▸ Fade 0→50%",
+    " 276.2  ⌨︎ Crossfader step right",
+    " 306.0  ▸ Cut outgoing bass",
+    " 306.0  ⌨︎ Deck 1 low kill",
+    " 306.2  ▸ Bass in",
+    " 306.2  ⌨︎ Deck 2 low kill",
+    " 306.3  ▸ Fade 50→100%",
+    " 307.9  ⌨︎ Crossfader step right",
+    " 337.5  ▸ Stop outgoing",
+    " 337.6  Deck 1 paused",
+    " 338.0  ▸ Restore bass",
+    " 338.0  ⌨︎ Deck 1 low kill",
+    " 339.4  Hypnotic bass-swap blend done · deck 2 playing, deck 1 paused",
+    " 339.9  Deck 2 keeps SYNC: switching it off now would change the playing song's speed",
+    " 339.9  Set complete · 3 transitions. The last song keeps playing."
+  ],
+  "keysSent" : 122,
+  "kind" : "set",
+  "loads" : [
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    }
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "PASS",
+  "syncAfter" : [
+    false,
+    true
+  ],
+  "syncBefore" : [
+    false,
+    false
+  ],
+  "syncKept" : [
+    2
+  ],
+  "version" : "0.5.0"
+}

@@ -1,0 +1,7 @@
+# Built app and build scratch space
+*.app/
+.relay-build*/
+# Earlier compiled builds kept on this Mac for comparison
+Checks/earlier-builds/
+# macOS Finder metadata
+.DS_Store

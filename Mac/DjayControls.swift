@@ -1,0 +1,344 @@
+import AppKit
+import ApplicationServices
+
+// djay Pro 6 labels every deck control with an accessibility description such
+// as "Title, Deck 1", "Play / Pause, Deck 2" or "Low EQ, Deck 1", and reports
+// values as text ("Active", "-03:42", "45%"). Relay reads those exact names.
+// Verified against djay 6.0.2 on macOS 27.2. Controls report AXEnabled=false
+// even while they work, so enabled state is never used as evidence.
+
+enum Parse {
+    /// "-03:42" → (222, remaining) · "1:02:03" → (3723, elapsed)
+    static func clock(_ raw: String?) -> (seconds: Double, remaining: Bool)? {
+        guard var s = raw?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+        s = s.replacingOccurrences(of: "−", with: "-")
+        let remaining = s.hasPrefix("-")
+        if remaining || s.hasPrefix("+") { s.removeFirst() }
+        let parts = s.split(separator: ":").map { Double($0) }
+        guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 }) else { return nil }
+        let v = parts.map { $0! }
+        guard v.last! < 60.5, parts.count == 2 || v[1] < 60 else { return nil }
+        return (v.reduce(0) { $0 * 60 + $1 }, remaining)
+    }
+    /// "45%" → 0.45 · "-0.7%" → -0.007
+    static func percent(_ raw: String?) -> Double? {
+        guard let s = raw?.trimmingCharacters(in: .whitespaces), s.hasSuffix("%"),
+              let n = Double(s.dropLast().replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-")) else { return nil }
+        return n / 100
+    }
+    /// "122 BPM" or "122.0" → 122 · "-- BPM" → nil
+    static func bpm(_ raw: String?) -> Double? {
+        guard let s = raw?.lowercased().replacingOccurrences(of: "bpm", with: "").trimmingCharacters(in: .whitespaces),
+              let n = Double(s.replacingOccurrences(of: ",", with: ".")), n >= 40, n <= 250 else { return nil }
+        return n
+    }
+    /// "4 Beats" → 4 · "1/2 Beat" → 0.5 · "1/16 Beat" → 0.0625
+    static func beats(_ raw: String?) -> Double? {
+        guard let s = raw?.lowercased().replacingOccurrences(of: "beats", with: "").replacingOccurrences(of: "beat", with: "")
+            .trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+        let f = s.split(separator: "/").compactMap { Double($0) }
+        if f.count == 2, f[1] > 0 { return f[0] / f[1] }
+        return f.count == 1 ? f[0] : nil
+    }
+    /// djay speaks keys as "d flat", "f sharp minor", "Eb", "Am" → "Db", "F#m", "Eb", "Am"
+    static func key(_ raw: String?) -> String {
+        guard let r = raw?.trimmingCharacters(in: .whitespaces), !r.isEmpty, r != "--" else { return "" }
+        let lower = r.lowercased()
+        if lower.range(of: #"^0?(1[0-2]|[1-9])\s*[ab]$"#, options: .regularExpression) != nil { return r.uppercased().replacingOccurrences(of: " ", with: "") }
+        let spoken = lower.replacingOccurrences(of: "♭", with: " flat").replacingOccurrences(of: "♯", with: " sharp")
+            .trimmingCharacters(in: .whitespaces)
+        guard let first = spoken.first, "abcdefg".contains(first) else { return "" }
+        var out = String(first).uppercased()
+        var rest = spoken.dropFirst().trimmingCharacters(in: .whitespaces)
+        if rest.hasPrefix("flat") { out += "b"; rest = String(rest.dropFirst(4)) }
+        else if rest.hasPrefix("sharp") { out += "#"; rest = String(rest.dropFirst(5)) }
+        else if rest.hasPrefix("#") { out += "#"; rest = String(rest.dropFirst()) }
+        else if rest.hasPrefix("b") { out += "b"; rest = String(rest.dropFirst()) }
+        rest = rest.trimmingCharacters(in: .whitespaces)
+        if rest.hasPrefix("m") { out += "m" }          // "m", "min", "minor"
+        return out
+    }
+}
+
+/// One section of a song as djay labels it, with its length in bars.
+struct SongSection: Equatable {
+    let name: String
+    let bars: Int
+}
+
+struct DeckReading: Equatable {
+    var title = ""
+    var artist = ""
+    var bpm: Double?             // analysed track tempo
+    var tempo: Double?           // current playing tempo (after pitch or sync)
+    var pitch: Double?           // tempo offset from the song's own tempo, e.g. -0.007 while SYNC follows a slower deck
+    var remaining: Double?
+    var elapsed: Double?
+    var duration: Double?
+    var section = ""
+    var sectionBars: Int?        // bars left in the current section
+    var playing = false
+    var playKnown = false
+    var sync = false
+    var loopOn = false
+    var loopBeats: Double?
+    var key = ""
+    var eq: [Double?] = [nil, nil, nil]
+    var filter: Double?
+    var volume: Double?
+    var keyLock = false
+}
+
+struct TrackRow {
+    let row: AXUIElement
+    let index: Int
+    let title: String
+    let artist: String
+    let bpm: Double
+    let key: String
+    let seconds: Double
+    let genre: String
+    var metadata: [String: Any] {
+        ["title": title, "artist": artist, "bpm": bpm, "key": key, "seconds": seconds, "genre": genre]
+    }
+}
+
+@MainActor
+final class DjayControls {
+    let link: DjayLink
+    private var named = [String: [AXUIElement]]()
+    private var tempoButtons: [AXUIElement?] = [nil, nil]
+    private(set) var playlistTable: AXUIElement?
+    private(set) var playlistOutline: AXUIElement?
+    private(set) var sourceTable: AXUIElement?
+    private(set) var playlistHeader = ""
+    private(set) var scans = 0
+
+    init(link: DjayLink) { self.link = link }
+
+    // MARK: scanning
+    func rescan() {
+        named = [:]; tempoButtons = [nil, nil]; playlistTable = nil; playlistOutline = nil; sourceTable = nil; playlistHeader = ""
+        scans += 1
+        var budget = 7000
+        let deckBPM = try! NSRegularExpression(pattern: #"^\d{2,3}(?:\.\d)?, Deck ([12])$"#)
+        func visit(_ e: AXUIElement, _ depth: Int) {
+            budget -= 1
+            guard budget > 0, depth < 40 else { return }
+            let role = axText(e, "AXRole")
+            if role == "AXTable" || role == "AXOutline" {
+                let title = axText(e, "AXTitle")
+                if role == "AXTable", title == "Playlist" { playlistTable = e }
+                if role == "AXOutline", title == "Playlists" { playlistOutline = e }
+                if role == "AXTable", title == "Library" { sourceTable = e }
+                return
+            }
+            let d = axText(e, "AXDescription")
+            if !d.isEmpty {
+                named[d, default: []].append(e)
+                let range = NSRange(d.startIndex..., in: d)
+                if role == "AXButton", let m = deckBPM.firstMatch(in: d, range: range),
+                   let r = Range(m.range(at: 1), in: d), let deck = Int(d[r]) {
+                    if visible(e) || tempoButtons[deck - 1] == nil { tempoButtons[deck - 1] = e }
+                }
+            } else if role == "AXStaticText", let id = axValue(e, "AXIdentifier") as? String, id == "_NS:16" {
+                playlistHeader = axText(e, "AXValue")
+            }
+            for child in elements(e, "AXChildren") { visit(child, depth + 1) }
+        }
+        visit(link.window, 0)
+    }
+
+    private func visible(_ e: AXUIElement) -> Bool {
+        guard let p = axValue(e, "AXSize") else { return false }
+        var size = CGSize.zero
+        guard CFGetTypeID(p) == AXValueGetTypeID(), AXValueGetValue(p as! AXValue, .cgSize, &size) else { return false }
+        return size.width > 0 && size.height > 0
+    }
+
+    /// The visible element with this description; hidden layout duplicates are
+    /// only used when nothing visible exists (djay keeps Duration hidden).
+    func element(_ name: String) -> AXUIElement? {
+        if named.isEmpty { rescan() }
+        var list = named[name] ?? []
+        if list.isEmpty || !list.contains(where: { axValue($0, "AXRole") != nil }) { rescan(); list = named[name] ?? [] }
+        return list.first(where: visible) ?? list.first(where: { axValue($0, "AXRole") != nil })
+    }
+    func has(_ name: String) -> Bool { element(name) != nil }
+    func value(_ name: String) -> String? { element(name).map { axText($0, "AXValue") } }
+    func title(_ name: String) -> String? { element(name).map { axText($0, "AXTitle") } }
+    func deckName(_ base: String, _ deck: Int) -> String { "\(base), Deck \(deck + 1)" }
+
+    // MARK: reading
+    func read(_ deck: Int) -> DeckReading {
+        var r = DeckReading()
+        func v(_ base: String) -> String? { value(deckName(base, deck)) }
+        r.title = v("Title") ?? ""
+        r.artist = v("Artist") ?? ""
+        r.bpm = Parse.bpm(v("BPM"))
+        if let b = tempoButtons[deck] { r.tempo = Parse.bpm(String(axText(b, "AXDescription").split(separator: ",").first ?? "")) }
+        r.duration = Parse.clock(v("Duration"))?.seconds
+        if let t = Parse.clock(v("Time")) {
+            if t.remaining { r.remaining = t.seconds; if let d = r.duration { r.elapsed = max(0, d - t.seconds) } }
+            else { r.elapsed = t.seconds; if let d = r.duration { r.remaining = max(0, d - t.seconds) } }
+        }
+        r.section = v("Section") ?? ""
+        if let s = v("Current Section"), let n = Int(s.replacingOccurrences(of: "−", with: "-")) { r.sectionBars = abs(n) }
+        if let play = element(deckName("Play / Pause", deck)) {
+            r.playKnown = true
+            r.playing = axText(play, "AXValue") == "Active"
+        }
+        r.sync = v("Sync") == "Active"
+        r.pitch = Parse.percent(v("Tempo"))
+        if let loop = element(deckName("Loop", deck)) {
+            r.loopOn = axText(loop, "AXValue") == "Active"
+            r.loopBeats = Parse.beats(axText(loop, "AXTitle"))
+        }
+        r.key = Parse.key(v("Key"))
+        r.eq = ["Low EQ", "Mid EQ", "High EQ"].map { Parse.percent(v($0)) }
+        r.filter = Parse.percent(v("Filter"))
+        r.volume = Parse.percent(v("Line volume"))
+        r.keyLock = v("Toggle Key Lock") == "Active"
+        return r
+    }
+    func crossfader() -> Double? { Parse.percent(value("Crossfader")) }
+
+    // MARK: verified actions on named controls
+    func press(_ name: String) throws {
+        guard let e = element(name) else { throw BridgeIssue("djay is not showing “\(name)”. Use Two Decks with the full deck controls visible.") }
+        try link.perform(e, "AXPress")
+    }
+    func step(_ name: String, up: Bool, times: Int = 1) throws {
+        guard let e = element(name) else { throw BridgeIssue("djay is not showing “\(name)”.") }
+        for _ in 0..<max(0, times) { try link.perform(e, up ? "AXIncrement" : "AXDecrement") }
+    }
+
+    /// Presses a djay menu item such as Deck 2 ▸ Go to Beginning without opening the menu.
+    func menu(_ path: [String]) throws {
+        guard let bar = asElement(axValue(link.root, "AXMenuBar")) else { throw BridgeIssue("djay's menu bar is unavailable.") }
+        var node = bar
+        for name in path {
+            var hit: AXUIElement?
+            func find(_ e: AXUIElement, _ depth: Int) {
+                if hit != nil || depth > 3 { return }
+                for c in elements(e, "AXChildren") where axText(c, "AXTitle") == name { hit = c; return }
+                for c in elements(e, "AXChildren") where axText(c, "AXRole") == "AXMenu" { find(c, depth + 1) }
+            }
+            find(node, 0)
+            guard let h = hit else { throw BridgeIssue("djay has no “\(path.joined(separator: " ▸ "))” command.") }
+            node = h
+        }
+        try link.ensureControl()
+        guard AXUIElementPerformAction(node, "AXPress" as CFString) == .success else {
+            throw BridgeIssue("djay declined “\(path.last ?? "")”.")
+        }
+    }
+    /// Reads a checkmark from a djay menu item, e.g. Deck 1 ▸ FX ▸ FX 1 Enabled.
+    func menuChecked(_ path: [String]) -> Bool? {
+        guard let bar = asElement(axValue(link.root, "AXMenuBar")) else { return nil }
+        var node = bar
+        for name in path {
+            var hit: AXUIElement?
+            func find(_ e: AXUIElement, _ depth: Int) {
+                if hit != nil || depth > 3 { return }
+                for c in elements(e, "AXChildren") where axText(c, "AXTitle") == name { hit = c; return }
+                for c in elements(e, "AXChildren") where axText(c, "AXRole") == "AXMenu" { find(c, depth + 1) }
+            }
+            find(node, 0)
+            guard let h = hit else { return nil }
+            node = h
+        }
+        return !axText(node, "AXMenuItemMarkChar").isEmpty
+    }
+
+    // MARK: library
+    var sourceIsAppleMusic: Bool {
+        guard let table = sourceTable else { return false }
+        for row in elements(table, "AXSelectedRows") {
+            if cellText(row).contains(where: { $0.caseInsensitiveCompare("Apple Music") == .orderedSame }) { return true }
+        }
+        return false
+    }
+    func playlistNames() -> [String] {
+        guard let outline = playlistOutline else { return [] }
+        return elements(outline, "AXRows").compactMap { cellText($0).first }.filter { !$0.isEmpty }
+    }
+    func selectedPlaylist() -> String? {
+        guard let outline = playlistOutline else { return nil }
+        let names = elements(outline, "AXSelectedRows").compactMap { cellText($0).first }
+        return names.count == 1 ? names[0] : nil
+    }
+    func selectPlaylist(_ name: String) throws {
+        guard let outline = playlistOutline else { throw BridgeIssue("Show djay's Apple Music playlists.") }
+        let rows = elements(outline, "AXRows").filter { cellText($0).first == name }
+        guard rows.count == 1 else { throw BridgeIssue("djay shows \(rows.count) playlists named “\(name)”.") }
+        if selectedPlaylist() == name { return }
+        try link.selectRow(rows[0], in: outline)
+    }
+
+    /// Column order comes from the header buttons (Title, Artist, BPM, Key, Time, Genre).
+    func columns() -> [String: Int] {
+        guard let table = playlistTable else { return [:] }
+        var map = [String: Int]()
+        for (i, col) in elements(table, "AXColumns").enumerated() {
+            let id = axText(col, "AXIdentifier").lowercased()
+            let field: String? = ["name": "title", "title": "title", "artist": "artist", "bpm": "bpm", "key": "key",
+                                  "duration": "time", "time": "time", "genre": "genre"][id]
+            if let field { map[field] = i }
+        }
+        return map
+    }
+    func tracks(limit: Int) -> [TrackRow] {
+        guard let table = playlistTable else { return [] }
+        let cols = columns()
+        guard let titleCol = cols["title"] else { return [] }
+        let rows = elements(table, "AXRows")
+        guard !rows.isEmpty else { return [] }
+        let take = min(limit, rows.count)
+        var out = [TrackRow]()
+        for k in 0..<take {
+            let index = k * rows.count / take             // spread across long playlists
+            let row = rows[index]
+            var cells = elements(row, "AXChildren")
+            func cell(_ c: Int?) -> String {
+                guard let c else { return "" }
+                if cells.count <= c {
+                    var result: CFTypeRef?
+                    let loc = [NSNumber(value: c), NSNumber(value: index)] as CFArray
+                    if AXUIElementCopyParameterizedAttributeValue(table, "AXCellForColumnAndRow" as CFString, loc, &result) == .success,
+                       let e = asElement(result) { return cellText(e).first ?? "" }
+                    return ""
+                }
+                return cellText(cells[c]).first ?? ""
+            }
+            if cells.isEmpty { cells = [] }
+            let title = cell(titleCol)
+            guard !title.isEmpty else { continue }
+            let time = Parse.clock(cell(cols["time"]))?.seconds ?? 0
+            out.append(TrackRow(row: row, index: index, title: title, artist: cell(cols["artist"]),
+                                 bpm: Parse.bpm(cell(cols["bpm"])) ?? 0, key: Parse.key(cell(cols["key"])),
+                                 seconds: time, genre: cell(cols["genre"])))
+        }
+        return out
+    }
+    func rowTitle(_ row: AXUIElement) -> String {
+        let cols = columns()
+        guard let c = cols["title"] else { return "" }
+        let cells = elements(row, "AXChildren")
+        return cells.indices.contains(c) ? (cellText(cells[c]).first ?? "") : ""
+    }
+}
+
+func cellText(_ node: AXUIElement, depth: Int = 0) -> [String] {
+    guard depth < 5 else { return [] }
+    let role = axText(node, "AXRole")
+    if role == "AXStaticText" || role == "AXTextField" {
+        let v = axText(node, "AXValue")
+        return v.isEmpty ? [] : [v]
+    }
+    if role == "AXPopUpButton" || role == "AXButton" {
+        let t = axText(node, "AXTitle")
+        if !t.isEmpty { return [t] }
+    }
+    return elements(node, "AXChildren").prefix(16).flatMap { cellText($0, depth: depth + 1) }
+}

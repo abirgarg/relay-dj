@@ -1,0 +1,30 @@
+{
+  "assisted" : false,
+  "buildHash" : "ad6f2a58fa15dbecc12081c02ac781feca65496f119bd22d261db06f7f538d36",
+  "clocks" : [
+
+  ],
+  "completed" : false,
+  "djayVersion" : "6.0.2",
+  "failure" : "released",
+  "features" : [
+
+  ],
+  "finalPaused" : false,
+  "handoffs" : [
+
+  ],
+  "history" : [
+    "   1.7  Connecting to djay…",
+    "  12.1  Released: Terminal became the front app",
+    "  12.1  Control released. Music may still be playing in djay."
+  ],
+  "keysSent" : 0,
+  "kind" : "handoff",
+  "loads" : [
+
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "FAILED",
+  "version" : "0.5.0"
+}

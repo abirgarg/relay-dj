@@ -1,0 +1,314 @@
+{
+  "assisted": false,
+  "buildHash": "8be2a877be028a8370897a1cc57213904adaa4c3e30daabe0bc018a45482434d",
+  "clocks": [
+    {
+      "after": [
+        317,
+        222
+      ],
+      "before": [
+        318,
+        222
+      ],
+      "live": 1,
+      "moving": [
+        true,
+        false
+      ],
+      "playing": [
+        true,
+        false
+      ]
+    },
+    {
+      "after": [
+        231,
+        189
+      ],
+      "before": [
+        231,
+        190
+      ],
+      "live": 2,
+      "moving": [
+        false,
+        true
+      ],
+      "playing": [
+        false,
+        true
+      ]
+    },
+    {
+      "after": [
+        239,
+        111
+      ],
+      "before": [
+        241,
+        111
+      ],
+      "live": 1,
+      "moving": [
+        true,
+        false
+      ],
+      "playing": [
+        true,
+        false
+      ]
+    },
+    {
+      "after": [
+        162,
+        125
+      ],
+      "before": [
+        162,
+        127
+      ],
+      "live": 2,
+      "moving": [
+        false,
+        true
+      ],
+      "playing": [
+        false,
+        true
+      ]
+    }
+  ],
+  "completed": true,
+  "djayVersion": "6.0.2",
+  "features": [
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 2,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 2,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 2,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    },
+    {
+      "control": "roll",
+      "deck": 1,
+      "outcome": "held"
+    }
+  ],
+  "finalPaused": true,
+  "handoffs": [
+    {
+      "barsToKey": 4,
+      "bpm": [
+        122,
+        122
+      ],
+      "from": 1,
+      "harmony": "Same key",
+      "incomingPlaying": true,
+      "key": [
+        "D",
+        "D"
+      ],
+      "move": "rollCut",
+      "outgoingPaused": true,
+      "outgoingSection": "Groove",
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 33.8951075,
+      "tempo": "Tempo match",
+      "to": 2
+    },
+    {
+      "barsToKey": 4,
+      "bpm": [
+        122,
+        122
+      ],
+      "from": 2,
+      "harmony": "Semitone lift",
+      "incomingPlaying": true,
+      "key": [
+        "D",
+        "Eb"
+      ],
+      "move": "rollCut",
+      "outgoingPaused": true,
+      "outgoingSection": "Groove",
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 24.736524375,
+      "tempo": "Tempo match",
+      "to": 1
+    },
+    {
+      "barsToKey": 4,
+      "bpm": [
+        122,
+        122
+      ],
+      "from": 1,
+      "harmony": "Harmonic +1",
+      "incomingPlaying": true,
+      "key": [
+        "Eb",
+        "Bb"
+      ],
+      "move": "rollCut",
+      "outgoingPaused": true,
+      "outgoingSection": "Groove",
+      "paths": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 38.254856042,
+      "tempo": "Tempo +2.5%",
+      "to": 2
+    }
+  ],
+  "history": [
+    "   1.9  Connecting to djay\u2026",
+    "  11.1  \u2328\ufe0e Load deck 1",
+    "  14.3  Deck 1 paused",
+    "  14.6  djay started deck 1 on load \u00b7 Relay paused it and returned to the start",
+    "  14.8  \u2328\ufe0e Load deck 2",
+    "  16.8  Deck 2 paused",
+    "  17.2  djay started deck 2 on load \u00b7 Relay paused it and returned to the start",
+    "  17.3  \u2328\ufe0e Crossfader left",
+    "  17.4  Deck 1 playing",
+    "  18.6  Set started on deck 1",
+    "  71.6  Roll and cut \u00b7 deck 1 \u2192 2 \u00b7 Same key \u00b7 Tempo match",
+    "  71.6  \u2328\ufe0e Deck 2 beat jump forward",
+    "  72.2  Incoming deck cued at its Chorus",
+    "  72.2  Lining up the drop with the end of this section (4 bars)",
+    " 100.3  \u25b8 Roll",
+    " 100.3  \u2328\ufe0e Deck 1 roll 1/2 held",
+    " 102.3  \u25b8 Roll",
+    " 102.3  \u2328\ufe0e Deck 1 roll 1/4 held",
+    " 103.3  \u25b8 Roll",
+    " 103.3  \u2328\ufe0e Deck 1 roll 1/8 held",
+    " 104.3  \u25b8 Drop",
+    " 104.5  Deck 2 playing",
+    " 104.5  \u2328\ufe0e Crossfader right",
+    " 104.8  \u25b8 Stop outgoing",
+    " 104.8  Deck 1 paused",
+    " 106.1  Roll and cut done \u00b7 deck 2 playing, deck 1 paused",
+    " 106.3  \u2328\ufe0e Load deck 1",
+    " 108.8  Deck 1 paused",
+    " 109.1  djay started deck 1 on load \u00b7 Relay paused it and returned to the start",
+    " 158.7  Roll and cut \u00b7 deck 2 \u2192 1 \u00b7 Semitone lift \u00b7 Tempo match",
+    " 158.7  \u2328\ufe0e Deck 1 beat jump forward",
+    " 160.3  Lining up the drop with the end of this section (4 bars)",
+    " 179.2  \u25b8 Roll",
+    " 179.2  \u2328\ufe0e Deck 2 roll 1/2 held",
+    " 181.2  \u25b8 Roll",
+    " 181.2  \u2328\ufe0e Deck 2 roll 1/4 held",
+    " 182.2  \u25b8 Roll",
+    " 182.2  \u2328\ufe0e Deck 2 roll 1/8 held",
+    " 183.2  \u25b8 Drop",
+    " 183.3  Deck 1 playing",
+    " 183.3  \u2328\ufe0e Crossfader left",
+    " 183.6  \u25b8 Stop outgoing",
+    " 183.7  Deck 2 paused",
+    " 185.0  Roll and cut done \u00b7 deck 1 playing, deck 2 paused",
+    " 185.2  \u2328\ufe0e Load deck 2",
+    " 188.0  Deck 2 paused",
+    " 188.4  djay started deck 2 on load \u00b7 Relay paused it and returned to the start",
+    " 225.2  Roll and cut \u00b7 deck 1 \u2192 2 \u00b7 Harmonic +1 \u00b7 Tempo +2.5%",
+    " 225.2  \u2328\ufe0e Deck 2 beat jump forward",
+    " 225.8  Incoming deck cued at its Chorus",
+    " 225.8  \u25b8 Sync",
+    " 225.9  Lining up the drop with the end of this section (4 bars)",
+    " 258.2  \u25b8 Roll",
+    " 258.3  \u2328\ufe0e Deck 1 roll 1/2 held",
+    " 260.2  \u25b8 Roll",
+    " 260.2  \u2328\ufe0e Deck 1 roll 1/4 held",
+    " 261.2  \u25b8 Roll",
+    " 261.3  \u2328\ufe0e Deck 1 roll 1/8 held",
+    " 262.3  \u25b8 Drop",
+    " 262.4  Deck 2 playing",
+    " 262.4  \u2328\ufe0e Crossfader right",
+    " 262.7  \u25b8 Stop outgoing",
+    " 262.7  Deck 1 paused",
+    " 264.0  Roll and cut done \u00b7 deck 2 playing, deck 1 paused",
+    " 264.0  Set complete \u00b7 3 transitions. The last song keeps playing."
+  ],
+  "keysSent": 29,
+  "kind": "set",
+  "loads": [
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 1,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 2,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 1,
+      "paused": true,
+      "titleMatched": true
+    },
+    {
+      "atStart": true,
+      "autoPlayed": true,
+      "deck": 2,
+      "paused": true,
+      "titleMatched": true
+    }
+  ],
+  "macOS": "Version 27.2 (Build 26B123)",
+  "result": "PASS",
+  "version": "0.5.0"
+}

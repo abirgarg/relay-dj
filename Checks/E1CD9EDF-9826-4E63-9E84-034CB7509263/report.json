@@ -1,0 +1,441 @@
+{
+  "assisted" : false,
+  "buildHash" : "66415e992951c7781dd581595f69847cd8c51c1318d2196e66b71a4548883575",
+  "clocks" : [
+    {
+      "after" : [
+        149,
+        211
+      ],
+      "before" : [
+        150,
+        211
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        110,
+        177
+      ],
+      "before" : [
+        110,
+        179
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    },
+    {
+      "after" : [
+        213,
+        171
+      ],
+      "before" : [
+        213,
+        172
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    },
+    {
+      "after" : [
+        197,
+        137
+      ],
+      "before" : [
+        198,
+        137
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        194,
+        137
+      ],
+      "before" : [
+        194,
+        137
+      ],
+      "live" : 0,
+      "moving" : [
+        false,
+        false
+      ],
+      "playing" : [
+        false,
+        false
+      ]
+    }
+  ],
+  "completed" : true,
+  "djayVersion" : "6.0.2",
+  "faderStart" : 0,
+  "features" : [
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sync",
+      "deck" : 1,
+      "outcome" : "kept while playing"
+    },
+    {
+      "control" : "sync",
+      "deck" : 1,
+      "outcome" : "restored"
+    }
+  ],
+  "finalPaused" : true,
+  "handoffs" : [
+    {
+      "barsToKey" : 0,
+      "bpm" : [
+        125,
+        123
+      ],
+      "from" : 1,
+      "harmony" : "Harmonic +1",
+      "incomingPlaying" : true,
+      "key" : [
+        "Bb",
+        "F"
+      ],
+      "move" : "blend",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Intro",
+      "paths" : [
+        [
+          0,
+          0.02,
+          0.040000000000000001,
+          0.059999999999999998,
+          0.080000000000000002,
+          0.10000000000000001,
+          0.12,
+          0.14000000000000001,
+          0.16,
+          0.17999999999999999,
+          0.20000000000000001,
+          0.22,
+          0.23999999999999999,
+          0.26000000000000001,
+          0.28000000000000003,
+          0.29999999999999999,
+          0.32000000000000001,
+          0.34000000000000002,
+          0.35999999999999999,
+          0.38,
+          0.40000000000000002,
+          0.41999999999999998,
+          0.44,
+          0.46000000000000002,
+          0.47999999999999998,
+          0.5
+        ],
+        [
+          0.5,
+          0.52000000000000002,
+          0.54000000000000004,
+          0.56000000000000005,
+          0.57999999999999996,
+          0.59999999999999998,
+          0.62,
+          0.64000000000000001,
+          0.66000000000000003,
+          0.68000000000000005,
+          0.69999999999999996,
+          0.71999999999999997,
+          0.73999999999999999,
+          0.76000000000000001,
+          0.78000000000000003,
+          0.80000000000000004,
+          0.81999999999999995,
+          0.83999999999999997,
+          0.85999999999999999,
+          0.88,
+          0.90000000000000002,
+          0.92000000000000004,
+          0.93999999999999995,
+          0.95999999999999996,
+          0.97999999999999998,
+          1
+        ]
+      ],
+      "seconds" : 35.982533291999999,
+      "tempo" : "Tempo −1.6%",
+      "to" : 2
+    },
+    {
+      "barsToKey" : 0,
+      "bpm" : [
+        125,
+        125
+      ],
+      "from" : 2,
+      "harmony" : "Harmonic −1",
+      "incomingPlaying" : true,
+      "key" : [
+        "F",
+        "Bb"
+      ],
+      "move" : "native",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Verse",
+      "paths" : [
+        [
+          0,
+          0.010000000000000009,
+          0.020000000000000018,
+          0.030000000000000027,
+          0.040000000000000036,
+          0.050000000000000044,
+          0.060000000000000053,
+          0.069999999999999951,
+          0.07999999999999996,
+          0.089999999999999969,
+          0.099999999999999978,
+          0.10999999999999999,
+          0.12,
+          0.13,
+          0.14000000000000001,
+          0.15000000000000002,
+          0.16000000000000003,
+          0.17000000000000004,
+          0.18000000000000005,
+          0.18999999999999995,
+          0.19999999999999996,
+          0.20999999999999996,
+          0.21999999999999997,
+          0.22999999999999998,
+          0.23999999999999999,
+          0.25,
+          0.26000000000000001,
+          0.27000000000000002,
+          0.28000000000000003,
+          0.29000000000000004,
+          0.30000000000000004,
+          0.31000000000000005,
+          0.31999999999999995,
+          0.32999999999999996,
+          0.33999999999999997,
+          0.34999999999999998,
+          0.35999999999999999,
+          0.37,
+          0.38,
+          0.39000000000000001,
+          0.40000000000000002,
+          0.41000000000000003,
+          0.42000000000000004,
+          0.43000000000000005,
+          0.43999999999999995,
+          0.44999999999999996,
+          0.45999999999999996,
+          0.46999999999999997,
+          0.47999999999999998,
+          0.48999999999999999,
+          0.5,
+          0.51000000000000001,
+          0.52000000000000002,
+          0.53000000000000003,
+          0.54000000000000004,
+          0.55000000000000004,
+          0.56000000000000005,
+          0.57000000000000006,
+          0.58000000000000007,
+          0.59000000000000008,
+          0.59999999999999998,
+          0.60999999999999999,
+          0.62,
+          0.63,
+          0.64000000000000001,
+          0.65000000000000002,
+          0.65999999999999992,
+          0.66999999999999993,
+          0.67999999999999994,
+          0.68999999999999995,
+          0.69999999999999996,
+          0.70999999999999996,
+          0.71999999999999997,
+          0.72999999999999998,
+          0.73999999999999999,
+          0.75,
+          0.76000000000000001,
+          0.77000000000000002,
+          0.78000000000000003,
+          0.79000000000000004,
+          0.80000000000000004,
+          0.81000000000000005,
+          0.82000000000000006,
+          0.82999999999999996,
+          0.83999999999999997,
+          0.84999999999999998,
+          0.85999999999999999,
+          0.87,
+          0.88,
+          0.89000000000000001,
+          0.90000000000000002,
+          0.91000000000000003,
+          0.92000000000000004,
+          0.92999999999999994,
+          0.93999999999999995,
+          0.94999999999999996,
+          0.95999999999999996,
+          0.96999999999999997,
+          0.97999999999999998,
+          0.98999999999999999,
+          1
+        ]
+      ],
+      "seconds" : 30.194703499999999,
+      "tempo" : "Tempo match",
+      "to" : 1
+    }
+  ],
+  "history" : [
+    "   1.7  Connecting to djay…",
+    "  13.0  ⌨︎ Load deck 1",
+    "  17.6  Deck 1 paused",
+    "  17.9  djay started deck 1 on load · Relay paused it and returned to the start",
+    "  18.2  ⌨︎ Load deck 2",
+    "  20.5  Deck 2 paused",
+    "  20.8  djay started deck 2 on load · Relay paused it and returned to the start",
+    "  20.8  ⌨︎ Crossfader left",
+    "  20.9  Deck 1 playing",
+    "  27.2  Bass-swap blend · deck 1 → 2 · Harmonic +1 · Tempo −1.6%",
+    "  27.2  ⌨︎ Deck 2 beat jump forward",
+    "  27.6  Incoming deck cued on its first downbeat",
+    "  27.6  ▸ Sync",
+    "  28.0  ▸ Cut incoming bass",
+    "  28.0  ⌨︎ Deck 2 low kill",
+    "  28.3  Waiting for the next section of deck 1",
+    "  30.9  ▸ Start incoming",
+    "  31.0  Deck 2 playing",
+    "  31.0  ▸ Fade 0→50%",
+    "  31.7  ⌨︎ Crossfader step right",
+    "  46.3  ▸ Cut outgoing bass",
+    "  46.3  ⌨︎ Deck 1 low kill",
+    "  46.4  ▸ Bass in",
+    "  46.4  ⌨︎ Deck 2 low kill",
+    "  46.6  ▸ Fade 50→100%",
+    "  47.3  ⌨︎ Crossfader step right",
+    "  61.6  ▸ Stop outgoing",
+    "  61.7  Deck 1 paused",
+    "  62.1  ▸ Restore bass",
+    "  62.1  ⌨︎ Deck 1 low kill",
+    "  63.5  Bass-swap blend done · deck 2 playing, deck 1 paused",
+    "  63.7  ⌨︎ Load deck 1",
+    "  68.5  Deck 1 paused",
+    "  68.8  djay started deck 1 on load · Relay paused it and returned to the start",
+    "  74.1  djay transition · deck 2 → 1 · Harmonic −1 · Tempo match",
+    "  74.1  ⌨︎ Deck 1 beat jump forward",
+    "  74.5  Incoming deck cued on its first downbeat",
+    "  74.5  ▸ Sync",
+    "  74.6  Waiting for the next section of deck 2",
+    "  87.6  ▸ djay transition",
+    "  87.6  ⌨︎ Transition left",
+    " 103.0  ▸ Stop outgoing",
+    " 103.1  Deck 2 paused",
+    " 104.7  djay transition done · deck 1 playing, deck 2 paused",
+    " 107.7  Deck 1 keeps SYNC: switching it off now would change the playing song's speed",
+    " 107.8  Deck 1 paused",
+    " 109.5  SYNC put back as Relay found it",
+    " 109.5  Check finished · 3 loads, 2 handoffs, both decks paused."
+  ],
+  "keysSent" : 61,
+  "kind" : "handoff",
+  "loads" : [
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    }
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "PASS",
+  "syncAfter" : [
+    false,
+    false
+  ],
+  "syncBefore" : [
+    false,
+    false
+  ],
+  "syncKept" : [
+
+  ],
+  "version" : "0.5.0"
+}

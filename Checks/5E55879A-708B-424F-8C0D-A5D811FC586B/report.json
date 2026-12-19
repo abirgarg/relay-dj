@@ -1,0 +1,29 @@
+{
+  "assisted" : false,
+  "buildHash" : "06aa9eddc6617dd3091a7895db1b4dfc91f7c7a248f4e38d5cf0692f469cbc7d",
+  "clocks" : [
+
+  ],
+  "completed" : false,
+  "djayVersion" : "6.0.2",
+  "failure" : "released",
+  "features" : [
+
+  ],
+  "finalPaused" : false,
+  "handoffs" : [
+
+  ],
+  "history" : [
+    "   1.2  Connecting to djay…",
+    "   7.3  Control released. Music may still be playing in djay."
+  ],
+  "keysSent" : 0,
+  "kind" : "extras",
+  "loads" : [
+
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "FAILED",
+  "version" : "0.5.0"
+}

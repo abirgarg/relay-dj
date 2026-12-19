@@ -1,0 +1,29 @@
+{
+  "assisted" : false,
+  "buildHash" : "66415e992951c7781dd581595f69847cd8c51c1318d2196e66b71a4548883575",
+  "clocks" : [
+
+  ],
+  "completed" : false,
+  "djayVersion" : "",
+  "failure" : "Couldn't bring djay forward. Close any djay dialog and leave one main window open.",
+  "features" : [
+
+  ],
+  "finalPaused" : false,
+  "handoffs" : [
+
+  ],
+  "history" : [
+    "   2.0  Connecting to djay…",
+    "   4.2  Couldn't bring djay forward. Close any djay dialog and leave one main window open."
+  ],
+  "keysSent" : 0,
+  "kind" : "handoff",
+  "loads" : [
+
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "FAILED",
+  "version" : "0.5.0"
+}

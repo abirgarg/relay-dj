@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'">
+<title>Relay · djay feature checklist</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0d0e;--surface:#15181a;--raised:#1c2023;--border:#2c3235;--lime:#d0ff5f;--gray:#9aa4a9;--white:#f3f6f7;--amber:#ffbf75;--red:#ff8a80;--blue:#9cdbff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--white);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1240px;margin:auto;padding:34px clamp(16px,4vw,52px) 60px}
+header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:18px}
+.logo{font-size:22px;font-weight:950;font-style:italic;letter-spacing:-1px}.logo span{color:var(--lime)}
+.kicker,small,code,.badge{font:600 11px/1.5 ui-monospace,SFMono-Regular,monospace;letter-spacing:.5px}
+.kicker{color:var(--gray);text-transform:uppercase}
+h1{font-size:clamp(30px,4vw,48px);letter-spacing:-1.6px;line-height:1.06;margin:30px 0 10px}
+h2{font-size:20px;letter-spacing:-.3px;margin:0}
+p{color:var(--gray);max-width:860px;margin:6px 0 16px}
+#stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:20px 0}
+.stat{padding:15px 16px;border:1px solid var(--border);border-radius:14px;background:var(--surface);cursor:pointer}
+.stat b{display:block;font-size:26px;letter-spacing:-.6px}.stat span{color:var(--gray);font-size:13px}
+.stat.on{outline:2px solid var(--lime)}
+.tools{display:flex;flex-wrap:wrap;gap:9px;padding:14px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);align-items:center}
+input,select,button,.import{font:inherit;color:inherit;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+input[type=search]{flex:1;min-width:180px}
+button,.import{cursor:pointer}.import{background:var(--lime);color:#111;font-weight:700}
+#file{position:absolute;width:1px;height:1px;opacity:0}
+section{margin-top:26px}
+.title{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+.row{display:grid;grid-template-columns:minmax(190px,1.05fr) 1.7fr minmax(170px,1fr) 110px;gap:16px;align-items:start;padding:13px 0;border-top:1px solid var(--border)}
+.row p{margin:0;font-size:14px}
+.st{font-weight:700;font-size:13px}.ev{font-size:12.5px;color:var(--gray);line-height:1.35;margin-top:3px}
+.Tested{color:var(--lime)}.Implemented{color:var(--blue)}.Failed{color:var(--red)}.Unavailable{color:var(--amber)}.Pending{color:var(--gray)}
+.badge{display:inline-block;margin-top:4px;color:var(--gray);text-transform:uppercase}
+select.mark{width:100%;padding:7px;font-size:13px}
+.runs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin:10px 0 4px}
+.run{padding:14px 16px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+.run b{color:var(--lime)}.run.fail b{color:var(--amber)}
+.run div{color:var(--gray);font-size:13px;margin-top:4px}
+details{margin:12px 0;padding:14px 16px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+summary{cursor:pointer;font-weight:650}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;color:var(--gray);font-size:12px}
+footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--border);font-size:13px;color:var(--gray)}
+a{color:var(--lime)}
+@media(max-width:900px){#stats{grid-template-columns:repeat(3,1fr)}.row{grid-template-columns:1fr 110px}.row p,.row .evidence{grid-column:1/-1}}
+@media print{body{background:#fff;color:#000}.tools,.import,button,details{display:none}.row{break-inside:avoid}p,.ev,.kicker{color:#333!important}}
+</style></head><body><main>
+<header><div class="logo"><span>RELAY</span> for djay</div><div class="kicker">djay Pro 6.0.2 · macOS 27.2 · Relay 0.5</div></header>
+<h1>djay feature checklist</h1>
+<p>Every djay feature Relay considered, with its status on this Mac. <b>Tested</b> means a live run measured it in djay (run IDs below). <b>Implemented</b> means Relay has the code but no live run has exercised that branch yet. <b>Unavailable</b> covers PRO features and Apple Music streaming limits; Relay never opens, buys or works around them. <b>Pending</b> means manual or not automated. A measured control state does not prove how a mix sounds: use the last column for listening notes.</p>
+<div class="runs" id="runs"></div>
+<div id="stats"></div>
+<div class="tools">
+ <input type="search" id="q" placeholder="Find loops, EQ, cues…" aria-label="Find a feature">
+ <select id="group" aria-label="Group"><option value="">All groups</option></select>
+ <select id="mark" aria-label="Listening mark"><option value="">All listening marks</option><option>Unchecked</option><option>Sounds good</option><option>Sounds wrong</option><option>Skip</option></select>
+ <label class="import">Load report.json<input id="file" type="file" accept=".json,application/json"></label>
+ <button id="csv">Export CSV</button>
+ <span class="kicker" id="shown"></span>
+</div>
+<p id="message" role="status"></p>
+<details id="raw" hidden><summary>Imported report</summary><pre id="report"></pre></details>
+<div id="rows"></div>
+<footer>Reports live in <code>Checks/&lt;run&gt;/report.json</code> next to the app. They hold control readings and outcomes only: no audio, no screenshots, no song titles. Manual: <a href="https://help.algoriddim.com/user-manual/djay-pro-mac/settings/keyboard-mouse">keyboard shortcuts</a> · <a href="https://help.algoriddim.com/topic/first-steps/free-vs-pro">free vs PRO</a>.</footer>
+</main>
+<script>
+"use strict";
+const RUNS = [
+ {id:"05238EC1", kind:"7-minute set · Hypnotic · build 176d839d", result:"PASS", note:"Drum layer blend (~5:43: hats and percussion first, mids halfway, bass swap on the 1, slam) and filter blend (~1:34). Middle two were fallbacks after a song djay was slow to analyse; longer waits in d25bbe71."},
+ {id:"D6EB3E2C", kind:"6-minute set · Auto · build 28d801eb (0.6)", result:"PASS", note:"Music from 30 s. Switch-up on Buildup → Drop with filter rise and rolls; roll ½ → ¼ → ⅛ into a drop; loop build into a drop. All timed on the bar grid, every step on time; Sync and Quantize as found."},
+ {id:"830FCD6E", kind:"6-minute set · Festival · build dcd7fe88 (0.6)", result:"PASS", note:"Double drop (Breakdown → Chorus), switch-up, double drop (Buildup → Drop), drop swap (Break → Groove). Every song mapped, every new song glided back to its own tempo, bar grid consistent throughout."},
+ {id:"FB9A89BB", kind:"6-minute set · Festival · earlier build", result:"RELEASED", note:"Stopped at 6:27 by a trackpad space swipe after its transitions. Showed djay's bar countdown is redrawn only once a second."},
+ {id:"6F3D25F3", kind:"6-minute set · Auto · build 66415e99", result:"PASS", note:"Hypnotic long blend, loop build 4→2→1→½ into the drop, hypnotic long blend. Keys Db→Ab→Eb→Bb (harmonic +1 each), outgoing paused every time. At the end the idle deck's SYNC was switched back off; the playing deck kept it (−2.4 % offset) so the last song didn't change speed."},
+ {id:"E1CD9EDF", kind:"Live handoff check · current build 66415e99", result:"PASS", note:"Sync put back as Relay found it (off, off). While deck 1 still played, Relay restored deck 2 and kept deck 1 synced so its speed didn't change, then restored deck 1 once paused. 3 loads, blend 1→2 (52 readings), djay transition 2→1 (101 readings), outgoing paused each time."},
+ {id:"3013519D", kind:"Live handoff check", result:"STOPPED", note:"Gave up before taking control: trackpad space swipes to Safari while Relay was bringing djay forward. Nothing was sent to djay."},
+ {id:"D4AD9AB1", kind:"Live handoff check · Relay's own Accessibility grant", result:"PASS", note:"Relay launched as from Finder, not from Terminal. 3 loads (decks 1, 2, 1), bass-swap blend 1→2 (0→100 % in 2 % steps, F→Bb), djay transition 2→1 (101 readings), outgoing paused each time, both paused at the end."},
+ {id:"3987B996", kind:"Live handoff check", result:"RELEASED", note:"Stopped at 12 s before any key was sent: a trackpad space swipe brought Terminal to the front (system log). The control boundary held."},
+ {id:"3AFC7290", kind:"Live handoff check · delivered build ad6f2a58", result:"PASS", note:"3 loads (decks 1, 2, 1), Relay bass-swap blend 1→2 (52 crossfader readings), djay transition 2→1 (101 readings), one deck moving at a time, both paused at the end."},
+ {id:"78CDA5F7", kind:"Feature check", result:"PASS", note:"Sync, bass kill, filter sweep, 4→2→1 loop build and exit, echo, phrase beat jump, loop roll, bass-swap blend, brake stop. Every control read back."},
+ {id:"B572B975", kind:"6-minute set · Auto", result:"PASS", note:"Hypnotic long blend, loop build into drop, bass-swap blend. Keys Gb→Db→Ab→Eb (harmonic +1 each), tempos within 2.5 %, every move on a section boundary."},
+ {id:"25DD7740", kind:"6-minute set · Live edits", result:"PASS", note:"Roll and cut, phrase cut, brake and drop, echo out — each drop lined up with the outgoing section end; incoming cued at its Chorus."},
+ {id:"D519D759", kind:"4-minute set via Check-Relay-Mac.command", result:"PASS", note:"Runner built, probed deck access, ran, reported and quit by itself (exit 0)."},
+ {id:"64B8F42B", kind:"6-minute set", result:"RELEASED", note:"4 handoffs, then stopped when Relay's own window was clicked — the control boundary held."}
+];
+const T="Tested", I="Implemented", F="Failed", U="Unavailable", P="Pending";
+const data = [
+// group, name, status, how Relay handles it, evidence
+["Library & preparation","Apple Music source",T,"Reads djay's Apple Music playlists and the selected playlist; never edits the library.","All runs read the selected playlist (82 songs)."],
+["Library & preparation","Playlist selection",T,"Uses the playlist you pick in Relay or the one selected in djay; selects it in djay's sidebar.","All runs."],
+["Library & preparation","Load left and right",T,"Selects the row, sends djay's Load shortcut (⌘← / ⌘→) and confirms the deck title.","3AFC7290: decks 1 and 2 titles matched."],
+["Library & preparation","Reload the idle deck",T,"After each handoff the paused deck gets the next song, parked at the start.","3AFC7290: third song loaded on deck 1 while deck 2 played; every set run."],
+["Library & preparation","Song metadata",T,"Title, artist, BPM, key, time and genre from the song table; analysed BPM and key from the deck after loading.","All runs."],
+["Library & preparation","Favourite Songs",I,"Optional (Tools → Taste from Favourite Songs): artists from that playlist weight the picks; songs still come only from the chosen playlist.","Unit tests; not yet run live."],
+["Library & preparation","Flow, Rise, Arc and Peak",T,"Beam search plus local improvement over key, tempo, energy shape and artist spacing.","Unit tests (planner.test.js); Arc used in the live sets."],
+["Library & preparation","Duplicate and short track handling",T,"Skips repeated titles, disabled rows and songs under 28 s.","Unit tests."],
+["Library & preparation","Tempo analysis readback",T,"Reads the deck's analysed BPM after loading and auditions another song if the tempo clashes.","Set runs: BPM read on every load."],
+["Library & preparation","Musical key and Camelot notation",T,"Parses djay's spoken keys (\"d flat\", \"Eb\", \"Am\") into Camelot and scores harmonic moves.","Unit tests; deck keys read live."],
+["Library & preparation","Search and recommendations",P,"Manual. Relay uses the selected playlist.",""],
+["Library & preparation","Preview and scrubbing",P,"Manual.",""],
+["Library & preparation","Queue and history",P,"Manual.",""],
+["Library & preparation","Library filters, sorting and split view",P,"Manual. Relay reads whatever the visible song table shows.",""],
+["Library & preparation","My Collection, playlists and folders",P,"Manual. Relay never renames or moves anything.",""],
+["Library & preparation","Other sources, local files and cloud providers",P,"Not exercised. Relay was verified with Apple Music only.",""],
+["Library & preparation","Batch analysis",U,"PRO. Relay relies on djay analysing each song when it loads.",""],
+["Library & preparation","Full library editing and preparation",U,"PRO. Relay never edits tags, playlists or cue points.",""],
+["Library & preparation","USB and SD library export",U,"PRO.",""],
+["Transport & timing","Deck 1 Play and Pause",T,"AXPress on “Play / Pause, Deck 1”; confirmed by the button state and the moving or still clock.","D56B08CE, 78CDA5F7."],
+["Transport & timing","Deck 2 Play and Pause",T,"Same, deck 2.","D56B08CE, 78CDA5F7."],
+["Transport & timing","Native transition right",T,"djay's Transition to Right (→ with the keyboard's real arrow flags).","Developer probe: crossfader 0→100% in 2.1 s, deck 2 started."],
+["Transport & timing","Native transition left",T,"djay's Transition to Left, measured until the endpoint.","D56B08CE, 3D3C92DE and 3AFC7290 handoff 2: 101 readings each."],
+["Transport & timing","Crossfader positions",T,"Reads 0–100 %; djay's ⇧⌘←/→/↑ jumps (left, right, centre) and ⌃←/→ 2 % steps, each read back. Slams on the 1 come from the bar grid.","All runs; 830FCD6E and D6EB3E2C slams 27–28 ms before the predicted beat (the 30 ms send-ahead)."],
+["Transport & timing","Endpoint recovery",I,"If djay's own transition runs longer than 12 s, Relay finishes the fade itself and marks the run Assisted.","Not triggered yet: djay's transitions finished in time."],
+["Transport & timing","Cut",T,"Starts the incoming deck on its drop on the beat (Quantize) and slams the crossfader on the 1, then pauses the outgoing deck.","830FCD6E switch-up; D6EB3E2C switch-up, roll and loop build."],
+["Transport & timing","End of live check",T,"Both decks paused, both clocks still and SYNC as Relay found it.","3AFC7290, E1CD9EDF."],
+["Transport & timing","Control boundary",T,"Any other app becoming active stops Relay before its next command; the log names that app.","64B8F42B, 3987B996 and an earlier run: released when Relay / Terminal came forward (3987B996 by a trackpad space swipe)."],
+["Transport & timing","Playhead and remaining time",T,"djay redraws the clock and the bar countdown once a second; Relay's bar grid predicts each bar line from a known start and the tempo and fits it to every displayed second (31 ms worst case in simulation).","Measured live: countdown changes at 2,000/1,000 ms, clock every 1,000 ±1 ms. 830FCD6E, D6EB3E2C: all moves timed on the grid."],
+["Transport & timing","Beat Sync",T,"SYNC only while two songs overlap; afterwards the new song glides back to its own tempo 0.1 % at a time and SYNC is released silently. At the end both decks' SYNC is as Relay found it.","830FCD6E, D6EB3E2C: every glide reached the song's own tempo; E1CD9EDF, 6F3D25F3 restore."],
+["Transport & timing","Phrase Sync",T,"Every move's key moment is a section boundary of the playing song chosen from its map; the incoming song is cued so its drop, run-up or intro lands there.","830FCD6E: Breakdown → Chorus, Pre-Chorus → Chorus, Buildup → Drop, Break → Groove; D6EB3E2C: Buildup → Drop."],
+["Transport & timing","Quantize and snap",T,"Switched on for a set (Deck ▸ Quantize) so starts, loops and rolls land on the beat; restored afterwards.","830FCD6E, D6EB3E2C: on, then restored."],
+["Transport & timing","Beatgrid",P,"Manual. No grid edits.",""],
+["Transport & timing","BPM correction and tap tempo",P,"Manual.",""],
+["Transport & timing","Tempo slider, pitch bend and nudge",T,"Tempo nudge keys (0.1 % a press) glide each new song back to its own tempo after a handoff; pitch bend not used.","830FCD6E, D6EB3E2C: glides of 0.5–2.4 %."],
+["Transport & timing","Key lock",P,"Read only (on by default).",""],
+["Transport & timing","Key match and key shift",P,"Not used: Relay picks harmonic neighbours instead of pitch-shifting.",""],
+["Transport & timing","Waveforms and waveform zoom",P,"Manual.",""],
+["Transport & timing","Jog, scratch and seek",P,"Manual. No pointer drags.",""],
+["Transport & timing","Reverse and censor",P,"Shortcut exists (⌥1 / ⌥0); not used.",""],
+["Transport & timing","Slip mode",P,"Not used.",""],
+["Transport & timing","Ableton Link",P,"Manual. Relay addresses djay only.",""],
+["Mixer & transitions","Low EQ and bass swap",T,"Kills the incoming bass, swaps on the phrase midpoint, restores both; every step read back.","3AFC7290, 78CDA5F7, B572B975."],
+["Mixer & transitions","Mid EQ",T,"Kill toggle (⌃C / ⌃N) read back; the drum layer blend cuts the next song's mids and brings them in halfway.","05238EC1: drum layer, mids cut and restored."],
+["Mixer & transitions","High EQ",T,"Kill toggle (⌃V / ⌃M) read back.","Developer probe."],
+["Mixer & transitions","Channel filter",T,"Filter rises on the outgoing song before a drop or swap; the filter blend opens the next song from a low-pass. 5 % steps, back to neutral, read back.","78CDA5F7; 830FCD6E, D6EB3E2C filter rises; 05238EC1 filter blend."],
+["Mixer & transitions","Channel volume faders",P,"Readable and steppable; Relay mixes with the crossfader instead.",""],
+["Mixer & transitions","Master, gain, auto gain and meters",P,"Never changed by Relay.",""],
+["Mixer & transitions","EQ mode and isolator",P,"Manual.",""],
+["Mixer & transitions","Crossfader curve, assignment and reverse",P,"Manual. Relay leaves djay's curve as set.",""],
+["Mixer & transitions","Line mute and EQ kill",T,"Low, mid and high kills toggle to 0 % and back; bass swaps on the 1 in drop swaps and double drops.","830FCD6E: bass swaps on the key moment, 40 ms apart."],
+["Mixer & transitions","External mixer and output routing",P,"Manual.",""],
+["Mixer & transitions","Headphone pre-cue and cue mix",U,"PRO.",""],
+["Mixer & transitions","Crossfader FX",U,"PRO.",""],
+["Mixer & transitions","Automix and its transition presets",U,"PRO. Relay never starts Automix.",""],
+["Loops, repeats & beat tools","Four-beat auto loop",T,"Sets the loop length to 4 beats via Loop Half / Double, engages the loop and reads “Active”.","78CDA5F7, 64B8F42B."],
+["Loops, repeats & beat tools","Two-beat auto loop",T,"Loop Half while looping; length read back.","78CDA5F7."],
+["Loops, repeats & beat tools","One-beat auto loop",T,"Second Loop Half; length read back.","78CDA5F7."],
+["Loops, repeats & beat tools","Progressive 4 → 2 → 1 → ½ build",T,"Loop build into drop: the outgoing's last 4 bars loop 4 → 2 → 1 → ½ beat into the next song's drop.","78CDA5F7; D6EB3E2C in a set."],
+["Loops, repeats & beat tools","Exit and restore loops",T,"Loop off read back; the deck's original loop length restored.","78CDA5F7."],
+["Loops, repeats & beat tools","Generic deck loop and length arrows",T,"Loop Half / Double with the title (“4 Beats”) read back.","Developer probe, 78CDA5F7."],
+["Loops, repeats & beat tools","Auto loops of 8, 16, 32 and 64 beats",I,"Loop Double reaches 64; a loop engages on a paused deck. The drum layer blend loops a short intro and releases it on the bar.","Developer probe; not chosen live yet."],
+["Loops, repeats & beat tools","Manual loop in, out and adjustment",P,"Shortcuts exist; not used.",""],
+["Loops, repeats & beat tools","Half, double and reloop",T,"Half and double tested; reloop not used.","Developer probe, 78CDA5F7."],
+["Loops, repeats & beat tools","Saved loops and cue loops",P,"Manual.",""],
+["Loops, repeats & beat tools","Phrase loops",P,"Manual.",""],
+["Loops, repeats & beat tools","Loop roll and stutter",T,"Rolls ½ → ¼ → ⅛ beat into a drop, held for exact beats on the grid.","830FCD6E; D6EB3E2C all rolls on time."],
+["Loops, repeats & beat tools","Slice and retrigger",P,"Not used.",""],
+["Loops, repeats & beat tools","Forward beat jump",T,"djay's jump size is “Phrase” here; forward jump measured on the clock.","78CDA5F7."],
+["Loops, repeats & beat tools","Backward and other beat jumps",T,"Backward phrase jump.","78CDA5F7."],
+["Loops, repeats & beat tools","Phrase jump",T,"One press = next section start. Maps each song silently and cues the incoming at the planned section.","Every set: 9–14 sections per song."],
+["Loops, repeats & beat tools","Loop quantization",P,"Manual.",""],
+["Sections & cues","Named Drop",T,"The song map finds a drop entered from lower energy (preferring one djay calls Drop) and lands it on the playing song's boundary.","830FCD6E, D6EB3E2C."],
+["Sections & cues","Buildup and Chorus",T,"Chorus used as a drop target when no Drop is labelled.","64B8F42B: cued at its Chorus."],
+["Sections & cues","Intro, Verse, Pre-Chorus, Post-Chorus and Outro",T,"Section names read live and shown; blends start on the incoming Intro's first downbeat.","All runs."],
+["Sections & cues","Break, Breakdown, Groove, Bridge and Instrumental",T,"Roles in the song map: grooves count as peaks, breaks as low points where a new drop can come in.","830FCD6E: Breakdown → Chorus, Break → Groove."],
+["Sections & cues","Sections Overview and Phrase Meter",T,"Each song's sections are mapped and shown as a strip on its deck card; the countdown feeds the bar grid.","All 0.6 sets."],
+["Sections & cues","Pre-trigger and section chains",P,"Not used.",""],
+["Sections & cues","Pre-trigger Play, cues and loops",P,"Manual.",""],
+["Sections & cues","Structure editor and trim",P,"Manual. Relay skips the Trim lead-in with one beat jump.",""],
+["Sections & cues","Start CUE and hot cues",P,"Jump shortcuts exist; the tested songs had no cue points, so Relay uses section labels.",""],
+["Sections & cues","Magic Cue Points, banks and custom rules",P,"Manual.",""],
+["Sections & cues","Pitch Cue",P,"Not used.",""],
+["Effects & percussion","Echo fill",T,"FX 1 (Echo here) on and off, read from djay's menu checkmark. Used by Echo out.","78CDA5F7; 25DD7740 Echo out in a set."],
+["Effects & percussion","Essential FX 1 and 2",T,"Assignments read: FX 1 Echo, FX 2 Flanger, FX 3 Gate.","Developer probe."],
+["Effects & percussion","Delay and reverb",P,"Not assigned on this Mac (Echo, Flanger, Gate).",""],
+["Effects & percussion","Instant FX and favorites",P,"Not used.",""],
+["Effects & percussion","Manual FX, FX bar and FX routing",P,"Manual. Relay leaves the FX bar as you set it.",""],
+["Effects & percussion","Filter FX",P,"Manual.",""],
+["Effects & percussion","Brake, spin and transition FX",T,"Brake stops the outgoing deck with a slowdown; used by Brake and drop.","78CDA5F7; 25DD7740 Brake and drop in a set."],
+["Effects & percussion","Absorb, Drift, Sway, Crush and Twist",P,"Shortcuts exist; availability not verified, so not used.",""],
+["Effects & percussion","Main out effects and Audio Units",P,"Manual.",""],
+["Effects & percussion","Drum-break repeat using full audio",P,"Listening check.",""],
+["Effects & percussion","Isolated drums and percussion",U,"Neural Mix can't separate Apple Music streams.",""],
+["Effects & percussion","Isolated vocals, bass and harmonics",U,"Neural Mix can't separate Apple Music streams.",""],
+["Effects & percussion","Stem roll, stem effects and stem pre-trigger",U,"Needs stems, unavailable for streams.",""],
+["Effects & percussion","Sampler pads and one-shots",U,"PRO.",""],
+["Effects & percussion","Sampler sequencing and recording",U,"PRO.",""],
+["Effects & percussion","Looper patterns and layered drums",U,"PRO.",""],
+["Effects & percussion","Content packs and expanded effects",U,"PRO.",""],
+["Modes, recording & hardware","Two Decks mode",T,"Requires both deck transports and the crossfader to be visible.","All runs."],
+["Modes, recording & hardware","Other layouts and views",P,"Not supported.",""],
+["Modes, recording & hardware","Four decks",U,"PRO.",""],
+["Modes, recording & hardware","Video mixing and A/V effects",U,"PRO.",""],
+["Modes, recording & hardware","Recording a streamed mix",U,"Not available for streamed songs.",""],
+["Modes, recording & hardware","Controller integrations and MIDI Learn",U,"PRO.",""],
+["Modes, recording & hardware","DVS and turntable control",U,"PRO.",""],
+["Modes, recording & hardware","Hardware pad mode",P,"Manual.",""],
+["Modes, recording & hardware","OSC output",P,"Not used: djay only.",""],
+["Modes, recording & hardware","Settings, accounts and subscription",P,"Never touched. Relay never dismisses or answers a purchase prompt.",""]
+].map(([group,name,status,desc,evidence])=>({group,name,status,desc,evidence,mark:"Unchecked"}));
+
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const statuses=[T,I,F,U,P];
+let filterStatus="";
+const groups=[...new Set(data.map(d=>d.group))];
+for(const g of groups)$("group").add(new Option(g,g));
+const KEY="relay.05.marks";
+try{const saved=JSON.parse(localStorage.getItem(KEY)||"{}");for(const d of data)if(saved[d.name])d.mark=saved[d.name];}catch{}
+const remember=()=>{try{localStorage.setItem(KEY,JSON.stringify(Object.fromEntries(data.map(d=>[d.name,d.mark]))))}catch{}};
+function effective(d){return d.mark==="Sounds wrong"?F:d.status}
+function runs(){
+ $("runs").replaceChildren(...RUNS.map(r=>{const c=el("div","","run"+(r.result==="PASS"?"":" fail"));const h=el("div","");h.append(el("b",r.result+"  "),el("span",r.kind+" · "+r.id,"kicker"));c.append(h,el("div",r.note));return c}));
+}
+function stats(){
+ const all=[["All",data.length,""],...statuses.map(s=>[s,data.filter(d=>effective(d)===s).length,s])];
+ $("stats").replaceChildren(...all.map(([label,n,s])=>{const b=el("div","","stat"+(filterStatus===s?" on":""));b.append(el("b",n,s),el("span",label));b.onclick=()=>{filterStatus=s;render()};return b}));
+}
+function render(){
+ stats();
+ const q=$("q").value.trim().toLowerCase();
+ const hits=data.filter(d=>(!filterStatus||effective(d)===filterStatus)&&(!$("group").value||d.group===$("group").value)&&(!$("mark").value||d.mark===$("mark").value)&&[d.name,d.desc,d.evidence,d.group].join(" ").toLowerCase().includes(q));
+ $("shown").textContent=hits.length+" / "+data.length+" shown";
+ const root=$("rows");root.replaceChildren();
+ for(const g of groups){
+  const list=hits.filter(d=>d.group===g);if(!list.length)continue;
+  const s=el("section"),t=el("div","","title");t.append(el("h2",g),el("small",list.length+" features","kicker"));s.append(t);
+  for(const d of list){
+   const row=el("div","","row"),name=el("div");name.append(el("strong",d.name));
+   const ev=el("div","","evidence");const st=effective(d);ev.append(el("div",st,"st "+st),el("div",d.evidence||"—","ev"));
+   const m=el("select","","mark");m.setAttribute("aria-label","Listening note for "+d.name);
+   for(const o of ["Unchecked","Sounds good","Sounds wrong","Skip"])m.add(new Option(o,o));m.value=d.mark;
+   m.onchange=()=>{d.mark=m.value;remember();render()};
+   row.append(name,el("p",d.desc),ev,m);s.append(row);
+  }
+  root.append(s);
+ }
+}
+for(const id of ["q","group","mark"])$(id).addEventListener("input",render);
+$("file").onchange=async e=>{
+ try{
+  const f=e.target.files[0];if(!f||f.size>5e6)throw Error();
+  const r=JSON.parse(await f.text());
+  if(!r||typeof r.result!=="string"||!Array.isArray(r.history))throw Error();
+  const lines=[(r.kind||"report")+" · "+r.result+(r.djayVersion?" · djay "+r.djayVersion:"")+(r.buildHash?" · build "+String(r.buildHash).slice(0,12):""),"",...r.history];
+  if(Array.isArray(r.handoffs))for(const h of r.handoffs)lines.push("handoff "+h.from+"→"+h.to+" "+h.move+" · outgoing paused "+h.outgoingPaused+" · incoming playing "+h.incomingPlaying);
+  if(Array.isArray(r.features))lines.push("",...r.features.map(x=>"feature "+x.control+" deck "+x.deck+": "+x.outcome));
+  $("report").textContent=lines.join("\n");$("raw").hidden=false;$("raw").open=true;
+  $("message").textContent="Loaded "+(r.kind||"report")+" "+r.result+". Statuses above reflect the verified runs listed at the top; this report is shown for review.";
+ }catch{$("message").textContent="That file isn't a Relay report.json."}
+ e.target.value="";
+};
+$("csv").onclick=()=>{
+ const rows=[["Group","Feature","Status","How Relay handles it","Evidence","Listening note"],...data.map(d=>[d.group,d.name,effective(d),d.desc,d.evidence,d.mark])];
+ const csv=rows.map(r=>r.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(",")).join("\r\n");
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["﻿",csv],{type:"text/csv"}));a.download="Relay-djay-checklist.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+runs();render();
+</script></body></html>

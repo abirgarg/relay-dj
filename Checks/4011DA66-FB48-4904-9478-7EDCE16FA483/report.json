@@ -1,0 +1,395 @@
+{
+  "assisted" : false,
+  "buildHash" : "456e3271b9164b3464ad2e461cdd8dce36d63f2c6e8322733fc447e7c3b45c5d",
+  "clocks" : [
+    {
+      "after" : [
+        335,
+        211
+      ],
+      "before" : [
+        337,
+        211
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        304,
+        209
+      ],
+      "before" : [
+        304,
+        210
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    },
+    {
+      "after" : [
+        210,
+        195
+      ],
+      "before" : [
+        211,
+        195
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        166,
+        146
+      ],
+      "before" : [
+        166,
+        148
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    }
+  ],
+  "completed" : false,
+  "djayVersion" : "6.0.2",
+  "failure" : "Control released. djay is no longer the front app.",
+  "features" : [
+    {
+      "control" : "quantize",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "quantize",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "roll",
+      "deck" : 1,
+      "outcome" : "held"
+    },
+    {
+      "control" : "roll",
+      "deck" : 1,
+      "outcome" : "held"
+    },
+    {
+      "control" : "sync",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loop4",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loop2",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loop1",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "loopExit",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sections",
+      "deck" : 2,
+      "outcome" : "10"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "roll",
+      "deck" : 1,
+      "outcome" : "held"
+    },
+    {
+      "control" : "roll",
+      "deck" : 1,
+      "outcome" : "held"
+    },
+    {
+      "control" : "roll",
+      "deck" : 1,
+      "outcome" : "held"
+    },
+    {
+      "control" : "sections",
+      "deck" : 1,
+      "outcome" : "3"
+    }
+  ],
+  "finalPaused" : false,
+  "handoffs" : [
+    {
+      "barPhaseMs" : 337,
+      "bpm" : [
+        121,
+        123
+      ],
+      "entry" : "",
+      "exit" : "",
+      "from" : 1,
+      "harmony" : "Harmonic −1",
+      "incomingPlaying" : true,
+      "key" : [
+        "C",
+        "F"
+      ],
+      "lead" : 0,
+      "move" : "rollCut",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Intro",
+      "paths" : [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds" : 7.9968482500000002,
+      "slamMs" : -27,
+      "tempo" : "Tempo +1.7%",
+      "to" : 2
+    },
+    {
+      "bpm" : [
+        121.7,
+        123.40000000000001
+      ],
+      "entry" : "",
+      "exit" : "",
+      "from" : 2,
+      "harmony" : "Harmonic −1",
+      "incomingPlaying" : true,
+      "key" : [
+        "F",
+        "Bb"
+      ],
+      "lead" : 0,
+      "move" : "loopBuild",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Verse",
+      "paths" : [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds" : 8.0900877080000004,
+      "slamMs" : -26,
+      "tempo" : "Tempo +2.0%",
+      "to" : 1
+    },
+    {
+      "bpm" : [
+        121.7,
+        125
+      ],
+      "entry" : "Intro",
+      "exit" : "",
+      "from" : 1,
+      "harmony" : "Same key",
+      "incomingPlaying" : true,
+      "key" : [
+        "Bb",
+        "Bb"
+      ],
+      "lead" : 0,
+      "move" : "rollCut",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Intro",
+      "paths" : [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds" : 34.929754832999997,
+      "slamMs" : -27,
+      "tempo" : "Tempo +2.7%",
+      "to" : 2
+    }
+  ],
+  "history" : [
+    "   1.9  Connecting to djay…",
+    "  51.1  ⌨︎ Load deck 1",
+    "  54.7  Deck 1 paused",
+    "  55.1  djay started deck 1 on load · Relay paused it and returned to the start",
+    "  55.5  ⌨︎ Deck 1 beat jump forward",
+    "  58.1  ⌨︎ Load deck 2",
+    "  61.3  Deck 2 paused",
+    "  61.6  djay started deck 2 on load · Relay paused it and returned to the start",
+    "  62.1  ⌨︎ Deck 2 beat jump forward",
+    "  64.5  ⌨︎ Deck 1 beat jump forward",
+    "  64.9  Incoming deck cued on its first downbeat",
+    "  64.9  ⌨︎ Crossfader left",
+    "  65.0  Deck 1 playing",
+    "  66.3  Set started on deck 1",
+    "  66.3  Next: Roll into drop",
+    "  66.3  ⌨︎ Deck 2 beat jump forward",
+    "  66.7  Incoming deck cued on its first downbeat",
+    "  91.3  Roll into drop · deck 1 → 2 · Harmonic −1 · Tempo +1.7%",
+    "  93.2  ▸ Sync",
+    "  93.5  Skipped a late roll 1\/2",
+    "  95.1  ▸ Roll 1\/4",
+    "  95.1  ⌨︎ Deck 1 roll 1\/4 held",
+    "  96.1  ▸ Roll 1\/8",
+    "  96.1  ⌨︎ Deck 1 roll 1\/8 held",
+    "  97.0  ▸ Start incoming",
+    "  97.1  ▸ Drop · crossfader slam",
+    "  97.1  ⌨︎ Crossfader right",
+    "  97.2  Deck 2 playing",
+    "  97.6  ▸ Stop outgoing",
+    "  97.7  Deck 1 paused",
+    "  99.3  Bars lined up within 337 ms",
+    "  99.3  Roll into drop done · deck 2 playing, deck 1 paused",
+    "  99.3  Deck 2 glides back to its own tempo (+1.6 %)",
+    "  99.6  ⌨︎ Load deck 1",
+    " 101.6  Deck 1 paused",
+    " 101.9  djay started deck 1 on load · Relay paused it and returned to the start",
+    " 102.4  ⌨︎ Deck 1 beat jump forward",
+    " 104.7  Next: Loop build into drop",
+    " 104.7  ⌨︎ Deck 1 beat jump forward",
+    " 105.1  Incoming deck cued on its first downbeat",
+    " 105.1  ⌨︎ Deck 2 tempo +",
+    " 111.6  Loop build into drop · deck 2 → 1 · Harmonic −1 · Tempo +2.0%",
+    " 112.7  ▸ Sync",
+    " 113.1  ▸ Loop 4",
+    " 113.1  Skipped a late loop ÷2",
+    " 114.7  ▸ Loop ÷2",
+    " 117.3  ▸ Start incoming",
+    " 117.4  ▸ Drop · crossfader slam",
+    " 117.4  ⌨︎ Crossfader left",
+    " 117.5  Deck 1 playing",
+    " 117.6  ▸ Loop off",
+    " 117.9  ▸ Stop outgoing",
+    " 117.9  Deck 2 paused",
+    " 119.7  Loop build into drop done · deck 1 playing, deck 2 paused",
+    " 119.7  Deck 1 glides back to its own tempo (+1.4 %)",
+    " 120.1  ⌨︎ Load deck 2",
+    " 122.2  Deck 2 paused",
+    " 122.5  djay started deck 2 on load · Relay paused it and returned to the start",
+    " 123.0  ⌨︎ Deck 2 beat jump forward",
+    " 130.2  Deck 2 sections · Intro 4 · Verse 4 · Chorus 16 · Drop 16 · Verse 8 · Chorus 8 · Buildup 8 · Chorus 8 · Outro 8",
+    " 130.2  Next: Roll into drop · incoming from its Intro",
+    " 130.6  ⌨︎ Deck 2 beat jump forward",
+    " 130.9  Deck 2 cued at its Intro",
+    " 130.9  Roll into drop · deck 1 → 2 · Same key · Tempo +2.7%",
+    " 155.7  ▸ Sync",
+    " 159.7  ▸ Roll 1\/2",
+    " 159.7  ⌨︎ Deck 1 roll 1\/2 held",
+    " 161.6  ▸ Roll 1\/4",
+    " 161.7  ⌨︎ Deck 1 roll 1\/4 held",
+    " 162.6  ▸ Roll 1\/8",
+    " 162.6  ⌨︎ Deck 1 roll 1\/8 held",
+    " 163.5  ▸ Start incoming",
+    " 163.6  ▸ Drop · crossfader slam",
+    " 163.6  ⌨︎ Crossfader right",
+    " 163.8  Deck 2 playing",
+    " 164.1  ▸ Stop outgoing",
+    " 164.2  Deck 1 paused",
+    " 165.8  Roll into drop done · deck 2 playing, deck 1 paused",
+    " 165.8  Deck 2 glides back to its own tempo (+2.6 %)",
+    " 166.1  ⌨︎ Load deck 1",
+    " 168.8  Deck 1 paused",
+    " 169.1  djay started deck 1 on load · Relay paused it and returned to the start",
+    " 169.6  ⌨︎ Deck 1 beat jump forward",
+    " 173.4  Deck 1 sections · Intro 17 · Groove 17",
+    " 173.4  Next: Double drop on Buildup → Chorus · incoming from its Intro",
+    " 173.8  ⌨︎ Deck 1 beat jump forward",
+    " 175.7  Deck 1 cued at Trim (planned Intro)",
+    " 175.7  ⌨︎ Deck 2 tempo +",
+    " 197.9  Control released. djay is no longer the front app."
+  ],
+  "keysSent" : 67,
+  "kind" : "set",
+  "loads" : [
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    }
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "FAILED",
+  "syncBefore" : [
+    false,
+    false
+  ],
+  "version" : "0.5.0"
+}

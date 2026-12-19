@@ -1,0 +1,38 @@
+{
+  "accessibilityTrusted" : false,
+  "buildHash" : "d43246df51c5bd5ed17dcd857b6ad0aca3be4db72ff36693afdf12796b826a8a",
+  "buttons" : [
+
+  ],
+  "clockEvidence" : [
+
+  ],
+  "completed" : false,
+  "djayVersion" : "6.0.2",
+  "handoffs" : 0,
+  "history" : [
+    "Launch Services could not open the Relay verifier. The application cannot be opened for an unexpected reason, error=Error Domain=NSOSStatusErrorDomain Code=-10827 \"kLSNoExecutableErr: The executable is missing\" UserInfo={_LSLine=4357, _LSFunction=_LSOpenStuffCallLocal, _LSFile=LSOpenCore.mm, _LSErrorMessage=kLSNoExecutableErr}"
+  ],
+  "lastStage" : "runner",
+  "loadDecks" : [
+
+  ],
+  "loaded" : 0,
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "paths" : [
+
+  ],
+  "probeResponses" : [
+
+  ],
+  "result" : "BLOCKED",
+  "samples" : [
+
+  ],
+  "supportedControls" : [
+
+  ],
+  "verifiedCounters" : 0,
+  "version" : "0.4.3",
+  "visibleDjayInstances" : 0
+}

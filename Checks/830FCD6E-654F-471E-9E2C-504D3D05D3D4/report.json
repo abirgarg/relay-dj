@@ -1,0 +1,584 @@
+{
+  "assisted" : false,
+  "buildHash" : "dcd7fe88aabc88ec362191a7a15b745abca6966d52ddf54878489afffa86a5f9",
+  "clocks" : [
+    {
+      "after" : [
+        203,
+        334
+      ],
+      "before" : [
+        205,
+        334
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        110,
+        249
+      ],
+      "before" : [
+        110,
+        250
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    },
+    {
+      "after" : [
+        107,
+        192
+      ],
+      "before" : [
+        108,
+        192
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    },
+    {
+      "after" : [
+        17,
+        186
+      ],
+      "before" : [
+        17,
+        188
+      ],
+      "live" : 2,
+      "moving" : [
+        false,
+        true
+      ],
+      "playing" : [
+        false,
+        true
+      ]
+    },
+    {
+      "after" : [
+        131,
+        130
+      ],
+      "before" : [
+        132,
+        130
+      ],
+      "live" : 1,
+      "moving" : [
+        true,
+        false
+      ],
+      "playing" : [
+        true,
+        false
+      ]
+    }
+  ],
+  "completed" : true,
+  "djayVersion" : "6.0.2",
+  "features" : [
+    {
+      "control" : "sections",
+      "deck" : 1,
+      "outcome" : "11"
+    },
+    {
+      "control" : "sections",
+      "deck" : 2,
+      "outcome" : "14"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sections",
+      "deck" : 1,
+      "outcome" : "9"
+    },
+    {
+      "control" : "sync",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "filter",
+      "deck" : 2,
+      "outcome" : "moved"
+    },
+    {
+      "control" : "roll",
+      "deck" : 2,
+      "outcome" : "held"
+    },
+    {
+      "control" : "filter",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sections",
+      "deck" : 2,
+      "outcome" : "7"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "on"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sections",
+      "deck" : 1,
+      "outcome" : "10"
+    },
+    {
+      "control" : "glide",
+      "deck" : 2,
+      "outcome" : "own tempo"
+    },
+    {
+      "control" : "sync",
+      "deck" : 1,
+      "outcome" : "on"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "cut"
+    },
+    {
+      "control" : "roll",
+      "deck" : 2,
+      "outcome" : "held"
+    },
+    {
+      "control" : "low",
+      "deck" : 1,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "filter",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "low",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "glide",
+      "deck" : 1,
+      "outcome" : "own tempo"
+    },
+    {
+      "control" : "sync",
+      "deck" : 2,
+      "outcome" : "restored"
+    },
+    {
+      "control" : "sync",
+      "deck" : 1,
+      "outcome" : "restored"
+    }
+  ],
+  "finalPaused" : true,
+  "handoffs" : [
+    {
+      "bpm" : [
+        122,
+        122
+      ],
+      "entry" : "Pre-Chorus",
+      "exit" : "Breakdown → Chorus",
+      "from" : 1,
+      "gridCorrections" : 0,
+      "gridMovedMs" : 0,
+      "harmony" : "Harmonic −1",
+      "incomingPlaying" : true,
+      "key" : [
+        "Db",
+        "Gb"
+      ],
+      "lead" : 10,
+      "move" : "doubleDrop",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Groove",
+      "paths" : [
+        [
+          0,
+          0.5
+        ],
+        [
+          0.5,
+          1
+        ]
+      ],
+      "seconds" : 46.019821624999999,
+      "slamMs" : 15711,
+      "tempo" : "Tempo match",
+      "timing" : "grid",
+      "to" : 2
+    },
+    {
+      "bpm" : [
+        122,
+        125
+      ],
+      "entry" : "Drop",
+      "exit" : "Pre-Chorus → Chorus",
+      "from" : 2,
+      "gridCorrections" : 0,
+      "gridMovedMs" : 0,
+      "harmony" : "Energy boost +2",
+      "incomingPlaying" : true,
+      "key" : [
+        "Gb",
+        "Ab"
+      ],
+      "lead" : 0,
+      "move" : "switchUp",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Pre-Chorus",
+      "paths" : [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds" : 14.585116749999999,
+      "slamMs" : -27,
+      "tempo" : "Tempo +2.5%",
+      "timing" : "grid",
+      "to" : 1
+    },
+    {
+      "bpm" : [
+        123.09999999999999,
+        122.5
+      ],
+      "entry" : "Intro",
+      "exit" : "Buildup → Drop",
+      "from" : 1,
+      "gridCorrections" : 0,
+      "gridMovedMs" : 0,
+      "harmony" : "Harmonic +1",
+      "incomingPlaying" : true,
+      "key" : [
+        "Ab",
+        "Eb"
+      ],
+      "lead" : 17,
+      "move" : "doubleDrop",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Verse",
+      "paths" : [
+        [
+          0,
+          0.5
+        ],
+        [
+          0.5,
+          1
+        ]
+      ],
+      "seconds" : 59.337144541999997,
+      "slamMs" : 15569,
+      "tempo" : "Tempo match",
+      "timing" : "grid",
+      "to" : 2
+    },
+    {
+      "bpm" : [
+        122.5,
+        125
+      ],
+      "entry" : "Verse",
+      "exit" : "Break → Groove",
+      "from" : 2,
+      "gridCorrections" : 0,
+      "gridMovedMs" : 0,
+      "harmony" : "Harmonic +1",
+      "incomingPlaying" : true,
+      "key" : [
+        "Eb",
+        "Bb"
+      ],
+      "lead" : 4,
+      "move" : "dropSwap",
+      "outgoingPaused" : true,
+      "outgoingSection" : "Break",
+      "paths" : [
+        [
+          0,
+          0.5
+        ],
+        [
+          0.5,
+          1
+        ]
+      ],
+      "seconds" : 18.319329083,
+      "slamMs" : 10,
+      "tempo" : "Tempo +1.5%",
+      "timing" : "grid",
+      "to" : 1
+    }
+  ],
+  "history" : [
+    "   1.8  Connecting to djay…",
+    "   9.5  Read 82 songs in 9 s",
+    "   9.8  ⌨︎ Load deck 1",
+    "  11.9  Deck 1 paused",
+    "  12.2  djay started deck 1 on load · Relay paused it and returned to the start",
+    "  22.9  ⌨︎ Deck 1 beat jump forward",
+    "  31.6  Deck 1 sections · Intro 8 · Buildup 8 · Drop 8 · Groove 8 · Breakdown 8 · Chorus 8 · Buildup 20 · Drop 20 · Groove 8 · Outro 8",
+    "  31.8  ⌨︎ Load deck 2",
+    "  36.7  Deck 2 paused",
+    "  37.1  djay started deck 2 on load · Relay paused it and returned to the start",
+    "  47.9  ⌨︎ Deck 2 beat jump forward",
+    "  79.7  Deck 2 sections · Verse 16 · Pre-Chorus 10 · Chorus 16 · Verse 14 · Pre-Chorus 8 · Chorus 16 · Post-Chorus 8 · Bridge 8 · Breakdown 16 · Bridge 8 · Buildup 8 · Chorus 16 · Outro 16",
+    "  80.0  ⌨︎ Deck 1 beat jump forward",
+    "  80.3  Deck 1 cued at its Intro",
+    "  80.3  ⌨︎ Crossfader left",
+    "  80.4  Deck 1 playing",
+    "  81.7  Set started on deck 1",
+    "  81.7  Next: Double drop on Breakdown → Chorus · incoming from its Pre-Chorus",
+    "  82.0  ⌨︎ Deck 2 beat jump forward",
+    "  85.3  Deck 2 cued at its Pre-Chorus",
+    " 131.3  Double drop · deck 1 → 2 · Harmonic −1 · Tempo match",
+    " 131.3  Key moment: Breakdown → Chorus on deck 1 · deck 2 comes in 10 bars before, from its Pre-Chorus",
+    " 136.5  ▸ Cut incoming bass",
+    " 136.5  ⌨︎ Deck 2 low kill",
+    " 139.2  ▸ Start incoming",
+    " 139.3  Deck 2 playing",
+    " 155.1  ▸ Crossfader to centre",
+    " 155.1  ⌨︎ Crossfader centre",
+    " 159.0  ▸ Cut outgoing bass",
+    " 159.0  ⌨︎ Deck 1 low kill",
+    " 159.1  ▸ Bass in",
+    " 159.1  ⌨︎ Deck 2 low kill",
+    " 174.7  ▸ Drop · crossfader slam",
+    " 174.7  ⌨︎ Crossfader right",
+    " 175.2  ▸ Stop outgoing",
+    " 175.3  Deck 1 paused",
+    " 175.7  ▸ Restore bass",
+    " 175.7  ⌨︎ Deck 1 low kill",
+    " 177.4  Timed on the bar grid",
+    " 177.4  Double drop done · deck 2 playing, deck 1 paused",
+    " 177.6  ⌨︎ Load deck 1",
+    " 179.8  Deck 1 paused",
+    " 180.1  djay started deck 1 on load · Relay paused it and returned to the start",
+    " 190.9  ⌨︎ Deck 1 beat jump forward",
+    " 193.6  Deck 1 sections · Intro 8 · Buildup 8 · Drop 8 · Groove 8 · Verse 16 · Buildup 8 · Drop 8 · Groove 8",
+    " 193.6  Next: Switch-up on Pre-Chorus → Chorus · incoming from its Drop",
+    " 194.0  ⌨︎ Deck 1 beat jump forward",
+    " 194.8  Deck 1 cued at its Drop",
+    " 221.8  Switch-up · deck 2 → 1 · Energy boost +2 · Tempo +2.5%",
+    " 221.8  Key moment: Pre-Chorus → Chorus on deck 2",
+    " 225.8  ▸ Sync",
+    " 226.1  ▸ Filter rise",
+    " 232.1  ▸ Roll 1\/2",
+    " 232.1  ⌨︎ Deck 2 roll 1\/2 held",
+    " 233.1  Skipped a late roll 1\/4",
+    " 233.6  ▸ Start incoming",
+    " 233.8  ▸ Drop · crossfader slam",
+    " 233.8  ⌨︎ Crossfader left",
+    " 233.8  Deck 1 playing",
+    " 234.3  ▸ Stop outgoing",
+    " 234.3  Deck 2 paused",
+    " 234.7  ▸ Filter neutral",
+    " 236.4  Timed on the bar grid",
+    " 236.4  Switch-up done · deck 1 playing, deck 2 paused",
+    " 236.4  Deck 1 glides back to its own tempo (+2.4 %)",
+    " 236.6  ⌨︎ Load deck 2",
+    " 239.1  Deck 2 paused",
+    " 239.4  djay started deck 2 on load · Relay paused it and returned to the start",
+    " 250.2  ⌨︎ Deck 2 beat jump forward",
+    " 260.2  Deck 2 sections · Intro 17 · Groove 21 · Break 17 · Groove 42 · Outro 4 · Outro 12",
+    " 260.2  Next: Double drop on Buildup → Drop · incoming from its Intro",
+    " 260.5  ⌨︎ Deck 2 beat jump forward",
+    " 260.8  Deck 2 cued at its Intro",
+    " 261.7  ⌨︎ Deck 1 tempo +",
+    " 270.9  Double drop · deck 1 → 2 · Harmonic +1 · Tempo match",
+    " 270.9  Key moment: Buildup → Drop on deck 1 · deck 2 comes in 17 bars before, from its Intro",
+    " 274.8  ▸ Sync",
+    " 276.2  ▸ Cut incoming bass",
+    " 276.2  ⌨︎ Deck 2 low kill",
+    " 279.0  ▸ Start incoming",
+    " 279.1  Deck 2 playing",
+    " 308.1  ▸ Crossfader to centre",
+    " 308.1  ⌨︎ Crossfader centre",
+    " 312.0  ▸ Cut outgoing bass",
+    " 312.0  ⌨︎ Deck 1 low kill",
+    " 312.0  ▸ Bass in",
+    " 312.0  ⌨︎ Deck 2 low kill",
+    " 327.6  ▸ Drop · crossfader slam",
+    " 327.6  ⌨︎ Crossfader right",
+    " 328.1  ▸ Stop outgoing",
+    " 328.2  Deck 1 paused",
+    " 328.6  ▸ Restore bass",
+    " 328.6  ⌨︎ Deck 1 low kill",
+    " 330.2  Timed on the bar grid",
+    " 330.2  Double drop done · deck 2 playing, deck 1 paused",
+    " 330.2  Deck 2 glides back to its own tempo (-0.5 %)",
+    " 330.4  ⌨︎ Load deck 1",
+    " 333.6  Deck 1 paused",
+    " 334.0  djay started deck 1 on load · Relay paused it and returned to the start",
+    " 344.7  ⌨︎ Deck 1 beat jump forward",
+    " 347.7  Deck 1 sections · Intro 1 · Verse 4 · Chorus 16 · Drop 8 · Verse 8 · Chorus 8 · Buildup 8 · Chorus 8 · Outro 8",
+    " 347.7  Next: Drop swap on Break → Groove · incoming from its Verse",
+    " 348.0  ⌨︎ Deck 1 beat jump forward",
+    " 348.6  Deck 1 cued at its Verse",
+    " 349.5  ⌨︎ Deck 2 tempo −",
+    " 354.9  Deck 2 is back at its own tempo",
+    " 370.7  Drop swap · deck 2 → 1 · Harmonic +1 · Tempo +1.5%",
+    " 370.7  Key moment: Break → Groove on deck 2 · deck 1 comes in 4 bars before, from its Verse",
+    " 374.5  ▸ Sync",
+    " 375.5  ▸ Cut incoming bass",
+    " 375.5  ⌨︎ Deck 1 low kill",
+    " 378.3  ▸ Start incoming",
+    " 378.4  ▸ Crossfader to centre",
+    " 378.4  ⌨︎ Crossfader centre",
+    " 378.5  ▸ Cut outgoing bass",
+    " 378.5  ⌨︎ Deck 2 low kill",
+    " 378.5  ▸ Filter rise",
+    " 378.6  Deck 1 playing",
+    " 385.3  ▸ Roll 1\/4",
+    " 385.3  ⌨︎ Deck 2 roll 1\/4 held",
+    " 386.3  ▸ Bass in",
+    " 386.3  ⌨︎ Deck 1 low kill",
+    " 386.3  ▸ Drop · crossfader slam",
+    " 386.3  ⌨︎ Crossfader left",
+    " 386.8  ▸ Stop outgoing",
+    " 386.8  Deck 2 paused",
+    " 387.3  ▸ Filter neutral",
+    " 387.3  ▸ Restore bass",
+    " 387.3  ⌨︎ Deck 2 low kill",
+    " 389.0  Timed on the bar grid",
+    " 389.0  Drop swap done · deck 1 playing, deck 2 paused",
+    " 389.0  Deck 1 glides back to its own tempo (+2.0 %)",
+    " 389.0  ⌨︎ Deck 1 tempo +",
+    " 412.1  Deck 1 is back at its own tempo",
+    " 413.8  SYNC put back as Relay found it",
+    " 413.8  Set complete · 4 transitions. The last song keeps playing."
+  ],
+  "keysSent" : 138,
+  "kind" : "set",
+  "loads" : [
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 2,
+      "paused" : true,
+      "titleMatched" : true
+    },
+    {
+      "atStart" : true,
+      "autoPlayed" : true,
+      "deck" : 1,
+      "paused" : true,
+      "titleMatched" : true
+    }
+  ],
+  "macOS" : "Version 27.2 (Build 26B123)",
+  "result" : "PASS",
+  "syncAfter" : [
+    false,
+    true
+  ],
+  "syncBefore" : [
+    false,
+    true
+  ],
+  "syncKept" : [
+
+  ],
+  "version" : "0.5.0"
+}

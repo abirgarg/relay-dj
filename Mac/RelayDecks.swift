@@ -1,0 +1,349 @@
+import SwiftUI
+import ApplicationServices
+
+@main
+@MainActor
+enum RelayEntry {
+    static func main() {
+        if Inspector.folder != nil { exit(Inspector.run()) }
+        // Lets the terminal runner learn whether this launch context has deck access.
+        if let i = CommandLine.arguments.firstIndex(of: "--trust-probe"), CommandLine.arguments.indices.contains(i + 1) {
+            try? (AXIsProcessTrusted() ? "1" : "0").write(toFile: CommandLine.arguments[i + 1], atomically: true, encoding: .utf8)
+            exit(0)
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--record-runner-block") {
+            let reason = CommandLine.arguments.indices.contains(i + 1) ? CommandLine.arguments[i + 1] : "Runner blocked."
+            do { try CheckEvidence.recordBlock(reason) } catch {
+                FileHandle.standardError.write(Data(("Cannot record launch diagnostics. " + error.localizedDescription + "\n").utf8))
+                exit(2)
+            }
+            return
+        }
+        RelayDecksApp.main()
+    }
+}
+
+@MainActor
+struct RelayDecksApp: App {
+    @StateObject private var engine = Engine()
+    var body: some Scene {
+        Window("Relay", id: "relay") {
+            Group {
+                if CheckEvidence.token != nil { CheckView(engine: engine) } else { Home(engine: engine) }
+            }
+            .preferredColorScheme(.dark).tint(relayLime)
+            .frame(minWidth: 980, minHeight: 680)
+            .background(relayInk)
+            .onDisappear { engine.stop() }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 780)
+    }
+}
+
+private struct StyleChoice: Identifiable {
+    let id: String, name: String, detail: String
+}
+private let styles = [
+    StyleChoice(id: "auto", name: "Auto", detail: "Chooses a move per pair from tempo, key and energy. Never three alike in a row."),
+    StyleChoice(id: "hypnotic", name: "Hypnotic", detail: "Long, patient blends with a bass swap on the phrase. Inspired by Boris Brejcha's minimal techno."),
+    StyleChoice(id: "festival", name: "Festival", detail: "Loops that shorten 4 → 2 → 1 → ½ beat into a drop swap. Inspired by Martin Garrix's build-ups."),
+    StyleChoice(id: "edit", name: "Live edits", detail: "Phrase cuts, loop rolls, echo and brake exits. Inspired by Fred again..'s live edits."),
+    StyleChoice(id: "native", name: "djay transition", detail: "djay's own automatic crossfade, finished by Relay if it runs long."),
+    StyleChoice(id: "cut", name: "Cut", detail: "Clean cuts on the phrase line.")
+]
+
+@MainActor
+struct Home: View {
+    @ObservedObject var engine: Engine
+    @State private var minutes = 15
+    @State private var shape = "arc"
+    @State private var style = "auto"
+    @State private var eq = true
+    @State private var loops = true
+    @State private var fx = true
+    @State private var sync = true
+    @State private var drops = true
+    @State private var favorites = false
+    @State private var background = true
+    @State private var tab = 0
+    @State private var query = ""
+    @State private var confirm: String?
+    @State private var trusted = AXIsProcessTrusted()
+    @State private var showLog = false
+
+    private var options: Engine.Options {
+        Engine.Options(minutes: minutes, shape: shape, style: style, eq: eq, loops: loops, fx: fx, sync: sync, favorites: favorites, drops: drops, background: background)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ScrollView { sidebar.padding(22) }
+                .frame(width: 300)
+                .background(relaySurface)
+            VStack(alignment: .leading, spacing: 16) {
+                header
+                if !trusted { permissionBanner }
+                LiveBoard(mix: engine.mix)
+                Picker("", selection: $tab) {
+                    Text("Playlists").tag(0)
+                    Text("Set plan").tag(1)
+                    Text("Log").tag(2)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Group {
+                    switch tab {
+                    case 1: planView
+                    case 2: logView
+                    default: playlistView
+                    }
+                }.frame(maxHeight: .infinity, alignment: .top)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .background(relayInk)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in trusted = AXIsProcessTrusted() }
+        .onChange(of: engine.plan.count) { _, n in if n > 0 { tab = 1 } }
+        .confirmationDialog("Start a \(minutes)-minute set?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+            Button("Start with “\(confirm ?? "")”") { if let name = confirm { engine.start(.set(name), options) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Relay brings djay to the front, loads songs onto both paused decks and mixes them. Switching apps releases control immediately; the current song keeps playing.")
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 2) {
+                Label("RELAY", systemImage: "waveform").font(.system(size: 26, weight: .black)).italic().foregroundStyle(relayLime)
+                Text("AUTOMATIC DJ FOR DJAY · 0.5").font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Set length").font(.headline)
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(minutes)").font(.system(size: 40, weight: .semibold, design: .rounded)).monospacedDigit()
+                    Text("min").foregroundStyle(.secondary)
+                    Spacer()
+                    Stepper("", value: $minutes, in: 3...120, step: 1).labelsHidden()
+                }
+                HStack(spacing: 6) {
+                    ForEach([5, 15, 30, 60, 90], id: \.self) { m in
+                        Button("\(m)") { minutes = m }.buttonStyle(.bordered).tint(minutes == m ? relayLime : .gray)
+                    }
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Energy shape").font(.headline)
+                Picker("", selection: $shape) {
+                    Text("Flow").tag("flow"); Text("Rise").tag("lift"); Text("Arc").tag("arc"); Text("Peak").tag("peak")
+                }.pickerStyle(.segmented).labelsHidden()
+                Text(["flow": "Smooth key and tempo neighbours, gentle waves.", "lift": "Starts low and climbs to the strongest tracks.",
+                      "arc": "Warm-up, breather, peak and release.", "peak": "High energy throughout with short dips."][shape] ?? "")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Mixing style").font(.headline)
+                ForEach(styles) { s in
+                    Button { style = s.id } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Image(systemName: style == s.id ? "largecircle.fill.circle" : "circle").foregroundStyle(style == s.id ? relayLime : .secondary)
+                                Text(s.name).fontWeight(.semibold)
+                            }
+                            if style == s.id { Text(s.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, 24) }
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Tools").font(.headline)
+                toolRow("EQ and bass swaps", $eq)
+                toolRow("Loops and rolls", $loops)
+                toolRow("Echo and brake", $fx)
+                toolRow("Beatmatch with Sync", $sync)
+                toolRow("Find drops for build-ups", $drops)
+                toolRow("Taste from Favourite Songs", $favorites)
+                toolRow("Keep mixing while I use other apps", $background)
+                Text("Only controls Relay can read back in djay are used. Each one is checked after every press.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.toggleStyle(.switch)
+            Divider()
+            Text(background ? "Relay keeps mixing while you work in other apps. Move djay's crossfader, stop the playing deck or press Release to take over."
+                            : "Switching away from djay releases control instantly.")
+                .font(.callout.bold()).foregroundStyle(relayLime).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .disabled(engine.busy)
+    }
+
+    private func toolRow(_ title: String, _ value: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(engine.busy ? "Live" : "Your set").font(.system(size: 30, weight: .bold))
+                Text(engine.status).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+            }
+            Spacer()
+            if engine.busy {
+                if let until = engine.until { Text(until, style: .timer).font(.title3.monospacedDigit()).foregroundStyle(.secondary) }
+                Button(role: .destructive) { engine.stop() } label: { Label("Release control", systemImage: "hand.raised.fill") }
+                    .keyboardShortcut(.cancelAction).controlSize(.large)
+            } else {
+                Button { engine.start(.scan, options) } label: { Label("Read djay", systemImage: "arrow.clockwise") }.controlSize(.large)
+            }
+        }
+    }
+
+    private var permissionBanner: some View {
+        HStack {
+            Image(systemName: "lock.shield").foregroundStyle(.orange)
+            Text("Relay needs deck access: System Settings → Privacy & Security → Accessibility → Relay Decks.")
+            Spacer()
+            Button("Allow…") { DjayApp.requestAccess() }
+        }.padding(12).background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var playlistView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if engine.playlists.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Get djay ready").font(.title3.bold())
+                    Text("1  Open djay in Two Decks with Apple Music → Playlists showing.")
+                    Text("2  Pause both decks and keep the volume comfortable.")
+                    Text("3  Click Read djay, then choose a playlist to start the set.")
+                }.foregroundStyle(.secondary)
+            } else {
+                TextField("Filter playlists", text: $query).textFieldStyle(.roundedBorder)
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(engine.playlists.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { name in
+                            Button { confirm = name } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "music.note.list").foregroundStyle(relayLime)
+                                    Text(name).fontWeight(.medium)
+                                    if name == engine.selectedPlaylist { Text("selected in djay").font(.caption).foregroundStyle(.secondary) }
+                                    Spacer()
+                                    Image(systemName: "play.fill").foregroundStyle(relayLime)
+                                }.padding(12).background(relaySurface, in: RoundedRectangle(cornerRadius: 10))
+                            }.buttonStyle(.plain).disabled(engine.busy)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var planView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if engine.plan.isEmpty { Text("Start a set to see the planned order, keys, tempos and energy curve.").foregroundStyle(.secondary) }
+            else {
+                Text(engine.planSummary).font(.callout).foregroundStyle(.secondary)
+                PlanList(plan: engine.plan, now: engine.mix.nowIndex)
+            }
+        }
+    }
+
+    private var logView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    if !engine.capabilities.isEmpty {
+                        ForEach(engine.capabilities, id: \.self) { Text($0).font(.caption.monospaced()).foregroundStyle(relayLime.opacity(0.8)) }
+                        Divider().padding(.vertical, 4)
+                    }
+                    ForEach(Array(engine.log.enumerated()), id: \.offset) { i, line in
+                        Text(line).font(.caption.monospaced()).foregroundStyle(.secondary).id(i)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+            }
+            .onChange(of: engine.log.count) { _, n in proxy.scrollTo(n - 1, anchor: .bottom) }
+        }
+    }
+}
+
+@MainActor
+struct CheckView: View {
+    @ObservedObject var engine: Engine
+    @State private var ran = false
+    @State private var extras = CommandLine.arguments.contains("--extras")
+    @State private var trusted = AXIsProcessTrusted()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label(extras ? "Relay feature check" : "Relay live check", systemImage: "checkmark.seal").font(.system(size: 28, weight: .bold)).foregroundStyle(relayLime)
+            Text(extras ? "Plays one song on deck 1 and tests Sync, bass kill, filter, a 4 → 2 → 1 loop build, echo, beat jump, roll, a bass-swap blend and a brake stop, reading each control back."
+                        : "Loads three songs from the playlist selected in djay, plays deck 1, blends to deck 2 with Relay's bass-swap fade, reloads deck 1, returns with djay's own transition, then pauses both decks. Every step is measured.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Keep djay in front and the volume comfortable. Switching apps stops the check.").font(.callout.bold())
+            LiveBoard(mix: engine.mix)
+            Text(ran ? engine.status : "Ready.").font(.headline).textSelection(.enabled)
+            HStack {
+                if !trusted && !AXIsProcessTrusted() {
+                    Button("Allow deck control") { DjayApp.requestAccess() }
+                } else if !ran {
+                    Button(extras ? "Run feature check" : "Run live check") { begin() }.buttonStyle(.borderedProminent).foregroundStyle(.black)
+                } else if engine.busy {
+                    ProgressView().controlSize(.small)
+                    Button("Release control") { engine.stop() }
+                } else {
+                    Text(engine.result).font(.title2.bold()).foregroundStyle(engine.result == "PASS" ? relayLime : .orange)
+                    Button("Close") { NSApp.terminate(nil) }
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(engine.log.enumerated()), id: \.offset) { _, line in Text(line).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+            }
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(relayInk)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in trusted = AXIsProcessTrusted() }
+        .task { await autostart() }
+    }
+    private func argument(_ name: String) -> String? {
+        let a = CommandLine.arguments
+        guard let i = a.firstIndex(of: name), a.indices.contains(i + 1) else { return nil }
+        return a[i + 1]
+    }
+    private func begin() {
+        ran = true
+        // A timed set can also be started from the terminal runner for testing.
+        if let playlist = argument("--set") {
+            var o = Engine.Options(minutes: Int(argument("--minutes") ?? "") ?? 5, shape: argument("--shape") ?? "arc", style: argument("--style") ?? "auto")
+            o.drops = !CommandLine.arguments.contains("--no-drops")
+            o.favorites = CommandLine.arguments.contains("--favorites")
+            o.background = CommandLine.arguments.contains("--background")
+            engine.start(.set(playlist), o)
+            return
+        }
+        engine.start(extras ? .extras : .check, Engine.Options(minutes: 4, shape: "flow", style: "auto"))
+    }
+    private func autostart() async {
+        guard CommandLine.arguments.contains("--autostart"), !ran else { return }
+        if !AXIsProcessTrusted() {
+            DjayApp.requestAccess()
+            for _ in 0..<600 { if AXIsProcessTrusted() { break }; try? await Task.sleep(for: .seconds(1)) }
+        }
+        trusted = AXIsProcessTrusted()
+        guard trusted, !ran else { return }
+        // Wait for Relay's own launch activation to finish before handing djay
+        // the focus. A background session never takes the focus at all.
+        if !CommandLine.arguments.contains("--background") {
+            for _ in 0..<30 where !NSApp.isActive { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        try? await Task.sleep(for: .seconds(1.5))
+        begin()
+    }
+}
