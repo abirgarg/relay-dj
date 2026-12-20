@@ -100,3 +100,125 @@ print("jog:", allAttrs("Jogwheel, Deck 1"))
 print("pitch bend+:", allAttrs("Pitch Bend +, Deck 1"))
 print("phrase:", (named["Phrase, Deck 1"] ?? []).map { s($0, "AXValue") + "/" + s($0, "AXTitle") })
 if arg == "read" { exit(0) }
+
+// ---------------------------------------------------------------- active probe
+// Runs only with both decks paused. Works on deck 2 with the crossfader on deck 1.
+func playing(_ d: Int) -> Bool { val("Play / Pause, Deck \(d)") == "Active" }
+guard !playing(1) && !playing(2) else { print("ABORT: a deck is playing"); exit(3) }
+func sheetUp() -> Bool { ((v(window, "AXSheets") as? [AXUIElement]) ?? []).count > 0 }
+var results = [String: Any]()
+func rec(_ k: String, _ x: Any) { results[k] = x; print("•", k, "=", x) }
+let D = 2
+let xf0 = val("Crossfader")
+rec("start.crossfader", xf0)
+if xf0 != "0%" { key(123, [.maskShift, .maskCommand], arrow: true); sleep(0.4) }   // jump crossfader to deck 1: deck 2 silent
+rec("silent.crossfader", val("Crossfader"))
+guard val("Crossfader") == "0%" else { print("ABORT: crossfader not on deck 1"); exit(4) }
+func pads() -> [String] { (1...8).map { n in let e = el("Cue \(n), Deck \(D)"); return e.map { "t=\(s($0, "AXTitle"))|v=\(s($0, "AXValue"))|h=\(s($0, "AXHelp"))|sel=\(s($0, "AXSelected"))" } ?? "none" } }
+let base = pads()
+rec("pads.before", base)
+let deckTime0 = val("Time, Deck \(D)")
+rec("deck2.time0", deckTime0)
+// 1. Set Cue Point on an empty pad 1-4 via the menu shortcut (⌥O ⌥I ⌥U ⌥Y)
+let setKeys: [CGKeyCode] = [31, 34, 32, 16]   // o i u y
+let emptyIdx = (0..<4).first { base[$0].hasPrefix("t=|v=|") }
+var placed: Int? = nil
+if let i = emptyIdx, !sheetUp() {
+    key(setKeys[i], [.maskAlternate]); sleep(0.5)
+    let after = pads()
+    rec("pads.afterSetCue\(i+1)", after)
+    rec("setCue.changed", after[i] != base[i])
+    placed = i + 1
+}
+// 2. Jump away, then press the pad: does it jump back / start playback?
+if let p = placed {
+    key(28, []); sleep(0.6)            // deck 2 beat jump forward = "8"
+    rec("afterJump.time", val("Time, Deck \(D)"))
+    _ = press("Cue \(p), Deck \(D)"); sleep(0.5)
+    rec("afterPad.time", val("Time, Deck \(D)")); rec("afterPad.playing", playing(D))
+    if playing(D) { _ = press("Play / Pause, Deck \(D)"); sleep(0.4) }
+}
+// 3. Empty pad press on 5-8: does it set a cue?
+let empty58 = (4..<8).first { base[$0].hasPrefix("t=|v=|") }
+var pressedEmpty: Int? = nil
+if let i = empty58, !sheetUp() {
+    _ = press("Cue \(i+1), Deck \(D)"); sleep(0.5)
+    let after = pads(); rec("pads.afterEmptyPress\(i+1)", after); rec("emptyPress.changed", after[i] != base[i])
+    rec("emptyPress.playing", playing(D)); if playing(D) { _ = press("Play / Pause, Deck \(D)"); sleep(0.4) }
+    pressedEmpty = i + 1
+}
+// 4. Edit mode delete of a single pad
+var editWorked = false
+if placed != nil || pressedEmpty != nil {
+    _ = press("Edit, Deck \(D)"); sleep(0.4)
+    rec("editMode.pads", pads())
+    rec("editMode.editValue", (named["Edit, Deck \(D)"] ?? []).map { s($0, "AXValue") })
+    if let p = pressedEmpty ?? placed { _ = press("Cue \(p), Deck \(D)"); sleep(0.5); let after = pads(); rec("editMode.afterPress\(p)", after); editWorked = after[p-1] == base[p-1] }
+    _ = press("Edit, Deck \(D)"); sleep(0.3)
+    rec("editMode.deletes", editWorked)
+    if editWorked, let p = placed, p != pressedEmpty {
+        _ = press("Edit, Deck \(D)"); sleep(0.3); _ = press("Cue \(p), Deck \(D)"); sleep(0.4); _ = press("Edit, Deck \(D)"); sleep(0.3)
+    }
+    let now = pads()
+    rec("pads.afterCleanup", now)
+    rec("pads.restored", now == base)
+    if now != base && base.allSatisfy({ $0.hasPrefix("t=|v=|") }) {
+        key(35, [.maskAlternate, .maskShift]); sleep(0.5)   // ⌥⇧P = Clear Cue Points deck 2: song had no owner cues
+        rec("clearCues.used", true); rec("pads.afterClear", pads()); rec("pads.restored2", pads() == base)
+    }
+}
+// 5. Sliders: step sizes, restored
+for name in ["Line volume", "Gain", "Low EQ", "Mid EQ", "High EQ", "Filter", "Tempo"] {
+    let n = "\(name), Deck \(D)"; let a = val(n)
+    _ = step(n, up: false); sleep(0.25); let b = val(n)
+    _ = step(n, up: true); sleep(0.25); let c = val(n)
+    rec("slider.\(name)", "\(a) -> \(b) -> \(c)")
+}
+// 6. Key raise / lower / match
+let k0 = val("Key, Deck \(D)")
+_ = press("Raise Key, Deck \(D)"); sleep(0.4); let k1 = val("Key, Deck \(D)")
+_ = press("Lower Key, Deck \(D)"); sleep(0.4); let k2 = val("Key, Deck \(D)")
+rec("key.raiseLower", "\(k0) -> \(k1) -> \(k2)")
+rec("key.otherDeck", val("Key, Deck 1"))
+_ = press("Match Key, Deck \(D)"); sleep(0.5); let k3 = val("Key, Deck \(D)")
+rec("key.match", "\(k0) -> \(k3)")
+if k3 != k0 { // undo with raise/lower until restored (max 6)
+    for _ in 0..<6 where val("Key, Deck \(D)") != k0 { _ = press("Lower Key, Deck \(D)"); sleep(0.3) }
+    if val("Key, Deck \(D)") != k0 { for _ in 0..<12 where val("Key, Deck \(D)") != k0 { _ = press("Raise Key, Deck \(D)"); sleep(0.3) } }
+}
+rec("key.restored", val("Key, Deck \(D)") == k0)
+// 7. Beat jump length
+var sizes = [val("Beat Jump Forward, Deck \(D)")]
+for _ in 0..<5 { _ = menu(["Deck \(D)", "Beat Jump", "Decrease Length"]); sleep(0.25); sizes.append(val("Beat Jump Forward, Deck \(D)")) }
+for _ in 0..<8 where val("Beat Jump Forward, Deck \(D)") != sizes[0] { _ = menu(["Deck \(D)", "Beat Jump", "Increase Length"]); sleep(0.25) }
+rec("beatJump.sizes", sizes); rec("beatJump.restored", val("Beat Jump Forward, Deck \(D)") == sizes[0])
+// 8. FX 2 and FX 3 toggles
+for slot in [2, 3] {
+    let path = ["Deck \(D)", "FX", "FX \(slot) Enabled"]
+    let before = checked(path)
+    _ = menu(path); sleep(0.3); let on = checked(path)
+    _ = menu(path); sleep(0.3); let off = checked(path)
+    rec("fx\(slot)", "\(String(describing: before)) -> \(String(describing: on)) -> \(String(describing: off))")
+}
+// 9. Pitch bend while playing silently: watch the tempo readouts during presses
+_ = press("Play / Pause, Deck \(D)"); sleep(1.0)
+if playing(D) && val("Crossfader") == "0%" {
+    var seen = Set<String>()
+    let tempoButtons = named.keys.filter { $0.hasSuffix(", Deck \(D)") && Double($0.split(separator: ",")[0]) != nil }
+    let t0 = Date()
+    while Date().timeIntervalSince(t0) < 3 {
+        _ = press("Pitch Bend +, Deck \(D)")
+        seen.insert("tempo=\(val("Tempo, Deck \(D)")) btn=\(tempoButtons.map { $0 }.joined(separator: ";"))")
+        sleep(0.03)
+    }
+    scan()
+    rec("pitchBend.readouts", Array(seen).sorted())
+    _ = press("Play / Pause, Deck \(D)"); sleep(0.4)
+}
+rec("end.playing", [playing(1), playing(2)])
+if xf0 != "0%" { if xf0 == "100%" { key(124, [.maskShift, .maskCommand], arrow: true) } else if xf0 == "50%" { key(126, [.maskShift, .maskCommand], arrow: true) }; sleep(0.4) }
+rec("end.crossfader", val("Crossfader"))
+let data = try! JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
+try! data.write(to: URL(fileURLWithPath: CommandLine.arguments.dropFirst(2).first ?? "probe-result.json"))
+print("done")
+
