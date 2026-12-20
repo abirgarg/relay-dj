@@ -2,8 +2,13 @@
 // djay, only through the guarded link, and never with system-wide input.
 const test = require("node:test"), a = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const root = path.resolve(__dirname, "..", "Mac");
-const files = Object.fromEntries(fs.readdirSync(root).filter(f => f.endsWith(".swift")).map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
+// Every Swift source, including Mac/Aspects/*.swift, keyed by its path under Mac/.
+const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(d =>
+    d.isDirectory() ? walk(path.join(dir, d.name)) : d.name.endsWith(".swift") ? [path.join(dir, d.name)] : []);
+const files = Object.fromEntries(walk(root).map(f => [path.relative(root, f), fs.readFileSync(f, "utf8")]));
 const all = Object.values(files).join("\n");
+// The engine is split across Engine*.swift and Aspects/*.swift.
+const engine = Object.entries(files).filter(([f]) => /^Engine.*\.swift$/.test(f) || f.startsWith("Aspects" + path.sep)).map(([, t]) => t).join("\n");
 
 test("one external target: djay's bundle identifier, created in one place", () => {
     a.equal((all.match(/AXUIElementCreateApplication\(/g) || []).length, 1);
@@ -52,7 +57,7 @@ test("the guard requires djay running in the same window, no dialog or text fiel
 });
 
 test("switching apps (unless in the background), djay quitting, sleep or Release stop the session", () => {
-    const e = files["Engine.swift"];
+    const e = engine;
     a.match(e, /if !options\.background \{[\s\S]*didActivateApplicationNotification/);
     a.match(e, /didTerminateApplicationNotification/);
     a.match(e, /willSleepNotification/);
@@ -78,7 +83,7 @@ test("no purchase, trial or account controls are ever addressed", () => {
 });
 
 test("loading only targets a paused, silent deck and parks it at the start", () => {
-    const load = files["Engine.swift"].split("private func load(")[1].split("// MARK: song structure")[0];
+    const load = engine.split(/\n    (?:private )?func load\(/)[1].split(/\n    (?:private )?func |\n    \/\/ MARK/)[0];
     a.match(load, /guard !playing\(deck\) else/);
     a.match(load, /Relay won't load it/);
     a.match(load, /"Go to Beginning"/);
@@ -86,8 +91,23 @@ test("loading only targets a paused, silent deck and parks it at the start", () 
 });
 
 test("log lines never carry song titles into reports", () => {
-    const e = files["Engine.swift"];
+    const e = engine;
     for (const line of e.split("\n")) {
         if (/(say|note)\(|BridgeIssue\(/.test(line)) a.doesNotMatch(line, /\.title\)/, line.trim());
+    }
+});
+
+test("Clear Cue Points (every cue of a song) is only sent by the pads aspect", () => {
+    for (const [name, text] of Object.entries(files)) {
+        if (name === path.join("Aspects", "Pads.swift") || name === "Shortcuts.swift") continue;
+        a.doesNotMatch(text, /\.clearCues\(/, name);
+    }
+});
+
+test("song-analysis edits and PRO pad modes are never pressed", () => {
+    for (const word of ["Shift Downbeat", "Reset Sections", "Toggle Section Editing", "BPM Half", "BPM Double", "Slice", "Pitch Cue",
+                        "Crossfader FX", "Precue", "Acapella", "Instrumental", "Percussive", "Tonal", "Unlock All PRO"]) {
+        a.ok(!new RegExp('(press|element|step)\\("[^"]*' + word).test(all), word);
+        a.ok(!new RegExp('deckName\\("' + word).test(all), word);
     }
 });

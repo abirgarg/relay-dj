@@ -57,6 +57,7 @@ struct CheckEvidence {
     var syncBefore: [Bool]?      // SYNC per deck when Relay took control
     var syncAfter: [Bool]?       // SYNC per deck after Relay put it back
     var syncKept = [Int]()       // decks left synced because switching off would change a playing song's speed
+    var extra = [String: Any]()  // aspect measurements (tick jitter, cues placed and cleared, …)
 
     mutating func feature(_ control: String, _ deck: Int, _ outcome: String) {
         features.append(["control": control, "deck": deck + 1, "outcome": outcome])
@@ -80,6 +81,7 @@ struct CheckEvidence {
         if let failure { j["failure"] = failure }
         if let syncBefore { j["syncBefore"] = syncBefore }
         if let syncAfter { j["syncAfter"] = syncAfter; j["syncKept"] = syncKept }
+        for (k, v) in extra where j[k] == nil { j[k] = v }
         if let url = Bundle.main.url(forResource: "RelaySourceHash", withExtension: nil),
            let hash = try? String(contentsOf: url, encoding: .utf8) { j["buildHash"] = hash }
         return j

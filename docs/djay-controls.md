@@ -1,0 +1,113 @@
+# djay Pro 6.0.2: controls Relay can reach (inventory, 20 Dec 2026)
+
+This is a read-only scan of djay's main window and menu bar through Accessibility (AX), using `axdump` (scratch tool) and `RelayMac --inspect`.
+- Every deck control is described as `"<Name>, Deck N"`, with N = 1 or 2.
+- Values are text.
+- djay reports `AXEnabled = false` on working controls, so never use it as evidence.
+- `AXWindows` is empty while djay is full screen in another space. Use `AXFocusedWindow` / `AXMainWindow`, as `currentWindow()` does.
+
+Status key:
+- **seen**: present in the AX tree, behaviour not yet measured.
+- **verified**: measured live in an earlier Relay run (see HANDOFF.md).
+- **probe**: needs the Phase 0 capability probe on a silent deck. It waits until you stop playing music in djay. Results will be added here.
+
+## Per deck (Deck 1 shown; Deck 2 identical)
+
+| AX description | Role / actions | Value | Status | Notes |
+|---|---|---|---|---|
+| `Play / Pause, Deck N` | button · Press | `Active` while playing | verified | keys `1` / `0` |
+| `Time, Deck N` | button · Press (toggles elapsed/remaining) | `-03:42` | verified | redrawn once a second |
+| `Duration, Deck N` | static text (hidden duplicate) | `04:10` | verified | |
+| `Section, Deck N` | static text | `Buildup`, `Drop`, … | verified | |
+| `Current Section, Deck N` | button | `-7` (bars left) | verified | redrawn once a second |
+| `BPM, Deck N` | static text | `132 BPM` | verified | analysed tempo |
+| `<bpm>, Deck N` | button | | verified | live tempo after pitch/sync |
+| `Tempo, Deck N` | slider · Increment/Decrement | `0%`, `-0.7%` | verified | nudge keys ⌃⌥3/4, ⌃⌥7/8 = 0.1 % |
+| `Sync, Deck N` (2 copies) | button · Press | `Active` | verified | linked across decks |
+| `BPM Half` / `BPM Double, Deck N` | button · Press | | seen | changes djay's beatgrid tempo reading: don't use in sets |
+| `Key, Deck N` | button · Press (cycles notation) | `b`, `e flat` | verified | spoken key names |
+| `Raise Key` / `Lower Key` / `Match Key, Deck N` | button · Press | | **probe** | Key shift / Match Key (menu ⇧2 / ⇧9) |
+| `Toggle Key Lock, Deck N` | button · Press | `Active` | verified | on by default |
+| `Pitch Bend +` / `Pitch Bend -, Deck N` | button · Press | | **probe** | **real pitch bend**: jog-style phase nudge |
+| `Jogwheel, Deck N` | unknown, no actions | | seen | not drivable through AX |
+| `Overview waveform` / `Waveform, Deck N` | unknown, no actions | | seen | no position exposed |
+| `Low` / `Mid` / `High EQ, Deck N` | slider · Increment/Decrement | `50%` = neutral, `0%` = killed | verified (kill) / **probe** (step size) | kill keys ⌃X/C/V, ⌃B/N/M; ± keys ⌃W/E/R ⌃S/D/F (deck 1) |
+| `Filter, Deck N` | slider · Increment/Decrement | `50%` neutral, 5 % steps | verified | > 50 % = high-pass |
+| `Gain, Deck N` | slider · Increment/Decrement | `50%` (here 42–43 %) | **probe** | gain matching |
+| `Line volume, Deck N` | slider · Increment/Decrement | `100%` | **probe** (step size) | channel fader |
+| `EQ Type, Deck N` | pop-up | | seen | don't change |
+| `Filter Effects, Deck N` | pop-up | | seen | don't change |
+| `Loop, Deck N` | button · Press (title = length) | title `4 Beats`, value `Active` | verified | keys A / L |
+| `Loop Half` / `Loop Double, Deck N` | button · Press | | verified | |
+| `Loop Roll, Deck N` | button · Press (pad mode) | | seen | roll keys ⌃1…5 / ⌃6…0 verified |
+| `Looping, Deck N` | button (pad mode, shows options) | | seen | |
+| `Beat Jump Backward` / `Forward, Deck N` | button · Press | value = jump size, `Phrase` | verified | menu Beat Jump ▸ Decrease/Increase Length changes the size (**probe**) |
+| `Cue 1`…`Cue 8, Deck N` | button · Press | empty when no cue (**probe**: set state) | **probe** | **hot cue pads** |
+| `Cue Points, Deck N` | pop-up (pad mode / options) | | seen | |
+| `Cuepoint Range, Deck N` | pop-up | | seen | pad page |
+| `Edit, Deck N` (2 copies) | button · Press | | **probe** | pad edit mode (delete one cue?) |
+| `Magic Cue Points, Deck N` | button · Press | `Active` | **probe** | djay's automatic cue points |
+| `Quantize Cues, Deck N` | button · Press | `Active` | seen | cue triggers snap to the beat |
+| `Quantize, Deck N` | pop-up | `Beat` | seen | resolution; menu Deck ▸ Quantize is the on/off |
+| `CUE, Deck N` / `Set start point` / `Jump to start point` | button · Press | | seen | Start CUE |
+| `Instant FX Hold, Deck N` | button | `Active` | seen | |
+| `Main Instant FX 1` / `2, Deck N` | button · Press | | **probe** | instant FX pads |
+| `FX, Deck N` | button (pad mode) | | seen | menu FX 1/2/3 Enabled (FX 1 = Echo verified; FX 2 Flanger, FX 3 Gate read) |
+| `Precue, Deck N` | button | | seen | headphones (PRO per checklist): don't use |
+| `Phrase, Deck N`, `Phrase Actions`, `Toggle Phrase Actions` | buttons / pop-up | | seen | phrase meter |
+| `Shift Downbeat Left` / `Right, Deck N`, `Reset Sections`, `Toggle Section Editing` | buttons | | seen | **edits song analysis: never press** |
+| `Neural Mix …`, `Acapella`, `Instrumental`, `Percussive`, `Tonal`, `Slice …`, `Pitch Cue`, `Pre-Trigger Neural Mix Changes`, `DVS`, `Select device`, `Hardware Pads`, `Presets` | various | | — | **never press** (PRO, stems unavailable on streams, or hardware) |
+
+## Mixer
+
+| AX description | Role / actions | Value | Notes |
+|---|---|---|---|
+| `Crossfader` (2 copies) | slider · Increment/Decrement | `0%`…`100%` (0 = deck 1) | keys ⇧⌘←/↑/→ jump, ⌃←/→ 2 % steps (verified) |
+| `Crossfader FX` | pop-up | | PRO: never press |
+| Mixer ▸ Crossfade Curve | menu: Default, Linear, Constant Power, Dipped, Cut | `Default` checked | Relay may switch it for a set and restore it at the end |
+| Mixer ▸ Linefader Curve | menu: Default, Linear, Cut | `Default` checked | same |
+| Mixer ▸ Main Out Effect | menu of Apple AUs | `No Effect` | not used (affects the master, no parameter control) |
+| Mixer ▸ Transition to Left / Right | ← / → | | djay's own transition (verified) |
+
+## Deck menus (Deck 1 keys; Deck 2 in brackets)
+
+| Menu item | Shortcut | Notes |
+|---|---|---|
+| Play | `1` [`0`] | |
+| Reverse | ⌥1 [⌥0] | |
+| Brake | ⌥⌘1 [⌥⌘0] | verified |
+| Go to Beginning, Repeat, Slip Mode, Quantize | — | Quantize on/off verified |
+| BPM ▸ Sync / Half / Double / Restore Analyzed | `2` [`9`] | |
+| Key ▸ Match Key | ⇧2 [⇧9] | |
+| Key ▸ Key Lock | ⌃⌥5 [⌃⌥6] | |
+| Key ▸ Pitch − / Pitch + | — | key shift by a semitone (**probe**) |
+| FX ▸ FX 1/2/3 Enabled | `5` / ⌥5 / — [`6` / ⌥6 / —] | FX 3 via menu only |
+| Cue Points ▸ Jump to Start CUE | Q [P] | |
+| Cue Points ▸ Jump to Cue Point 1–4 | W E R T [O I U Y] | |
+| Cue Points ▸ Set Start CUE | ⌥Q [⌥P] | |
+| Cue Points ▸ **Set Cue Point 1–4** | ⌥W ⌥E ⌥R ⌥T [⌥O ⌥I ⌥U ⌥Y] | sets a hot cue at the playhead (**probe**) |
+| Cue Points ▸ Clear Start CUE | — | |
+| Cue Points ▸ **Clear Cue Points** | ⌥⇧Q [⌥⇧P] | clears **all** cues of the song: only allowed when every cue on it was placed by Relay |
+| Looping ▸ Auto Loop / Loop Half / Loop Double | A, ⌥S, ⌥D [L, ⌥J, ⌥K] | verified |
+| Looping ▸ Loop In / Loop Out | S, D [J, K] | manual loop points |
+| Looping ▸ Activate Loops on Entry | — | |
+| Beat Jump ▸ Backward / Forward | 3, 4 [7, 8] | verified |
+| Beat Jump ▸ Decrease / Increase Length | — | jump size: Phrase ↔ smaller (**probe**) |
+| Load Previous / Next Track, Load Scratch Tools | — | |
+| Instant Double | ⇧⌘D [⇧⌘J] | copies the other deck's song and position (**probe**) |
+| Eject | — | |
+
+## Other menus
+
+- View: Two Decks …, Show FX Bar (⌘2), Show Toolbox (⌘6), Show Waveforms (⌘7), Show Phrase Meter (⌘8), Show Jog Wheel.
+- Library: Analyze (single song), Preview Track (⌘§), Add Selection to Queue.
+- djay Pro: "Unlock All PRO Features…": **never press**.
+
+## Live state when scanned
+
+At 23:45 both decks were playing:
+- deck 1 in a 4-beat loop in its Buildup at 132 BPM;
+- deck 2 at 130 BPM, muted by the crossfader at 0 %;
+- gain 43 % / 42 %, line volume 100 %, Quantize on, Key Lock on, crossfade curve Default.
+
+The active probe waits until both decks are paused.

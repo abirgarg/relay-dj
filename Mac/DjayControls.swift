@@ -85,7 +85,8 @@ struct DeckReading: Equatable {
     var key = ""
     var eq: [Double?] = [nil, nil, nil]
     var filter: Double?
-    var volume: Double?
+    var volume: Double?          // line volume (channel fader) 0…1
+    var gain: Double?            // gain knob 0…1, 0.5 = unity
     var keyLock = false
 }
 
@@ -198,6 +199,7 @@ final class DjayControls {
         r.eq = ["Low EQ", "Mid EQ", "High EQ"].map { Parse.percent(v($0)) }
         r.filter = Parse.percent(v("Filter"))
         r.volume = Parse.percent(v("Line volume"))
+        r.gain = Parse.percent(v("Gain"))
         r.keyLock = v("Toggle Key Lock") == "Active"
         return r
     }

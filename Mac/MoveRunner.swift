@@ -22,6 +22,14 @@ protocol DeckOps: AnyObject {
     func brake(_ deck: Int) async throws
     func fx(_ deck: Int, _ on: Bool) async throws
     func stepStarted(_ index: Int, _ label: String)
+    /// Namespaced steps ("xf.ramp", "pad.set", …), routed to their aspect.
+    func performExtended(_ step: MoveStep, from: Int, beat: Double, holdLimit: Double?) async throws
+}
+
+extension DeckOps {
+    func performExtended(_ step: MoveStep, from: Int, beat: Double, holdLimit: Double?) async throws {
+        throw BridgeIssue("Unsupported transition step \(step.action).")
+    }
 }
 
 struct MoveStep {
@@ -31,6 +39,9 @@ struct MoveStep {
     let number: Double?
     let text: String?
     let options: [String: Double]
+    let strings: [String: String]      // text options of a namespaced step, e.g. lane: "eq.low"
+    let customLabel: String?           // shown in Relay's step list, from the planner
+    let leadBeats: Double?             // send-ahead in beats, e.g. quantized pad presses
 
     init?(_ raw: [String: Any]) {
         guard let beat = raw["beat"] as? Double ?? (raw["beat"] as? Int).map(Double.init),
@@ -39,11 +50,21 @@ struct MoveStep {
         if let n = raw["arg"] as? Double { number = n } else if let n = raw["arg"] as? Int { number = Double(n) } else { number = nil }
         text = raw["arg"] as? String
         var o = [String: Double]()
+        var t = [String: String]()
         if let dict = raw["arg"] as? [String: Any] {
-            for (k, v) in dict { if let d = v as? Double { o[k] = d } else if let i = v as? Int { o[k] = Double(i) } }
+            for (k, v) in dict {
+                if let d = v as? Double { o[k] = d } else if let i = v as? Int { o[k] = Double(i) }
+                else if let b = v as? Bool { o[k] = b ? 1 : 0 } else if let x = v as? String { t[k] = x }
+            }
         }
         options = o
+        strings = t
+        customLabel = (raw["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        leadBeats = raw["lead"] as? Double ?? (raw["lead"] as? Int).map(Double.init)
     }
+
+    /// "xf" for "xf.ramp"; empty for the classic single-word actions.
+    var namespace: String { action.contains(".") ? String(action.split(separator: ".")[0]) : "" }
 
     var band: Band { Band(rawValue: text ?? "low") ?? .low }
 
@@ -52,6 +73,7 @@ struct MoveStep {
     /// controls make up for reading djay's bar line a little late. Halving a
     /// loop waits until the loop has just restarted.
     func lead(_ secondsPerBeat: Double) -> Double {
+        if let leadBeats { return leadBeats * secondsPerBeat }
         switch action {
         case "play", "loopSet": return 0.3 * secondsPerBeat
         case "roll": return 0.12 * secondsPerBeat
@@ -61,6 +83,7 @@ struct MoveStep {
     }
 
     var label: String {
+        if let customLabel { return customLabel }
         let side = deck == "in" ? "incoming" : "outgoing"
         let bandName = ["low": "bass", "mid": "mids", "high": "highs"][text ?? "low"] ?? "bass"
         switch action {
@@ -131,7 +154,9 @@ struct MoveRunner {
         case "brake": try await ops.brake(deck)
         case "fxOn": try await ops.fx(deck, true)
         case "fxOff": try await ops.fx(deck, false)
-        default: throw BridgeIssue("Unknown transition step \(step.action).")
+        default:
+            guard !step.namespace.isEmpty else { throw BridgeIssue("Unknown transition step \(step.action).") }
+            try await ops.performExtended(step, from: from, beat: beat, holdLimit: holdLimit)
         }
     }
 }

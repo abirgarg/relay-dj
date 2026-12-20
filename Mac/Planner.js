@@ -1,5 +1,8 @@
 "use strict";
 // Relay set planner. Pure functions only: nothing here touches djay.
+// Technique modules (Mac/techniques/*.js) register on globalThis.RelayTechniques:
+// the app loads them before this file; under Node they are required here.
+if (typeof module !== "undefined" && typeof require === "function" && !globalThis.RelayTechniques) require("./techniques/index.js");
 // Song order, harmonic and tempo compatibility, energy shaping and the
 // choice of transition technique for each pair of tracks.
 

@@ -5,7 +5,7 @@ if [ "$(uname -s)" != Darwin ]; then echo "Build Relay Decks 0.4.3 on macOS 14 o
 if ! xcrun --find swiftc >/dev/null 2>&1; then echo "Install Apple's Xcode Command Line Tools first with xcode-select --install."; exit 1; fi
 destination="$PWD/Relay Decks 0.4.3.app"
 option="${1:-open}"
-stamp="$(shasum -a 256 Mac/*.swift Mac/*.js Mac/Info.plist Mac/Relay.png Build-Relay-Mac.command | shasum -a 256 | awk '{ print $1 }')"
+stamp="$(shasum -a 256 Mac/*.swift Mac/Aspects/*.swift Mac/*.js Mac/techniques/*.js Mac/Info.plist Mac/Relay.png Build-Relay-Mac.command | shasum -a 256 | awk '{ print $1 }')"
 if [ -e "$destination" ]; then
     if [ -f "$destination/Contents/Resources/RelaySourceHash" ] && [ "$(cat "$destination/Contents/Resources/RelaySourceHash")" = "$stamp" ]; then
         codesign --verify --strict "$destination"
@@ -25,12 +25,14 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 printf %s "$stamp" > "$app/Contents/Resources/RelaySourceHash"
 cp Mac/Info.plist "$app/Contents/"
 cp Mac/Planner.js "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Resources/techniques"
+cp Mac/techniques/*.js "$app/Contents/Resources/techniques/"
 plutil -lint "$app/Contents/Info.plist"
 echo "Building Relay Decks 0.4.3…"
 xcrun --sdk macosx swiftc -O -parse-as-library -swift-version 5 \
     -module-cache-path "${CLANG_MODULE_CACHE_PATH:-$stage/modules}" \
     -target "$(uname -m)-apple-macosx14.0" \
-    Mac/*.swift -o "$app/Contents/MacOS/RelayMac"
+    Mac/*.swift Mac/Aspects/*.swift -o "$app/Contents/MacOS/RelayMac"
 # Modern ICNS entries contain PNG data. Package them without requiring a GUI session.
 for size in 16 32 64 128 256 512; do
     sips -z "$size" "$size" Mac/Relay.png --out "$stage/$size.png" >/dev/null
