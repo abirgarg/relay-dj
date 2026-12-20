@@ -71,15 +71,19 @@ struct MoveStep {
         case "eqRestore": return deck == "in" ? "\(bandName.prefix(1).uppercased() + bandName.dropFirst()) in" : "Restore \(bandName)"
         case "play": return "Start incoming"
         case "fade": return "Fade \(Int((options["from"] ?? 0) * 100))→\(Int((options["to"] ?? 1) * 100))%"
-        case "xfade": return (number ?? 0.5) >= 0.99 ? "Crossfader across" : "Crossfader to centre"
+        case "xfade":
+            if (number ?? 0.5) <= 0.01 { return "Back to outgoing" }
+            return (number ?? 0.5) >= 0.99 ? "Crossfader across" : "Crossfader to centre"
         case "slam": return "Drop · crossfader slam"
         case "pause": return "Stop outgoing"
         case "transition": return "djay transition"
         case "filterStep": return deck == "in" ? ((number ?? 1) > 0 ? "Open incoming filter" : "Low-pass incoming") : "Filter rise"
         case "filterReset": return "Filter neutral"
-        case "loopSet": return deck == "in" ? "Loop intro \(Int((number ?? 16) / 4)) bars" : "Loop \(Int(number ?? 4))"
+        case "loopSet":
+            if deck == "in" && number == 4 { return "Loop one bar" }
+            return deck == "in" ? "Loop \(Int((number ?? 16) / 4)) bars" : "Loop \(Int(number ?? 4))"
         case "loopHalf": return "Loop ÷2"
-        case "loopOff": return deck == "in" ? "Release loop on the bar" : "Loop off"
+        case "loopOff": return deck == "in" ? "Release incoming loop" : "Loop off"
         case "cutTo": return "Drop"
         case "roll": return "Roll 1/" + ["16", "8", "4", "2", "1"][max(0, min(4, Int(options["size"] ?? 3) - 1))]
         case "brake": return "Brake"

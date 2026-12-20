@@ -6,7 +6,7 @@ loads songs onto both decks and mixes them with djay's own free controls:
 long bass-swapped blends, loop build-ups into drops, rolls, echo and brake
 exits, cuts and djay's transition. It only ever controls djay. It never buys,
 starts trials, opens Automix, Sampler or Neural Mix, records, or uses the
-network. Switching away from djay stops Relay instantly.
+network. Background mixing is optional.
 
 ONE-TIME SETUP
   1  Done on this Mac (19 Dec 2026; confirmed by live check D4AD9AB1).
@@ -23,9 +23,9 @@ PLAY A SET
   • Pause both decks and set a comfortable volume.
   • Click Read djay, set the length, energy shape and mixing style, then
     click a playlist and Start.
-  • Relay brings djay to the front. Watch the floating Relay panel or the
-    Relay window. Click any other app (or swipe to another space) to release
-    control; the current song keeps playing.
+  • Watch the current move and crossfader in Relay. With background mixing
+    on, use Release to take over. With it off, leaving djay also releases
+    control. The current song keeps playing.
 
 MIXING STYLES
   Relay maps every song's sections (intro, build-up, drop, break, outro) and
@@ -34,18 +34,25 @@ MIXING STYLES
   Auto          picks the move from both songs' structure, keys and tempo
   Festival      drop swaps, double drops, switch-ups and loop builds, with
                 filter rises and rolls, slammed on the 1 (Martin Garrix)
-  Hypnotic      drum-layer and filter blends: the next song's hats come in
-                first, basses swap on the 1 (Boris Brejcha)
-  Live edits    roll-ins, switch-ups, loop builds, echo and brake exits
-                (Fred again..)
+  Live edits    two glimpses of a one-bar hook, broken-beat rolls with
+                space between them, echo and phrase cuts (Fred again..)
+  Hypnotic      a slow exchange of mids and hats, low-pass reveals and
+                bass swaps on the downbeat (Boris Brejcha)
+  Driving techno
+                up to 32 bars of percussion over one bass line or a shorter
+                filter rise and roll into the new kick (Charlotte de Witte)
+  Latin groove  a short percussion exchange with an offbeat answer (HUGEL)
   djay transition / Cut
-  Sync is on only while two songs overlap; afterwards each song glides back
-  to its own tempo. Quantize is switched on during a set and put back.
+  For layered moves, leave EQ, Sync and loops enabled. Relay chooses a
+  simpler move if the tempo, key, sections or controls limit the overlap.
+  Relay uses djay's section labels and EQ. It cannot isolate vocals or drums.
 
 LIVE CHECKS (optional, measured)
   bash Check-Relay-Mac.command --autostart            3 songs, 2 handoffs
   bash Check-Relay-Mac.command --autostart --extras   loops, EQ, FX, brake…
   bash Check-Relay-Mac.command --autostart --set "Playlist" --minutes 6 --style auto
+  bash Check-Relay-Mac.command --autostart --set-current --minutes 6 --style techno
+  Set checks leave the final song playing. The basic handoff check pauses both decks.
   Keep hands off while a check runs. Reports: Checks/<run>/report.json
   PASS = measured success · ASSISTED = Relay finished a slow djay fade ·
   INCONCLUSIVE = missing evidence · FAILED / BLOCKED = see the report.

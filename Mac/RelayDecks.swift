@@ -13,7 +13,8 @@ enum RelayEntry {
         }
         if let i = CommandLine.arguments.firstIndex(of: "--record-runner-block") {
             let reason = CommandLine.arguments.indices.contains(i + 1) ? CommandLine.arguments[i + 1] : "Runner blocked."
-            do { try CheckEvidence.recordBlock(reason) } catch {
+            let kind = setSource != nil ? "set" : CommandLine.arguments.contains("--extras") ? "extras" : "handoff"
+            do { try CheckEvidence.recordBlock(reason, kind: kind, style: kind == "set" ? requestedStyle : nil) } catch {
                 FileHandle.standardError.write(Data(("Cannot record launch diagnostics. " + error.localizedDescription + "\n").utf8))
                 exit(2)
             }
@@ -43,15 +44,30 @@ struct RelayDecksApp: App {
 
 private struct StyleChoice: Identifiable {
     let id: String, name: String, detail: String
+    var inspiration: String? = nil
 }
 private let styles = [
     StyleChoice(id: "auto", name: "Auto", detail: "Chooses a move per pair from tempo, key and energy. Never three alike in a row."),
-    StyleChoice(id: "hypnotic", name: "Hypnotic", detail: "Long, patient blends with a bass swap on the phrase. Inspired by Boris Brejcha's minimal techno."),
-    StyleChoice(id: "festival", name: "Festival", detail: "Loops that shorten 4 → 2 → 1 → ½ beat into a drop swap. Inspired by Martin Garrix's build-ups."),
-    StyleChoice(id: "edit", name: "Live edits", detail: "Phrase cuts, loop rolls, echo and brake exits. Inspired by Fred again..'s live edits."),
+    StyleChoice(id: "edit", name: "Live edits", detail: "Tease a hook twice, leave space between rolls, then let the full phrase play.", inspiration: "Fred again.."),
+    StyleChoice(id: "hypnotic", name: "Hypnotic", detail: "Weave a motif through the highs, trade mids and let the bass change on the downbeat.", inspiration: "Boris Brejcha"),
+    StyleChoice(id: "techno", name: "Driving techno", detail: "Layer percussion for up to 32 bars. Trade the kick, ride the old hats or build to a tight roll.", inspiration: "Charlotte de Witte"),
+    StyleChoice(id: "latin", name: "Latin groove", detail: "Eight bars of percussion, a quick offbeat answer and a clean bass swap.", inspiration: "HUGEL"),
+    StyleChoice(id: "festival", name: "Festival", detail: "Shorten a loop from four beats to half a beat and swap drops.", inspiration: "Martin Garrix"),
     StyleChoice(id: "native", name: "djay transition", detail: "djay's own automatic crossfade, finished by Relay if it runs long."),
     StyleChoice(id: "cut", name: "Cut", detail: "Clean cuts on the phrase line.")
 ]
+
+private func argument(_ name: String) -> String? {
+    let a = CommandLine.arguments
+    guard let i = a.firstIndex(of: name), a.indices.contains(i + 1) else { return nil }
+    return a[i + 1]
+}
+private var setSource: String? { CommandLine.arguments.contains("--set-current") ? "" : argument("--set") }
+private var requestedStyle: String {
+    let requested = (argument("--style") ?? "auto").lowercased()
+    let aliases = ["charlotte": "techno", "hugel": "latin", "boris": "hypnotic", "fred": "edit"]
+    return aliases[requested] ?? styles.first(where: { $0.id == requested })?.id ?? "auto"
+}
 
 @MainActor
 struct Home: View {
@@ -108,7 +124,7 @@ struct Home: View {
             Button("Start with “\(confirm ?? "")”") { if let name = confirm { engine.start(.set(name), options) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Relay brings djay to the front, loads songs onto both paused decks and mixes them. Switching apps releases control immediately; the current song keeps playing.")
+            Text(background ? "Relay mixes in djay while you work. Use Release to take over." : "Relay brings djay to the front. Switching apps releases control and leaves the current song playing.")
         }
     }
 
@@ -152,6 +168,10 @@ struct Home: View {
                             HStack {
                                 Image(systemName: style == s.id ? "largecircle.fill.circle" : "circle").foregroundStyle(style == s.id ? relayLime : .secondary)
                                 Text(s.name).fontWeight(.semibold)
+                                if let artist = s.inspiration {
+                                    Spacer(minLength: 2)
+                                    Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+                                }
                             }
                             if style == s.id { Text(s.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, 24) }
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -280,11 +300,18 @@ struct CheckView: View {
     @State private var trusted = AXIsProcessTrusted()
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label(extras ? "Relay feature check" : "Relay live check", systemImage: "checkmark.seal").font(.system(size: 28, weight: .bold)).foregroundStyle(relayLime)
-            Text(extras ? "Plays one song on deck 1 and tests Sync, bass kill, filter, a 4 → 2 → 1 loop build, echo, beat jump, roll, a bass-swap blend and a brake stop, reading each control back."
-                        : "Loads three songs from the playlist selected in djay, plays deck 1, blends to deck 2 with Relay's bass-swap fade, reloads deck 1, returns with djay's own transition, then pauses both decks. Every step is measured.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Keep djay in front and the volume comfortable. Switching apps stops the check.").font(.callout.bold())
+            if setSource != nil {
+                let style = styles.first { $0.id == requestedStyle } ?? styles[0]
+                Text("Set check · \(style.name)").font(.system(size: 28, weight: .bold)).foregroundStyle(relayLime)
+                Text(style.detail).foregroundStyle(.secondary)
+                Text("Use Release to take over. The last song keeps playing when the set ends.").font(.callout.bold())
+            } else {
+                Label(extras ? "Relay feature check" : "Relay live check", systemImage: "checkmark.seal").font(.system(size: 28, weight: .bold)).foregroundStyle(relayLime)
+                Text(extras ? "Plays one song on deck 1 and tests Sync, bass kill, filter, a 4 → 2 → 1 loop build, echo, beat jump, roll, a bass-swap blend and a brake stop, reading each control back."
+                            : "Loads three songs from the playlist selected in djay, plays deck 1, blends to deck 2 with Relay's bass-swap fade, reloads deck 1, returns with djay's own transition, then pauses both decks. Every step is measured.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("Keep djay in front and the volume comfortable. Switching apps stops the check.").font(.callout.bold())
+            }
             LiveBoard(mix: engine.mix)
             Text(ran ? engine.status : "Ready.").font(.headline).textSelection(.enabled)
             HStack {
@@ -312,16 +339,11 @@ struct CheckView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in trusted = AXIsProcessTrusted() }
         .task { await autostart() }
     }
-    private func argument(_ name: String) -> String? {
-        let a = CommandLine.arguments
-        guard let i = a.firstIndex(of: name), a.indices.contains(i + 1) else { return nil }
-        return a[i + 1]
-    }
     private func begin() {
         ran = true
         // A timed set can also be started from the terminal runner for testing.
-        if let playlist = argument("--set") {
-            var o = Engine.Options(minutes: Int(argument("--minutes") ?? "") ?? 5, shape: argument("--shape") ?? "arc", style: argument("--style") ?? "auto")
+        if let playlist = setSource {
+            var o = Engine.Options(minutes: Int(argument("--minutes") ?? "") ?? 5, shape: argument("--shape") ?? "arc", style: requestedStyle)
             o.drops = !CommandLine.arguments.contains("--no-drops")
             o.favorites = CommandLine.arguments.contains("--favorites")
             o.background = CommandLine.arguments.contains("--background")

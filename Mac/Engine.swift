@@ -11,7 +11,7 @@ final class Engine: ObservableObject, DeckOps {
     struct Options {
         var minutes = 10
         var shape = "arc"
-        var style = "auto"          // auto, hypnotic, festival, edit, native, cut
+        var style = "auto"          // auto, hypnotic, techno, latin, festival, edit, native, cut
         var eq = true
         var loops = true
         var fx = true
@@ -78,10 +78,13 @@ final class Engine: ObservableObject, DeckOps {
         switch mode {
         case .check: evidence = CheckEvidence(kind: "handoff")
         case .extras: evidence = CheckEvidence(kind: "extras")
-        case .set: evidence = CheckEvidence(kind: "set")
+        case .set: evidence = CheckEvidence(kind: "set", style: options.style)
         case .scan: break
         }
-        if case .set = mode { plan = []; planSummary = "" }
+        if case .set = mode {
+            plan = []; planSummary = ""; recentArtists = []; favoriteArtists = []; favoriteRows = []
+            analysed = [:]
+        }
         say("Connecting to djay…")
         task = Task { [weak self] in
             guard let self else { return }
@@ -139,7 +142,10 @@ final class Engine: ObservableObject, DeckOps {
         if !heldLog.isEmpty { log.append(contentsOf: heldLog); heldLog = []; if log.count > 400 { log.removeFirst(log.count - 400) } }
         if heldStep != nil || !heldStates.isEmpty {
             var m = mix
-            if let index = heldStep { m.stepIndex = index }
+            if let index = heldStep {
+                m.stepIndex = index
+                if m.steps.indices.contains(index) { m.detail = m.steps[index] }
+            }
             for (deck, state) in heldStates { m.decks[deck].state = state }
             m.crossfader = djay?.crossfader()
             mix = m
@@ -215,8 +221,11 @@ final class Engine: ObservableObject, DeckOps {
         guard controls.has("Play / Pause, Deck 1"), controls.has("Play / Pause, Deck 2"), controls.has("Crossfader") else {
             throw BridgeIssue("Relay needs djay's Two Decks layout with both decks and the mixer visible.")
         }
-        caps = ["native": true, "step": true, "eq": controls.has("Low EQ, Deck 1") && controls.has("Low EQ, Deck 2"),
-                "loops": controls.has("Loop, Deck 1") && controls.has("Loop Half, Deck 1"),
+        func bothDecks(_ names: [String]) -> Bool {
+            (0...1).allSatisfy { d in names.allSatisfy { controls.has(controls.deckName($0, d)) } }
+        }
+        caps = ["native": true, "step": true, "eq": bothDecks(["Low EQ", "Mid EQ", "High EQ"]),
+                "loops": bothDecks(["Loop", "Loop Half", "Loop Double"]), "filter": bothDecks(["Filter"]),
                 "rolls": true, "brake": true, "sync": controls.has("Sync, Deck 1") && controls.has("Sync, Deck 2"),
                 "fx": controls.menuChecked(["Deck 1", "FX", "FX 1 Enabled"]) != nil]
         playlists = controls.playlistNames()
@@ -749,8 +758,10 @@ final class Engine: ObservableObject, DeckOps {
     private func load(_ track: TrackRow, on deck: Int) async throws {
         guard let djay, let link else { throw CancellationError() }
         guard !playing(deck) else { throw BridgeIssue("Deck \(deck + 1) is playing. Relay only loads a paused deck.") }
-        if let p = faderToward(deck), p > 0.02, playing(1 - deck) {
-            throw BridgeIssue("Deck \(deck + 1) is audible. Relay won't load it.")
+        if playing(1 - deck) {
+            guard let p = faderToward(deck), p <= 0.02 else {
+                throw BridgeIssue("Can't verify deck \(deck + 1) is silent. Relay won't load it.")
+            }
         }
         setDeckState(deck, "Loading")
         guard let table = djay.playlistTable else { throw BridgeIssue("Show djay's song table.") }
@@ -984,7 +995,7 @@ final class Engine: ObservableObject, DeckOps {
     }
 
     private func order(_ rows: [TrackRow], count: Int, favorites: [[String: Any]]) throws -> [TrackRow] {
-        let r = try call("planSet", [rows.map { $0.metadata }, favorites, min(200, max(2, count)), options.shape, Int.random(in: 1...2_000_000_000)]).toDictionary() ?? [:]
+        let r = try call("planSet", [rows.map { $0.metadata }, favorites, min(200, max(2, count)), options.shape, Int.random(in: 1...2_000_000_000), options.style]).toDictionary() ?? [:]
         guard let idx = r["order"] as? [Int], !idx.isEmpty, idx.allSatisfy({ rows.indices.contains($0) }) else { throw BridgeIssue("No valid set order.") }
         let notes = r["notes"] as? [[String: Any]] ?? []
         let ordered = idx.map { rows[$0] }
@@ -1032,10 +1043,18 @@ final class Engine: ObservableObject, DeckOps {
 
     private func movingCaps() -> [String: Bool] {
         var available = caps
-        if !options.eq { available["eq"] = false }
+        // Avoid undoing a user's existing kill, loop, filter or FX setting
+        // when the move restores the controls it touched.
+        if !options.eq || decks.contains(where: { $0.eq.contains(where: { ($0 ?? 0) <= 0.01 }) }) { available["eq"] = false }
+        if decks.contains(where: { abs(($0.filter ?? 0) - 0.5) > 0.01 }) { available["filter"] = false }
+        if decks.contains(where: { $0.loopBeats == nil || $0.loopOn }) { available["loops"] = false }
         if !options.loops { available["loops"] = false; available["rolls"] = false }
         if !options.fx { available["fx"] = false; available["brake"] = false }
+        if available["fx"] == true && (1...2).contains(where: { djay?.menuChecked(["Deck \($0)", "FX", "FX 1 Enabled"]) != false }) {
+            available["fx"] = false
+        }
         if !options.sync { available["sync"] = false }
+        available["drops"] = options.drops
         return available
     }
 
@@ -1092,7 +1111,7 @@ final class Engine: ObservableObject, DeckOps {
         if let c = target, let left = pos?.barsLeft, left < 2, c + 1 < maps[out].count { target = c + 1 }
         // Cuts land on the incoming song's drop; blends start on its first downbeat.
         var entry = maps[1 - out].firstIndex { $0.name.lowercased() != "trim" && $0.bars > 0 }
-        if ["loopBuild", "rollCut", "echoOut", "brakeDrop", "cut", "switchUp"].contains(move), !maps[1 - out].isEmpty,
+        if options.drops, ["skipBeat", "loopBuild", "rollCut", "echoOut", "brakeDrop", "cut", "switchUp"].contains(move), !maps[1 - out].isEmpty,
            let shape = try? call("songShape", [maps[1 - out].map { ["name": $0.name, "bars": $0.bars] }]).toDictionary() {
             let index = { (k: String) -> Int? in ((shape[k] as? [String: Any])?["index"] as? Int) ?? ((shape[k] as? [String: Any])?["index"] as? Double).map { Int($0) } }
             entry = index("drop") ?? entry
@@ -1217,6 +1236,11 @@ final class Engine: ObservableObject, DeckOps {
                 }
                 continue
             }
+            if step.action == "fade" || (step.action == "xfade" && step.beat < 0 && p.lead > 0) {
+                try await confirmStart(wait: true)
+                guard playing(into) else { throw BridgeIssue("The incoming deck stopped before the layer.") }
+                if step.action == "fade" { releaseUI() }
+            }
             try await runner.perform(step, index: offset, holdLimit: holdLimit)
             if step.action == "slam", let sent = slamSent, let k = key { slamMs = Int(((seconds(since: k) - seconds(since: sent)) * 1000).rounded()) }
             poll()
@@ -1242,7 +1266,7 @@ final class Engine: ObservableObject, DeckOps {
         let a = decks[out], b = decks[into]
         let bpm = a.tempo ?? a.bpm ?? 120
         let spb = 60 / max(60, bpm)
-        let detail = [p.harmony, p.tempo].filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = [p.lead > 0 ? "\(p.lead) bars from \(p.entryName)" : p.entryName, p.harmony, p.tempo].filter { !$0.isEmpty }.joined(separator: " · ")
         let ordered = p.steps.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }
         var labels = [String](), display = [Int](repeating: 0, count: p.steps.count)
         for (offset, step) in ordered {
@@ -1276,7 +1300,8 @@ final class Engine: ObservableObject, DeckOps {
         recentMoves.append(p.id)
         var sample = HandoffSample(from: out + 1, to: into + 1, move: p.id, seconds: seconds(since: began),
                                    paths: faderPath, outgoingPaused: !playing(out), incomingPlaying: playing(into))
-        var info: [String: Any] = ["bpm": [a.tempo ?? a.bpm ?? 0, b.tempo ?? b.bpm ?? 0], "key": [a.key, b.key], "tempo": p.tempo,
+        var info: [String: Any] = ["style": options.style, "keyOffset": p.keyOffset, "tail": p.tail,
+                                   "bpm": [a.tempo ?? a.bpm ?? 0, b.tempo ?? b.bpm ?? 0], "key": [a.key, b.key], "tempo": p.tempo,
                                    "harmony": p.harmony, "outgoingSection": a.section, "exit": p.exit, "entry": p.entryName, "lead": p.lead]
         if let s = timing.slamMs { info["slamMs"] = s }
         info["timing"] = timing.byGrid ? "grid" : "countdown"
@@ -1312,21 +1337,13 @@ final class Engine: ObservableObject, DeckOps {
     private var analysed = [String: (bpm: Double, key: String)]()
     private var recentArtists = [[String]]()
 
-    private func tempoGap(_ a: Double?, _ b: Double?) -> Double? {
-        guard let a, let b, let r = try? call("tempoRelation", [a, b]).toDictionary(), let pct = r["pct"] as? Double else { return nil }
-        return pct
-    }
-
     /// Picks and loads the next song onto the silent idle deck, using the live
     /// deck's analysed BPM and key. If djay's analysis of the loaded song shows
     /// a tempo clash, another song is tried while the deck is still inaudible.
     private func loadNext(on deck: Int, against live: Int, rows: [TrackRow], used: inout Set<Int>, progress: Double) async throws -> TrackRow? {
         guard let djay, let link else { throw CancellationError() }
         var excluded = Set<Int>()
-        // Layered moves need tempos within 6 % (5 % for hypnotic sets): a loaded
-        // song further away is swapped for another while its deck is silent.
-        let limit = options.style == "hypnotic" ? 0.05 : 0.06
-        let attempts = options.style == "hypnotic" ? 4 : 3
+        let attempts = ["techno", "hypnotic"].contains(options.style) ? 4 : 3
         for attempt in 0..<attempts {
             refresh()
             let cur = decks[live]
@@ -1344,18 +1361,18 @@ final class Engine: ObservableObject, DeckOps {
             guard let pick = ranking.first, let i = pick["index"] as? Int, pool.indices.contains(i) else { return nil }
             let track = pool[i]
             try await load(track, on: deck)
-            used.insert(track.index)
             // A song djay hasn't seen before takes a while to analyse; its deck is silent meanwhile.
             for _ in 0..<75 where djay.read(deck).bpm == nil && link.remaining > 60 { try await link.wait(0.2) }
             let got = djay.read(deck)
             if let bpm = got.bpm { analysed[track.title] = (bpm, got.key) }
-            let gap = tempoGap(cur.tempo ?? cur.bpm, got.bpm)
-            let blendStyle = !["edit", "cut"].contains(options.style)
-            if let gap, gap > limit, blendStyle, attempt < attempts - 1, link.remaining > 120, (cur.remaining ?? 0) > 50 {
-                note("The loaded song is \(Int((gap * 100).rounded()))% away in tempo · auditioning another song")
+            let reason = try call("auditionReason", [options.style, cur.tempo ?? cur.bpm ?? 0, got.bpm ?? 0, cur.key, got.key]).toString() ?? ""
+            let alternative = ranking.dropFirst().contains { $0["suitable"] as? Bool == true }
+            if !reason.isEmpty, alternative, attempt < attempts - 1, link.remaining > 120, (djay.read(live).remaining ?? 0) > 50 {
+                note("\(reason) · auditioning another song")
                 excluded.insert(track.index)
                 continue
             }
+            used.insert(track.index)
             try await scanStructure(deck)
             return track
         }
@@ -1403,8 +1420,11 @@ final class Engine: ObservableObject, DeckOps {
     private func runSet(_ playlist: String) async throws {
         guard let link else { throw CancellationError() }
         try requirePausedDecks()
-        try await readFavorites(returningTo: playlist)
-        let (name, rows) = try await readSource(playlist)
+        guard let source = playlist.isEmpty ? djay?.selectedPlaylist() : playlist, !source.isEmpty else {
+            throw BridgeIssue("Select an Apple Music playlist in djay.")
+        }
+        try await readFavorites(returningTo: source)
+        let (name, rows) = try await readSource(source)
         selectedPlaylist = name
         note("Read \(rows.count) songs in \(Int(seconds(since: started))) s")
         let total = Double(options.minutes) * 60
@@ -1454,13 +1474,26 @@ final class Engine: ObservableObject, DeckOps {
                           max: max(6, min((share * 1.7 - lived) / barSeconds, latest)))
             var chosen = try planNext(out: live, index: liveIndex + 1, window: window)
             if chosen == nil { chosen = try planNext(out: live, index: liveIndex + 1, window: (min: 2, target: window.target, max: latest)) }
-            let p = try chosen ?? fixedPlan(nil, out: live, outgoing: outgoing, incoming: incoming, index: liveIndex + 1)
-            var shown = mix; shown.next = p.name + (p.exit.isEmpty ? "" : " · " + p.exit); mix = shown
+            var p = try chosen ?? fixedPlan(nil, out: live, outgoing: outgoing, incoming: incoming, index: liveIndex + 1)
+            // Cue while the other deck is still alone. A slow phrase jump
+            // can eat the preparation bars. Never rush a late loop or start
+            // the layer off-grid. Keep this cue and cut at the same boundary.
+            if let e = p.entry, !maps[1 - live].isEmpty { try await cueSection(1 - live, e) } else { try await cueFirstBeat(1 - live) }
+            if p.lead > 0, let left = barsToKey(p, deck: live), left < Double(p.lead) + 2 {
+                note("Cue ran late · keeping the incoming deck silent until the phrase cut")
+                let cut = try fixedPlan("cut", out: live, outgoing: outgoing, incoming: incoming, index: liveIndex + 1)
+                p = HandoffPlan(id: "cut", name: "Phrase cut", steps: cut.steps.filter { $0.action != "sync" },
+                                target: left > 0 ? p.target : cut.target, entry: p.entry, entryName: p.entryName,
+                                tempo: p.tempo, harmony: p.harmony, exit: left > 0 ? p.exit : "")
+            }
+            var shown = mix
+            shown.technique = ""; shown.steps = []; shown.stepIndex = -1
+            shown.next = p.name + (p.exit.isEmpty ? "" : " · " + p.exit)
+            shown.detail = [p.entryName, p.lead > 0 ? "\(p.lead)-bar lead" : "", p.harmony, p.tempo].filter { !$0.isEmpty }.joined(separator: " · ")
+            mix = shown
             note("Next: \(p.name)" + (p.exit.isEmpty ? "" : " on \(p.exit)") + (p.entryName.isEmpty ? "" : " · incoming from its \(p.entryName)"))
             // The move begins with its first step in reach: bars before the key moment.
             let needBars = Int((-(p.steps.map(\.beat).min() ?? 0) / 4).rounded(.up)) + 2
-            // Cue the silent incoming deck now, then ride the live song to the move.
-            if let e = p.entry, !maps[1 - live].isEmpty { try await cueSection(1 - live, e) } else { try await cueFirstBeat(1 - live) }
             // Ride the live song to the move, reading its clock every 10 ms so
             // its bar grid stays fitted, gliding its tempo home meanwhile.
             var lastCheck = ContinuousClock.now.advanced(by: .seconds(-1)), lastGlide = ContinuousClock.now
@@ -1498,7 +1531,7 @@ final class Engine: ObservableObject, DeckOps {
         await restoreSync()
         await restoreQuantize()
         evidence?.completed = true
-        evidence?.finalPaused = true
+        evidence?.finalPaused = !playing(0) && !playing(1)
         say("Set complete · \(mix.handoffs) transitions. The last song keeps playing.")
     }
 

@@ -6,6 +6,7 @@ Relay is a free, local automatic DJ for djay Pro on macOS. It reads an Apple Mus
 
 | Run | Kind | Result | Evidence |
 |---|---|---|---|
+| [8FA11298](Checks/8FA11298-00FF-458E-AC61-ACE1449AA47F/report.json) | Driving techno, build `d03a0cd3` | **BLOCKED** | Launch Services failed in the build session. Accessibility was unavailable and no djay instance was visible. Zero keys sent. All seven new moves passed offline Swift simulations in both directions. Live playback, timing and sound remain unverified for this build. |
 | `Checks/05238EC1…` | 7-minute set, Hypnotic, build `176d839d` | **PASS** | **drum layer blend** at about 5:43 into the music: next song from its Groove 16 bars early with bass and mids cut (hats and percussion only), mids in halfway, bass swap on the 1 at Chorus → Post-Chorus, filter rise, slam; **filter blend** at about 1:34: next song low-passed under the Drop, opening up while the outgoing filters up, bass swap on the 1 at Drop → Outro. The third song wasn't mapped (djay took longer than 10 s to analyse it) and was half-time against the last, so the middle two moves were fallbacks: echo out and a 32-bar bass-swap blend on the countdown. Longer analysis waits fixed in `d25bbe71` (not yet live-tested) |
 | `Checks/D6EB3E2C…` | 6-minute set, Auto, build `28d801eb` | **PASS** | music from 30 s (the second song loads behind the first); switch-up on a Buildup → Drop boundary with filter rise and ½ → ¼ rolls; roll ½ → ¼ → ⅛ into a drop; loop build 4 → 2 → 1 → ½ into a drop. All on the bar grid (slams 27–28 ms before the predicted beat, i.e. the 30 ms lead), no skipped steps; songs 7–15 % apart in tempo got cuts, not layers; glide to own tempo; Sync and Quantize as found |
 | `Checks/830FCD6E…` | 6-minute set, Festival, build `dcd7fe88` | **PASS** | double drop on Breakdown → Chorus (incoming Pre-Chorus 10 bars early, bass swap on the 1, 8 bars of both, slam); switch-up on Pre-Chorus → Chorus (filter rise, roll); double drop on Buildup → Drop (17-bar intro underneath); drop swap on Break → Groove (both basses out, filter rise, roll, bass and slam on the 1). Every song mapped (9–13 sections), every new song glided back to its own tempo, grid needed no corrections. One roll skipped as late (UI redraw); fixed in `28d801eb` |
@@ -78,22 +79,30 @@ Every move is timed from its **key moment**: a section boundary of the playing s
 
 | Move | Style | What happens |
 |---|---|---|
+| Hook call & response | Live edits | Two brief centre-fader windows reveal a one-bar loop. The fifth pass continues into the full phrase. |
+| Broken-beat exit | Live edits | Three separated rolls, optional echo, then a bass gap before the cut. |
+| Minimal spiral | Hypnotic | Introduce the midrange, trade it for highs and bring it back before the bass swap. |
+| Shadow blend | Hypnotic | Open, dip and reopen a low-pass filter, then fade the outgoing deck. |
+| Rolling percussion | Driving techno | Extend a short drum section in whole four-bar passes. Swap highs, mids and bass, then keep the old highs for eight bars. |
+| Pressure release | Driving techno | Layer 8–16 bars, thin the last two bars with the filter, roll briefly and bring the bass in on the downbeat. |
+| Percussion exchange | Latin groove | Eight-bar lead with an offbeat midrange answer and a four-bar exit. |
 | Drop swap | Festival (Garrix) | the next song's run-up plays under the last bars, its bass cut; the crossfader goes to centre; both basses out and the outgoing filters up for the last 4 bars; a roll on the last beats; bass in and crossfader slam on the 1 |
 | Switch-up | Festival / edit | the outgoing builds (filter rise, rolls or echo) and the next song's drop lands where its own drop would have been |
 | Double drop | Festival | the next song's run-up is synced so both drops hit together; bass swap on the 1; 8 bars of both; slam |
 | Drum layer blend | Hypnotic (Brejcha) | the next song's hats and percussion ride under the groove (low and mid killed), mids join halfway, basses swap on the 1, the outgoing thins out and leaves on the next phrase; a short intro is looped and released on the bar so its main part lands on the 1 |
 | Filter blend | Hypnotic | the next song opens up from a low-pass while the outgoing rises to a high-pass; bass swap on the 1 |
-| Loop build into drop | Festival / edit | the outgoing's last 4 bars loop 4 → 2 → 1 → ½ beat into the next drop |
+| Loop build into drop | Festival / Auto | the outgoing's last 4 bars loop 4 → 2 → 1 → ½ beat into the next drop |
 | Roll into drop, Echo out, Brake and drop, Phrase cut | Edit (Fred again..) | short, sharp changes for clashing keys or tempos |
 | Bass-swap blends, djay transition | live check | gradual moves kept for the handoff check |
 
-Layered moves need tempos within 6 % (synced) and compatible keys; otherwise Relay cuts. Styles weight the moves differently and avoid repeating the last one. Festival and edit sets move faster (≈1–2 minutes a song), hypnotic sets slower.
+The new layers use a straight beat grid and reject known key clashes. With Sync, the tempo allowance is 4% for Driving techno and 5% for Hypnotic, Latin groove and the Live edits hook. Without Sync the decks must already be within 0.05%. Unknown keys are allowed. Loop repeats extend the lead without advancing the inherited bar grid. For the one-bar teaser the inherited offset is zero. If a slow cue misses the setup window, Relay keeps the incoming deck silent until a phrase cut.
 
 ## Testing
 
 * Unit and static safety tests: `node --test Tests/*.test.js` (planner, verdicts, safety invariants).
 * Live runner: `bash Check-Relay-Mac.command [--autostart] [--extras | --set "Playlist" --minutes 6 --style auto]`. It builds, probes where deck access lives (Relay itself, or this Terminal), runs, waits for `Checks/<run>/report.json`, prints the verdict and exits 0 = PASS, 3 = ASSISTED/INCONCLUSIVE, 1 = FAILED, 2 = BLOCKED.
-* Any app switch releases control immediately (the log names the app), including a trackpad swipe to another space. Keep hands off during a run.
+* `bash Check-Relay-Mac.command --autostart --background --set-current --minutes 6 --style techno` uses the selected djay playlist. An app switch releases control unless background mode is enabled. A timed set leaves the final song playing.
+* See the README for the offline JavaScriptCore and MoveRunner test. Only a desktop run can verify djay's actual playback counters, crossfader positions, deck pauses and reloads.
 * Relay's own Accessibility grant was re-added on 19 Dec 2026 and verified live (D4AD9AB1), so the runner now launches Relay through Launch Services rather than from Terminal.
 
 ## Signing and permissions
@@ -105,7 +114,7 @@ Layered moves need tempos within 6 % (synced) and compatible keys; otherwise Rel
 * BPM/key exist only for songs djay has analysed; Relay learns them as it loads songs and auditions another song when a loaded one clashes in tempo.
 * djay shows bar lines once a second; Relay's bar grid keeps moves within a few tens of milliseconds in simulation and in the live logs, but nothing measures the audio itself. At exactly 120 BPM the display can't refine the grid.
 * Song maps take 10–40 s per song (djay's labels follow each jump once a second, and new songs must be analysed first). They happen while the deck is silent.
-* Song choice can pick a song far away in tempo (7–33 % in tests); Relay then cuts instead of layering. Hypnotic sets now re-pick any loaded song more than 5 % off (6 % for other styles) and rank unanalysed songs lower.
+* After analysis, the layered styles can audition another track on the silent deck when a better candidate and sufficient time remain. Auditioned tracks remain available for later, more compatible pairs.
 * A song djay hasn't analysed before can take more than 10 s to get its BPM and sections; without them Relay can't map it and falls back to countdown-timed moves. `d25bbe71` waits up to 15 s for the BPM and 25 s for the sections (silent deck); not yet live-tested.
 * Hot cues are only used if present; the tested songs had none, so drops come from djay's section labels.
 * When a check, feature check, set or failed run ends, Relay puts each deck's Sync back the way it found it, reading djay after every press (verified live in E1CD9EDF). The one exception is a deck still playing at the end of a set: if switching its Sync off would change the song's speed, Relay leaves it on and says so in the log. If you take over mid-set (Relay releases control), Relay sends nothing more, so Sync stays as it was at that moment.

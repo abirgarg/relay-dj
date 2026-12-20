@@ -223,15 +223,21 @@ struct TechniquePanel: View {
             }
             if !mix.detail.isEmpty { Text(mix.detail).font(.callout).foregroundStyle(.secondary) }
             if !mix.steps.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(mix.steps.enumerated()), id: \.offset) { i, step in
-                            Text((i < mix.stepIndex ? "✓ " : i == mix.stepIndex ? "● " : "") + step)
-                                .font(.caption.weight(i == mix.stepIndex ? .bold : .regular))
-                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(i == mix.stepIndex ? relayLime.opacity(0.22) : Color.white.opacity(0.06), in: Capsule())
-                                .foregroundStyle(i <= mix.stepIndex ? .primary : .secondary)
+                ScrollViewReader { scroll in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(mix.steps.enumerated()), id: \.offset) { i, step in
+                                Text((i < mix.stepIndex ? "✓ " : i == mix.stepIndex ? "● " : "") + step)
+                                    .font(.caption.weight(i == mix.stepIndex ? .bold : .regular))
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(i == mix.stepIndex ? relayLime.opacity(0.22) : Color.white.opacity(0.06), in: Capsule())
+                                    .foregroundStyle(i <= mix.stepIndex ? .primary : .secondary)
+                                    .id(i)
+                            }
                         }
+                    }
+                    .onChange(of: mix.stepIndex) { _, index in
+                        if mix.steps.indices.contains(index) { scroll.scrollTo(index, anchor: .center) }
                     }
                 }
             }

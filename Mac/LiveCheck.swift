@@ -39,6 +39,7 @@ struct HandoffSample {
 
 struct CheckEvidence {
     let kind: String
+    var style: String? = nil
     var loads = [LoadSample]()
     var handoffs = [HandoffSample]()
     var clocks = [ClockSample]()
@@ -74,6 +75,7 @@ struct CheckEvidence {
                                 "clocks": clocks.map { $0.json }, "features": features, "assisted": assisted,
                                 "finalPaused": finalPaused, "history": history, "djayVersion": djayVersion,
                                 "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "keysSent": sent.count]
+        if let style { j["style"] = style }
         if let faderStart { j["faderStart"] = faderStart }
         if let failure { j["failure"] = failure }
         if let syncBefore { j["syncBefore"] = syncBefore }
@@ -99,9 +101,9 @@ struct CheckEvidence {
     }
 
     /// Diagnostics when the runner could not start the app.
-    @MainActor static func recordBlock(_ reason: String) throws {
+    @MainActor static func recordBlock(_ reason: String, kind: String, style: String?) throws {
         guard let token else { throw BridgeIssue("Missing run identifier.") }
-        var e = CheckEvidence(kind: "handoff")
+        var e = CheckEvidence(kind: kind, style: style)
         e.result = "BLOCKED"; e.failure = String(reason.prefix(1500)); e.history = [String(reason.prefix(1500))]
         var j = e.json
         j["result"] = "BLOCKED"

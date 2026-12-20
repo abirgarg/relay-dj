@@ -2,7 +2,9 @@
 # Live check for Relay and djay. Options are passed to Relay:
 #   --autostart                  start without a click (keep djay in front, hands off)
 #   --extras                     feature check: sync, EQ, filter, loops, echo, jump, roll, brake
-#   --set "Playlist" --minutes N --style auto|hypnotic|festival|edit|native|cut
+#   --set "Playlist" --minutes N --style auto|hypnotic|techno|latin|festival|edit|native|cut
+#   --set-current                use the playlist selected in djay
+#   --style fred|boris|charlotte|hugel also selects the corresponding inspired style
 #   --background                 keep working while Relay mixes; djay is never brought forward
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -17,8 +19,10 @@ mkdir -p "$folder"
 report="$folder/report.json"
 probe="$folder/.trust"
 blocked() {
-    echo "$1" >&2
-    "$app/Contents/MacOS/RelayMac" --verify-session "$token" --record-runner-block "$1" || true
+    local reason="$1"
+    shift
+    echo "$reason" >&2
+    "$app/Contents/MacOS/RelayMac" --verify-session "$token" --record-runner-block "$reason" "$@" || true
     echo "Runner diagnostics: $report" >&2
     exit 2
 }
@@ -34,14 +38,14 @@ rm -f "$probe"
 direct=""
 if [ "$own" = 1 ]; then
     echo "Relay has deck access."
-    open $quiet -n "$app" --args --verify-session "$token" "$@" || blocked "Launch Services could not open Relay."
+    open $quiet -n "$app" --args --verify-session "$token" "$@" || blocked "Launch Services could not open Relay." "$@"
 elif [ "$inherited" = 1 ]; then
     echo "Running Relay from this terminal, which has Accessibility access."
     "$app/Contents/MacOS/RelayMac" --verify-session "$token" "$@" >/dev/null 2>&1 &
     direct=$!
 else
     echo "Relay needs deck access: System Settings → Privacy & Security → Accessibility → Relay Decks 0.4.3."
-    open -n "$app" --args --verify-session "$token" "$@" || blocked "Launch Services could not open Relay."
+    open -n "$app" --args --verify-session "$token" "$@" || blocked "Launch Services could not open Relay." "$@"
 fi
 if [[ " $* " == *" --background "* ]]; then
     echo "Relay is mixing in the background. Keep working; leave djay's crossfader and decks to Relay."
@@ -80,4 +84,4 @@ for ((i=0; i<limit; i++)); do
     fi
     sleep 1
 done
-blocked "Timed out before a report was available. Check the Relay window."
+blocked "Timed out before a report was available. Check the Relay window." "$@"

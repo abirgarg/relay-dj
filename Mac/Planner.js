@@ -114,10 +114,35 @@ function artistList(name) {
     return cleanText(name).split(/\s+(?:ft\.?|feat\.?|featuring|x|&|and|vs\.?|with)\s+|,\s*|\s*\/\s*/).map(x => x.trim()).filter(Boolean);
 }
 
+// --------------------------------------------------------------- styles
+// Small preferences, never genre exclusions. The Apple Music table often
+// has no analysis yet, so the live deck gets the last word on compatibility.
+const STYLE_GENRE = {
+    edit: /\b(garage|ukg|breaks?|breakbeat|electronica|dance pop)\b/i,
+    hypnotic: /\b(minimal|melodic techno|progressive house|deep tech)\b/i,
+    techno: /\b(techno|acid|industrial|hard groove|hardgroove)\b/i,
+    latin: /\b(latin|afro|tribal|afrobeat|afrohouse|organic house)\b/i
+};
+const layerStyle = style => ["hypnotic", "techno", "latin"].includes(style);
+const genreFit = (style, t) => Object.hasOwn(STYLE_GENRE, style) && STYLE_GENRE[style].test(t.genre || "") ? 2.4 : 0;
+const layerMatch = (style, tempo, sync) => tempo && tempo.kind === "straight" &&
+    (sync ? tempo.pct <= (style === "techno" ? 0.04 : 0.05) : tempo.pct < 0.0005);
+
+// Called only while the new track is parked on the silent deck. Unknown
+// keys don't disqualify it. Short edit transitions can bridge a tempo gap.
+function auditionReason(style, bpm, nextBpm, key, nextKey) {
+    if (style === "edit" || style === "cut") return "";
+    const tempo = tempoRelation(bpm, nextBpm);
+    if (tempo && (layerStyle(style) ? !layerMatch(style, tempo, true) : tempo.pct > 0.06))
+        return tempo.kind !== "straight" ? "Different beat grids" : "Tempo gap of " + (tempo.pct * 100).toFixed(1) + "%";
+    const harmony = keyRelation(key, nextKey);
+    return layerStyle(style) && harmony && harmony.score < 0.58 ? "Keys too far apart for a long layer" : "";
+}
+
 // --------------------------------------------------------------- order
 // Beam search over the source. Cost combines key, tempo, energy shape,
 // artist spacing, taste and a little seeded variety.
-function planSet(songs, favorites, limit, shape, seed) {
+function planSet(songs, favorites, limit, shape, seed, style = "auto") {
     if (!Array.isArray(songs) || !Array.isArray(favorites) || !Number.isInteger(limit) || limit < 1 || limit > 200 ||
         !["flow", "lift", "arc", "peak"].includes(shape)) throw new Error("Invalid set");
     const seen = new Set(), pool = [];
@@ -146,7 +171,7 @@ function planSet(songs, favorites, limit, shape, seed) {
     const step = (prevIdx, idx, pos, history) => {
         const t = pool[idx];
         const p = count > 1 ? pos / (count - 1) : 0;
-        let cost = Math.abs(t.e - energyTarget(shape, p)) * (shape === "flow" ? 7 : 11) - taste(t) * (pos === 0 ? 2 : 1.1);
+        let cost = Math.abs(t.e - energyTarget(shape, p)) * (shape === "flow" ? 7 : 11) - taste(t) * (pos === 0 ? 2 : 1.1) - genreFit(style, t);
         if (prevIdx >= 0) {
             const prev = pool[prevIdx];
             const tempo = tempoRelation(prev.bpm, t.bpm);
@@ -260,15 +285,20 @@ function rankNext(s) {
         let cost = Math.abs(e - target) * 6 + Math.max(0, Math.abs(e - curEnergy) - 0.25) * 6 + random() * 0.8;
         const tempo = tempoRelation(cur.bpm, t.bpm);
         // Layered styles need tempos within a few percent: an unanalysed song is a gamble.
-        cost += tempo ? (1 - tempo.score) * 14 : (validBpm(t.bpm) ? 6 : (s.style === "hypnotic" ? 6 : 3.2));
+        const layer = layerStyle(s.style);
+        cost -= genreFit(s.style, t);
+        cost += tempo ? (1 - tempo.score) * 14 : (validBpm(t.bpm) || layer ? 6 : 3.2);
+        if (layer && tempo) cost += tempo.kind === "straight" ? tempo.pct * 36 : 8;
         const key = keyRelation(cur.key, t.key);
-        cost += key ? (1 - key.score) * 6 : 1.4;
+        cost += key ? (1 - key.score) * (layer ? 9 : 6) : (layer ? 2.4 : 1.4);
+        if (s.style === "techno" && p < 0.85) cost += Math.max(0, curEnergy - e - 0.08) * 5;
         const artists = artistList(t.artist);
         recent.forEach((list, k) => { if (list.some(a => artists.includes(a))) cost += k === recent.length - 1 ? 14 : 5; });
         let taste = 0;
         for (const a of artists) taste = Math.max(taste, Math.min(3, 1.4 * Math.log2(1 + (liked.get(a) || 0))));
         cost -= taste * 1.2;
-        scored.push({ index: i, cost, tempo: tempo ? tempo.label : "", harmony: key ? key.label : "", known: !!tempo });
+        const suitable = !auditionReason(s.style, cur.bpm, t.bpm, cur.key, t.key);
+        scored.push({ index: i, cost, tempo: tempo ? tempo.label : "", harmony: key ? key.label : "", known: !!tempo, suitable });
     });
     scored.sort((a, b) => a.cost - b.cost);
     return scored;
@@ -334,6 +364,13 @@ function boundariesAhead(shape, index, barsLeft) {
 // lead: bars the incoming deck plays before the key moment. tail: bars the
 // outgoing deck keeps playing after it.
 const MOVES = {
+    hookReply:   { name: "Hook call & response", persona: "edit", tail: 1 },
+    skipBeat:    { name: "Broken-beat exit", persona: "edit", tail: 1 },
+    spiral:      { name: "Minimal spiral", persona: "hypnotic", tail: 9 },
+    shadow:      { name: "Shadow blend", persona: "hypnotic", tail: 5 },
+    rollingLock: { name: "Rolling percussion", persona: "techno", tail: 9 },
+    pressure:    { name: "Pressure release", persona: "techno", tail: 5 },
+    latinSwing:  { name: "Percussion exchange", persona: "latin", tail: 5 },
     dropSwap:    { name: "Drop swap", persona: "festival", tail: 1 },
     switchUp:    { name: "Switch-up", persona: "festival", tail: 1 },
     doubleDrop:  { name: "Double drop", persona: "festival", tail: 9 },
@@ -352,8 +389,10 @@ const MOVES = {
 const STYLE_WEIGHT = {
     auto:     { dropSwap: 2.2, switchUp: 2, doubleDrop: 1.6, layerBlend: 2.2, filterBlend: 1.5, loopBuild: 1.6, rollCut: 1.5, echoOut: 1, brakeDrop: 0.8, cut: 0.3 },
     festival: { dropSwap: 3, switchUp: 2.8, doubleDrop: 3.2, layerBlend: 1, filterBlend: 0.6, loopBuild: 2.6, rollCut: 2.2, echoOut: 1.2, brakeDrop: 1, cut: 0.4 },
-    hypnotic: { dropSwap: 1, switchUp: 0.4, doubleDrop: 0.4, layerBlend: 3.4, filterBlend: 3.2, loopBuild: 0.4, rollCut: 0.3, echoOut: 1.4, brakeDrop: 0.1, cut: 0.2 },
-    edit:     { dropSwap: 0.6, switchUp: 2.8, doubleDrop: 1, layerBlend: 0.8, filterBlend: 0.6, loopBuild: 2, rollCut: 3, echoOut: 2.4, brakeDrop: 2.4, cut: 1.6 }
+    hypnotic: { spiral: 6.5, shadow: 6, layerBlend: 3.4, filterBlend: 3.2, echoOut: 1.4, cut: 0.6 },
+    techno:   { rollingLock: 7, pressure: 6.5, layerBlend: 3.5, filterBlend: 2.8, cut: 1.5, echoOut: 0.4 },
+    latin:    { latinSwing: 6, filterBlend: 2.6, layerBlend: 2, echoOut: 1.6, cut: 1.2 },
+    edit:     { hookReply: 6, skipBeat: 5, switchUp: 2.2, rollCut: 2, echoOut: 2.5, brakeDrop: 1.6, cut: 1.4 }
 };
 
 // Plans one transition from the playing deck's structure and the next
@@ -364,12 +403,14 @@ const STYLE_WEIGHT = {
 //   caps, style, recent, index }
 function planHandoff(s) {
     const caps = s.caps || {};
-    const style = STYLE_WEIGHT[s.style] ? s.style : "auto";
+    if (s.style === "native" || s.style === "cut") return null;
+    const style = Object.hasOwn(STYLE_WEIGHT, s.style) ? s.style : "auto";
     const out = s.out || {}, inc = s.in || {};
     const outShape = songShape(out.map), inShape = songShape(inc.map);
     const tempo = tempoRelation(out.bpm, inc.bpm);
     const key = keyRelation(out.key, inc.key);
-    const syncable = tempo ? tempo.pct <= (caps.sync ? 0.06 : 0.02) : false;
+    const matched = layerMatch(style, tempo, caps.sync);
+    const syncable = layerStyle(style) ? matched : tempo && tempo.pct <= (caps.sync ? 0.06 : 0.02);
     const harmonic = key ? key.score >= 0.58 : true;
     const clash = key ? key.score < 0.3 : false;
     const dE = (Number.isFinite(inc.energy) ? inc.energy : 0.5) - (Number.isFinite(out.energy) ? out.energy : 0.5);
@@ -381,7 +422,11 @@ function planHandoff(s) {
     const ahead = boundariesAhead(outShape, out.index, out.barsLeft);
     const remaining = ahead.length ? ahead[ahead.length - 1].bars : 0;
     const intro = inShape.intro, drop = inShape.drop, runUp = inShape.runUp;
-    const peakEntry = drop || inShape.sections.find(x => x.role === "peak" && x.bars >= 4) || intro;
+    const hasRoom = x => x && inShape.totalBars - x.start >= 12;
+    const peakEntry = caps.drops === false ? intro : hasRoom(drop) ? drop :
+        inShape.sections.find(x => x.role === "peak" && x.bars >= 4 && hasRoom(x)) || intro;
+    const hook = inShape.sections.find(x => /hook|chorus/i.test(x.name) && x.role === "peak" && x.bars >= 4 && inShape.totalBars - x.start >= 12)
+        || inShape.sections.find(x => x.role === "verse" && x.bars >= 4) || peakEntry;
 
     // Lead-in for intro layers: the intro itself, stretched with a 4-bar loop
     // when it is short, so the incoming's main part starts on the key moment.
@@ -389,18 +434,29 @@ function planHandoff(s) {
         if (!intro || intro.bars < 4) return null;
         if (intro.bars >= 12 && intro.bars <= max) return { lead: intro.bars, loop: null };
         if (intro.bars > max) return null;
+        if (!caps.loops) return null;
         const loopBars = 4, extra = Math.ceil((12 - intro.bars) / loopBars) * loopBars;
         return { lead: intro.bars + extra, loop: { bars: loopBars, passes: extra / loopBars + 1 } };
     };
     const candidates = [];
     const consider = (id, b, extra) => {
         const move = MOVES[id];
+        if (!Object.hasOwn(STYLE_WEIGHT[style], id)) return;
         const lead = extra.lead || 0;
         if (b.bars < lo || b.bars > hi) return;
         if (b.bars < lead + 3) return;                               // time to cue and prepare
         if (b.bars + move.tail > remaining - 1) return;              // outgoing keeps playing through the tail
+        const offset = extra.keyOffset ?? (extra.loop ? extra.introBars : lead);
+        if (inShape.totalBars - inShape.sections[extra.entry].start - offset < move.tail + 4) return;
         let score = STYLE_WEIGHT[style][id] || 0;
         const fit = {
+            hookReply: ["verse", "break", "outro"].includes(b.to) ? 1.3 : 0,
+            skipBeat: b.from === "build" || rising ? 1.4 : 0,
+            spiral: b.from === "peak" && b.to !== "peak" ? 1.5 : 0,
+            shadow: falling || b.from === "break" ? 1.6 : 0,
+            rollingLock: b.from === "peak" ? 1.6 : 0,
+            pressure: b.to === "peak" || rising ? 1.7 : 0,
+            latinSwing: b.from === "peak" || b.to === "outro" ? 1.5 : 0,
             dropSwap: (b.from === "peak" && ["break", "outro"].includes(b.to)) ? 2 : (["verse", "intro"].includes(b.to) ? 0.8 : 0),
             switchUp: (b.from === "build" && b.to === "peak") ? 3 : (b.from === "peak" && ["break", "outro"].includes(b.to)) ? 1 : 0,
             doubleDrop: 2.2,
@@ -412,7 +468,7 @@ function planHandoff(s) {
             brakeDrop: (b.from === "peak" && ["break", "outro"].includes(b.to)) ? 1 : 0.3,
             cut: 0.5
         }[id] || 0;
-        score += fit;
+        score += fit + (extra.fit || 0);
         if (rising) score += { dropSwap: 1.5, switchUp: 1.5, doubleDrop: 1.2, loopBuild: 1.2, rollCut: 0.6 }[id] || 0;
         if (falling) score += { filterBlend: 1.5, echoOut: 1.2, layerBlend: 0.6 }[id] || 0;
         const layered = ["dropSwap", "doubleDrop", "layerBlend", "filterBlend"].includes(id);
@@ -421,21 +477,64 @@ function planHandoff(s) {
         score -= Math.abs(b.bars - target) / 24;
         if (recent.at(-1) === id) score -= 3;
         else if (recent.slice(-3).includes(id)) score -= 1.2;
+        if (recent.slice(-4).filter(move => move === id).length >= 2) score -= 2.5;
         candidates.push({ id, b, score, ...extra });
+    };
+    // Use real cueable boundaries. A loop can extend a short section by
+    // whole passes. keyOffset must count only the bars actually traversed.
+    const layer = (id, b, min, wanted, max) => {
+        if (style !== MOVES[id].persona || !matched || !harmonic || !caps.eq || !caps.step) return;
+        if (id === "shadow" && caps.filter === false) return;
+        for (const x of inShape.sections) {
+            // Give the minimal motif at least eight distinct bars. For
+            // shorter intros keep the existing hats-first drum blend.
+            if (x.bars < (style === "hypnotic" ? 8 : 4) || x.start > 32 || x.start > inShape.totalBars * 0.4) continue;
+            const drums = x.role === "intro" || /groove|instrumental|drums?|percussion/i.test(x.name);
+            const intoPeak = inShape.sections[x.index + 1]?.role === "peak";
+            const build = ["build", "break"].includes(x.role) && intoPeak;
+            if (!drums && !(build && ["pressure", "shadow"].includes(id))) continue;
+            if (caps.drops === false && x !== intro) continue;
+            const room = Math.min(max, Math.floor(b.bars - 3));
+            let lead = Math.min(x.bars, room), loop = null;
+            // Inside a long groove, exchange bass on a four-bar line.
+            if (lead < x.bars) lead -= lead % 4;
+            if (caps.loops && drums && x.bars < wanted && x.bars % 4 === 0) {
+                const extra = Math.floor((Math.min(wanted, room) - x.bars) / 4);
+                if (extra > 0) {
+                    lead = x.bars + extra * 4;
+                    loop = { bars: 4, passes: extra + 1 };
+                }
+            }
+            if (lead < min) continue;
+            const fit = (lead >= wanted ? 0.6 : 0) + (intoPeak && lead >= x.bars ? 0.8 : 0) - x.start / 48;
+            consider(id, b, { entry: x.index, lead, loop, introBars: x.bars, fit });
+        }
     };
     for (const b of ahead) {
         if (["end", "trim"].includes(b.to)) continue;
-        if (drop && runUp && syncable && runUp.bars <= 32 && !["build"].includes(b.from))
+        if (style === "edit" && peakEntry && b.bars >= 6) {
+            const reply = caps.drops === false ? intro : hook;
+            if (matched && harmonic && caps.loops && caps.eq && reply?.bars >= 4 && inShape.totalBars - reply.start >= 12)
+                consider("hookReply", b, { entry: reply.index, lead: 4, keyOffset: 0 });
+            if (caps.rolls) consider("skipBeat", b, { entry: peakEntry.index, lead: 0 });
+        }
+        layer("spiral", b, 16, rising ? 16 : 24, 32);
+        layer("shadow", b, 8, 12, 16);
+        layer("rollingLock", b, 16, rising ? 24 : 32, 32);
+        layer("pressure", b, 8, 16, 16);
+        layer("latinSwing", b, 8, 8, 8);
+        if (caps.drops !== false && drop && runUp && syncable && runUp.bars <= 32 && !["build"].includes(b.from))
             consider("dropSwap", b, { entry: runUp.index, lead: runUp.bars });
-        if (drop) consider("switchUp", b, { entry: drop.index, lead: 0 });
-        if (drop && runUp && syncable && harmonic && ["build", "break"].includes(b.from) && b.to === "peak" &&
+        if (caps.drops !== false && drop) consider("switchUp", b, { entry: drop.index, lead: 0 });
+        if (caps.drops !== false && drop && runUp && syncable && harmonic && ["build", "break"].includes(b.from) && b.to === "peak" &&
             runUp.bars <= b.bars - 2 && (outShape.sections[b.section + 1] || {}).bars >= 8)
             consider("doubleDrop", b, { entry: runUp.index, lead: runUp.bars });
-        if (syncable && caps.eq) {
+        const canLayer = syncable && (!layerStyle(style) || (harmonic && caps.eq));
+        if (canLayer && caps.eq) {
             const l = layerLead(style === "hypnotic" ? 32 : 24);
             if (l) consider("layerBlend", b, { entry: intro.index, lead: l.lead, loop: l.loop, introBars: intro.bars });
         }
-        if (syncable && intro && intro.bars >= 8 && intro.bars <= (style === "hypnotic" ? 32 : 24))
+        if (canLayer && caps.filter !== false && intro && intro.bars >= 8 && intro.bars <= (style === "hypnotic" ? 32 : 24))
             consider("filterBlend", b, { entry: intro.index, lead: intro.bars });
         if (peakEntry) {
             if (caps.loops) consider("loopBuild", b, { entry: peakEntry.index, lead: 0 });
@@ -450,14 +549,14 @@ function planHandoff(s) {
     if (!pick) return null;
     const entrySection = inShape.sections[pick.entry];
     const plan = moveSteps(pick.id, {
-        lead: pick.lead, sync: !!caps.sync && syncable && tempo && tempo.pct > 0.001, eq: !!caps.eq, fx: !!caps.fx,
+        lead: pick.lead, sync: !!caps.sync && !!syncable && (pick.lead > 0 || tempo.pct > 0.001), eq: !!caps.eq, fx: !!caps.fx, filter: caps.filter,
         rolls: !!caps.rolls, harmonic, loop: pick.loop || null, introBars: pick.introBars || 0
     });
     return {
         id: pick.id, name: MOVES[pick.id].name, persona: MOVES[pick.id].persona,
         boundary: pick.b.section, bars: pick.b.bars, lead: pick.lead, tail: MOVES[pick.id].tail,
         entry: pick.entry, entryName: entrySection ? entrySection.name : "", exitFrom: pick.b.fromName, exitTo: pick.b.toName,
-        keyOffset: pick.loop ? pick.introBars : pick.lead,
+        keyOffset: pick.keyOffset ?? (pick.loop ? pick.introBars : pick.lead),
         tempo: tempo ? tempo.label : "", harmony: key ? key.label : "", score: Math.round(pick.score * 100) / 100,
         steps: plan.steps
     };
@@ -471,7 +570,8 @@ function chooseMove(s) {
     const key = keyRelation(s.key, s.nextKey);
     const rising = Number.isFinite(s.energy) && Number.isFinite(s.nextEnergy) && s.nextEnergy - s.energy > 0.08;
     const falling = Number.isFinite(s.energy) && Number.isFinite(s.nextEnergy) && s.energy - s.nextEnergy > 0.12;
-    const compatible = tempo ? tempo.pct <= (caps.sync ? 0.08 : 0.03) : false;
+    const compatible = layerStyle(s.style) ? layerMatch(s.style, tempo, caps.sync) :
+        tempo && tempo.pct <= (caps.sync ? 0.08 : 0.03);
     const harmonic = key ? key.score >= 0.58 : true;
     const recent = Array.isArray(s.recent) ? s.recent.slice(-3) : [];
     const style = s.style || "auto";
@@ -481,10 +581,11 @@ function chooseMove(s) {
     const ok = id => {
         if (!fits(id)) return false;
         switch (id) {
-            case "longBlend": case "blend": return compatible && !!caps.step && (harmonic || caps.eq);
+            case "longBlend": case "blend": return compatible && !!caps.step && (layerStyle(style) ? harmonic && caps.eq : harmonic || caps.eq);
             case "native": return !!caps.native;
             case "loopBuild": return !!caps.loops && validBpm(s.bpm);
             case "rollCut": return !!caps.rolls && validBpm(s.bpm);
+            case "skipBeat": return !!caps.rolls && validBpm(s.bpm) && room >= 16;
             case "brakeDrop": return !!caps.brake;
             case "echoOut": return !!caps.fx;
             case "cut": return true;
@@ -492,9 +593,11 @@ function chooseMove(s) {
         return false;
     };
     let order;
-    if (style === "hypnotic") order = ["blend", "longBlend", "echoOut", "native", "cut"];
+    if (style === "hypnotic") order = ["longBlend", "blend", "echoOut", "cut"];
+    else if (style === "techno") order = ["blend", "longBlend", "cut"];
+    else if (style === "latin") order = ["blend", "echoOut", "cut"];
     else if (style === "festival") order = rising || s.index % 2 === 0 ? ["loopBuild", "rollCut", "blend", "echoOut", "cut"] : ["rollCut", "loopBuild", "blend", "cut"];
-    else if (style === "edit") order = ["rollCut", "cut", "brakeDrop", "echoOut", "loopBuild", "native"];
+    else if (style === "edit") order = ["skipBeat", "echoOut", "rollCut", "cut", "brakeDrop"];
     else if (style === "native") order = ["native", "cut"];
     else if (style === "cut") order = ["cut"];
     else {
@@ -505,13 +608,13 @@ function chooseMove(s) {
         const repeated = recent.length >= 2 && recent.at(-1) === recent.at(-2) ? recent.at(-1) : null;
         if (repeated) order = order.filter(id => id !== repeated).concat(repeated);
     }
-    const avoid = style === "edit" ? recent.slice(-3) : (style === "festival" || style === "hypnotic") ? recent.slice(-1) : [];
+    const avoid = style === "edit" ? recent.slice(-3) : (style === "festival" || layerStyle(style)) ? recent.slice(-1) : [];
     if (avoid.length) {
         const fresh = order.filter(id => !avoid.includes(id) && ok(id));
         if (fresh.length) order = fresh.concat(order.filter(id => !fresh.includes(id)));
     }
     const id = order.find(ok) || "cut";
-    const plan = moveSteps(id, { sync: !!caps.sync && compatible && tempo && tempo.pct > 0.002, eq: !!caps.eq, fx: !!caps.fx, step: !!caps.step, rolls: !!caps.rolls });
+    const plan = moveSteps(id, { sync: !!caps.sync && compatible && (layerStyle(style) || tempo.pct > 0.002), eq: !!caps.eq, fx: !!caps.fx, step: !!caps.step, rolls: !!caps.rolls });
     return { id, name: MOVES[id].name, persona: MOVES[id].persona, lead: 0, tail: MOVES[id].tail,
              tempo: tempo ? tempo.label : "", harmony: key ? key.label : "", ...plan };
 }
@@ -522,13 +625,149 @@ function chooseMove(s) {
 // bars before the key moment, on the section it was cued to.
 function moveSteps(id, o) {
     const steps = [];
-    const add = (beat, action, deck, arg) => steps.push(arg === undefined ? { beat, do: action, deck } : { beat, do: action, deck, arg });
+    const add = (beat, action, deck, arg) => {
+        if (o.filter === false && (action === "filterStep" || action === "filterReset")) return;
+        steps.push(arg === undefined ? { beat, do: action, deck } : { beat, do: action, deck, arg });
+    };
     // n filter steps (5 % each, + = high-pass on the way up) spread over [from, to).
     const sweep = (deck, from, to, n, dir) => {
         for (let i = 0; i < n; i++) add(from + (to - from) * i / n, "filterStep", deck, dir);
     };
-    const L = Math.round((o.lead || 0) * 4);
+    const defaultLead = { spiral: 24, shadow: 12, rollingLock: 32, pressure: 16, latinSwing: 8 };
+    const L = Math.round((o.lead || defaultLead[id] || 0) * 4);
+    const fade = (beat, beats, from, to) => add(beat, "fade", "mix", { from, to, beats });
+    const cutBand = (beat, deck, band) => { if (o.eq) add(beat, "eqKill", deck, band); };
+    const restore = (beat, deck, band) => { if (o.eq) add(beat, "eqRestore", deck, band); };
+    // Fades block the Swift runner. Leave a clear slot six beats into the
+    // final loop pass, well before it wraps, even on a four-bar intro.
+    const beginLayer = (band, level) => {
+        if (o.sync) add(-L - 8, "sync", "in");
+        cutBand(-L - 6, "in", "low");
+        if (band) cutBand(-L - 5, "in", band);
+        if (o.loop) add(-L - 3, "loopSet", "in", o.loop.bars * 4);
+        add(-L, "play", "in");
+        fade(-L + 2, 8, 0, level);
+        if (o.loop) add(-4 * o.introBars + 6, "loopOff", "in");
+    };
+    const finishLayer = (beat, band) => {
+        add(beat, "slam", "mix");
+        add(beat + 1, "pause", "out");
+        restore(beat + 2, "out", "low");
+        if (band) restore(beat + 3, "out", band);
+    };
     switch (id) {
+        case "hookReply":
+            // Quantized one-bar teaser. Two windows of the incoming hook
+            // alternate with the original song, then its fifth pass plays on.
+            if (o.sync) add(-24, "sync", "in");
+            cutBand(-22, "in", "low");
+            add(-20, "loopSet", "in", 4);
+            add(-16, "play", "in");
+            add(-14, "xfade", "mix", 0.5);
+            add(-12, "xfade", "mix", 0);
+            if (o.rolls) add(-11, "roll", "out", { size: 4, beats: 2 });
+            add(-8, "xfade", "mix", 0.5);
+            add(-6, "xfade", "mix", 0);
+            if (o.rolls) add(-5, "roll", "out", { size: 3, beats: 1 });
+            cutBand(-1, "out", "low");
+            restore(0, "in", "low");
+            add(0, "slam", "mix");
+            add(1, "loopOff", "in");
+            add(2, "pause", "out");
+            restore(3, "out", "low");
+            break;
+        case "skipBeat":
+            // Leave holes between the answers. No roll runs into the next
+            // command, and the last two beats are clear for the pickup.
+            if (o.sync) add(-20, "sync", "in");
+            if (o.rolls) {
+                add(-14, "roll", "out", { size: 4, beats: 2 });
+                add(-9, "roll", "out", { size: 3, beats: 1 });
+                add(-6, "roll", "out", { size: 2, beats: 1 });
+            }
+            if (o.fx) add(-4, "fxOn", "out");
+            cutBand(-2, "out", "low");
+            add(0, "play", "in");
+            add(0, "slam", "mix");
+            add(1, "pause", "out");
+            if (o.fx) add(2, "fxOff", "out");
+            restore(3, "out", "low");
+            break;
+        case "spiral":
+            // Float the incoming motif alone, tuck it away, then bring it
+            // back in place of the old mids. Trade hats after the bass.
+            beginLayer("high", 0.24);
+            restore(-L + 15, "in", "high");
+            cutBand(-L + 16, "in", "mid");
+            fade(-36, 7, 0.24, 0.5);
+            cutBand(-16, "out", "mid");
+            restore(-15, "in", "mid");
+            cutBand(-1, "out", "low");
+            restore(0, "in", "low");
+            fade(4, 10, 0.5, 0.74);
+            sweep("out", 16, 30, 5, 1);
+            finishLayer(32, "mid");
+            add(34, "filterReset", "out");
+            break;
+        case "shadow":
+            // A darker response: tease a low-passed line, close it briefly
+            // and open it for the downbeat. Ease the old highs out last.
+            add(-L - 4, "filterStep", "in", -4);
+            beginLayer(null, 0.3);
+            add(-20, "filterStep", "in", 2);
+            fade(-18, 5, 0.3, 0.5);
+            add(-8, "filterStep", "in", -1);
+            sweep("in", -6, -3, 3, 1);
+            add(-2, "filterReset", "in");
+            cutBand(-1, "out", "low");
+            restore(0, "in", "low");
+            cutBand(4, "out", "high");
+            fade(6, 8, 0.5, 0.9);
+            finishLayer(16, "high");
+            break;
+        case "rollingLock":
+            // Hold one kick under two sets of hats. Move the top end to the
+            // new track first, swap mids, then exchange the low end on one.
+            beginLayer("mid", 0.28);
+            cutBand(-L + 16, "out", "high");
+            fade(-36, 7, 0.28, 0.5);
+            cutBand(-16, "out", "mid");
+            restore(-15, "in", "mid");
+            restore(-8, "out", "high");
+            cutBand(-0.5, "out", "low");
+            restore(0, "in", "low");
+            // Keep the old hats rolling over the new kick for eight bars.
+            fade(4, 10, 0.5, 0.7);
+            fade(18, 12, 0.7, 0.94);
+            finishLayer(32, "mid");
+            break;
+        case "pressure":
+            // A shorter build. Keep the outgoing pulse until the last bar,
+            // narrow it to a short roll, then release the incoming bass.
+            beginLayer("mid", 0.34);
+            fade(-20, 6, 0.34, 0.5);
+            cutBand(-12, "out", "mid");
+            restore(-11, "in", "mid");
+            sweep("out", -8, -4, 4, 1);
+            cutBand(-4, "out", "low");
+            if (o.rolls) add(-3, "roll", "out", { size: 4, beats: 2 });
+            restore(0, "in", "low");
+            fade(4, 10, 0.5, 0.9);
+            finishLayer(16, "mid");
+            add(18, "filterReset", "out");
+            break;
+        case "latinSwing":
+            // Short percussion exchange with an offbeat answer and no FX.
+            beginLayer("mid", 0.32);
+            fade(-20, 6, 0.32, 0.5);
+            cutBand(-8, "out", "mid");
+            restore(-7.5, "in", "mid");
+            if (o.rolls) add(-3, "roll", "out", { size: 4, beats: 1 });
+            cutBand(-0.5, "out", "low");
+            restore(0, "in", "low");
+            fade(2, 12, 0.5, 0.94);
+            finishLayer(16, "mid");
+            break;
         case "dropSwap": {
             // The next song's build plays under the last phrase, both basses out
             // for the last bars while the outgoing filters up, then the drop
@@ -692,7 +931,7 @@ function exitPoint(s) {
 function trackShare(totalSeconds, trackCount, duration, style) {
     const even = totalSeconds / Math.max(1, trackCount);
     const cap = Number.isFinite(duration) && duration > 0 ? duration * 0.82 : 240;
-    const pace = { festival: [55, 110], edit: [45, 95], hypnotic: [120, 300], auto: [70, 170] }[style] || [45, 270];
+    const pace = { festival: [55, 110], edit: [45, 90], hypnotic: [120, 300], techno: [100, 210], latin: [75, 145], auto: [70, 170] }[style] || [45, 270];
     return Math.max(pace[0], Math.min(cap, even, pace[1]));
 }
 
@@ -758,4 +997,4 @@ function extrasVerdict(r) {
     return f.length ? "PASS" : "INCONCLUSIVE";
 }
 
-if (typeof module !== "undefined") module.exports = { camelot, camelotLabel, keyRelation, tempoRelation, estimateEnergy, energyTarget, artistList, planSet, chooseMove, moveSteps, exitPoint, trackShare, MOVES, checkVerdict, gradual, rankNext, sectionRole, songShape, boundariesAhead, planHandoff };
+if (typeof module !== "undefined") module.exports = { camelot, camelotLabel, keyRelation, tempoRelation, estimateEnergy, energyTarget, artistList, planSet, chooseMove, moveSteps, exitPoint, trackShare, MOVES, checkVerdict, gradual, rankNext, sectionRole, songShape, boundariesAhead, planHandoff, auditionReason };
