@@ -21,7 +21,10 @@ extension Engine {
     }
 
     func movingCaps(from out: Int) -> [String: Bool] {
+        quantizeReady()
         var available = caps
+        available["xfCurve"] = caps["xfCurve"] != false && readXFCurve() != nil
+        available["phraseJump"] = (0...1).allSatisfy { jumpSize($0)?.lowercased() == "phrase" }
         for (name, enabled) in knobCapabilities(out) { available[name] = enabled }
         // Avoid undoing a user's existing kill, loop, filter or FX setting
         // when the move restores the controls it touched.
@@ -47,14 +50,17 @@ extension Engine {
     func planNext(out: Int, index: Int, window: (min: Double, target: Double, max: Double)) throws -> HandoffPlan? {
         refresh()
         let a = decks[out], b = decks[1 - out]
-        guard !maps[out].isEmpty, !maps[1 - out].isEmpty, let pos = position(out) else { return nil }
+        guard grids[out]?.provisional != true, !maps[out].isEmpty, !maps[1 - out].isEmpty, let pos = position(out) else { return nil }
         func side(_ d: Int, _ r: DeckReading, _ energyIndex: Int) -> [String: Any] {
-            ["map": maps[d].map { ["name": $0.name, "bars": $0.bars] }, "bpm": r.tempo ?? r.bpm ?? 0, "key": r.key,
+            ["map": maps[d].map { ["name": $0.name, "bars": $0.bars] }, "bpm": r.tempo ?? r.bpm ?? 0,
+             "nativeBpm": r.bpm ?? 0, "key": r.key, "complete": mapIsComplete(d),
              "energy": plan.indices.contains(energyIndex) ? plan[energyIndex].energy : 0.5]
         }
         var outSide = side(out, a, index - 1)
         outSide["index"] = pos.index
         outSide["barsLeft"] = pos.barsLeft
+        outSide["originBar"] = flowState.observedBoundary[out]
+        outSide["provisional"] = grids[out]?.provisional ?? false
         let ctx: [String: Any] = ["out": outSide, "in": side(1 - out, b, index),
                                   "window": ["min": window.min, "target": window.target, "max": window.max],
                                   "caps": movingCaps(from: out), "style": options.style, "recent": recentMoves, "index": index]
@@ -86,9 +92,12 @@ extension Engine {
         let a = decks[out], b = decks[1 - out]
         let raw: [String: Any]
         if let id {
-            raw = try call("moveSteps", [id, movingCaps(from: out)]).toDictionary() as? [String: Any] ?? [:]
+            let context: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
+                "nativeBpm": a.bpm ?? 0, "nextNativeBpm": b.bpm ?? 0, "key": a.key, "nextKey": b.key, "style": options.style]
+            raw = try call("moveSteps", [id, movingCaps(from: out), context]).toDictionary() as? [String: Any] ?? [:]
         } else {
             let ctx: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
+                                      "nativeBpm": a.bpm ?? 0, "nextNativeBpm": b.bpm ?? 0,
                                       "key": a.key.isEmpty ? outgoing.key : a.key, "nextKey": b.key.isEmpty ? incoming.key : b.key,
                                       "energy": plan.indices.contains(index - 1) ? plan[index - 1].energy : 0.5,
                                       "nextEnergy": plan.indices.contains(index) ? plan[index].energy : 0.5,
@@ -144,11 +153,15 @@ extension Engine {
             djay.value(djay.deckName("Current Section", deck)).flatMap { Int($0.replacingOccurrences(of: "−", with: "-")) }.flatMap { (-10000...10000).contains($0) ? abs($0) : nil }
         }
         // Loop lengths are set ahead so engaging a loop is a single press on the beat.
-        for step in p.steps where step.action == "loopSet" {
-            try await loopSize(step.deck == "out" ? out : into, step.number ?? 4)
+        guard grids[out]?.provisional != true else {
+            throw BridgeIssue("The outgoing beat grid is still being measured. Relay kept the live deck.")
         }
+        guard quantizeReady() else {
+            throw BridgeIssue("Cannot confirm Beat quantization on both decks. Early transport presses withheld.")
+        }
+        try await prepareLoops(p.steps, from: out)
         let endBar = p.target.flatMap { startBar(out, $0 + 1) }
-        let byGrid = flowState.emergencyKey == nil && grids[out] != nil && endBar != nil
+        let byGrid = flowState.emergencyKey == nil && grids[out]?.provisional == false && endBar != nil
         let corrections0 = grids[out]?.corrections ?? 0, moved0 = grids[out]?.moved ?? 0
         var key: ContinuousClock.Instant? = flowState.emergencyKey ?? (byGrid ? grids[out]!.time(ofBar: endBar!) : nil)
         // Fallback: djay's countdown, averaged over the bar lines it shows.
@@ -231,7 +244,7 @@ extension Engine {
             let late = seconds(since: due(step))
             movesState.maxLateMs = max(movesState.maxLateMs, max(0, late) * 1000)
             if late > 0.5 * beatSeconds {
-                if ["roll", "loopHalf", "loop.roll", "pad.stab", "pad.juggle", "eq.stab", "jog.check"].contains(step.action) {
+                if ["roll", "loopHalf", "loop.roll", "loop.fill", "pad.stab", "pad.juggle", "eq.stab", "jog.check"].contains(step.action) {
                     note("Skipped a late \(step.label.lowercased())")
                     movesState.skipped += 1
                     continue

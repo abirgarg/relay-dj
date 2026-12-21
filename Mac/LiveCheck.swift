@@ -80,6 +80,7 @@ struct CheckEvidence {
                                 "clocks": clocks.map { $0.json }, "features": features, "assisted": assisted,
                                 "finalPaused": finalPaused, "history": history, "djayVersion": djayVersion,
                                 "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "keysSent": sent.count]
+        if let token = Self.token { j["runID"] = token }
         if let style { j["style"] = style }
         if let faderStart { j["faderStart"] = faderStart }
         if let failure { j["failure"] = failure }

@@ -177,6 +177,9 @@ final class Engine: ObservableObject, DeckOps {
             if !jitter.isEmpty { e.extra["tickJitterMs"] = jitter }
             if let late = link?.lateness.percentiles, !late.isEmpty { e.extra["wakeLatenessMs"] = late }
             e.extra["hudRenders"] = hud.renders
+            if !phraseState.changed.isEmpty, e.failure == nil {
+                e.failure = "Could not confirm the original Quantize setting."
+            }
             e.extra["jumpSizeChanged"] = flowState.jumpPrepared.count
             e.extra["jumpSizeUnrestored"] = flowState.jumpChanged.count
             if !flowState.jumpChanged.isEmpty, e.failure == nil {
@@ -307,6 +310,7 @@ final class Engine: ObservableObject, DeckOps {
             }
             observeLiveSection(i, reading: d)
             view.sections = maps[i]
+            view.mapComplete = mapIsComplete(i)
             view.section = position(i)?.index
             view.sectionName = d.section
             view.barsLeft = d.sectionBars

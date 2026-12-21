@@ -266,6 +266,7 @@ extension Engine {
         evidence?.loads.append(LoadSample(deck: deck + 1, titleMatched: true, autoPlayed: autoPlayed, paused: !r.playing, atStart: atStart, capturedSeconds: seconds(since: started)))
         if autoPlayed { note("djay started deck \(deck + 1) on load · Relay paused it and returned to the start") }
         flowState.loadedTitles[deck] = want
+        await recoverPads(deck)
         if flowState.pendingStream == deck { flowState.pendingStream = nil }
         flowState.pendingTitle = ""
         flowState.previousTitle = ""
@@ -613,7 +614,7 @@ extension Engine {
         if grids[deck] == nil, let i = flowState.observedIndex, let end = startBar(deck, i + 1),
            let bpm = r.tempo ?? r.bpm, bpm > 0 {
             let bar = end - Double(left) + 0.5
-            grids[deck] = BarGrid(anchor: .now, bar: bar, period: 240 / bpm)
+            grids[deck] = BarGrid(anchor: .now, bar: bar, period: 240 / bpm, provisional: true)
         }
     }
 
@@ -654,7 +655,7 @@ extension Engine {
     func safePair(_ live: DeckReading, _ incoming: DeckReading) -> Bool {
         let now = live.tempo ?? live.bpm
         return sameLane(now, incoming.bpm) && sameLane(now, incoming.tempo ?? incoming.bpm)
-            && sameLane(live.bpm ?? now, incoming.bpm)
+            && sameLane(live.bpm, incoming.bpm)
     }
 
     func loadOpening(_ ordered: [TrackRow], used: inout Set<Int>) async throws -> TrackRow {
@@ -1088,6 +1089,9 @@ extension Engine {
             urgent.target = nil
             urgent.lead = 0; urgent.tail = 9; urgent.keyOffset = 0
             let now = ContinuousClock.now
+            guard grids[live]?.provisional != true else {
+                throw BridgeIssue("The adopted song's phrase could not be verified. The live deck keeps playing.")
+            }
             let current = grids[live].map { $0.bar(at: now) - flowState.observedBoundary[live] }
                 ?? decks[live].sectionBars.map { -Double($0) }
             guard let current, let bars = FlowPolicy.emergencyBars(current: current, bar: barPeriod(live), room: runway(live)) else {

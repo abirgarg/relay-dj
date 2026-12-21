@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:32 IST. Integrated part 9 · temporary pad safety and cue fallbacks.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:34 IST. Wired phrase, structure, loop, tempo and cue hooks.
 
 ## App flow
 
@@ -15,7 +15,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | A5 Adopt one live deck only from the UI | Built | Automatic runs require pause. Adoption is reserved for the UI. |
 | A6 Monitor remaining time and confirm a stall | Built | Confirmed two-sample stalls, watchdog and eight-bar runway. Live test pending. |
 | A7 Recover from an unavailable stream | Built | Skip limited to silent deck with verified pause. Verify recoverable stream failures. |
-| A8 Live board and smooth updates | In progress | Scroll the section map independently of AX polling |
+| A8 Live board and smooth updates | Built | Dual scrolling strips, cue and move markers with map completeness. Offline rendering passed. Live pacing pending. |
 
 ## Performance controls
 
@@ -30,7 +30,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B7 Tempo | Built | Native and audible tempo checks with paused SYNC guards. Pending live readback. |
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
 | B9 Jog and pitch correction | Pending | Require drift evidence |
-| B10 Channel faders, gain and key | Pending | Measure and restore controls |
+| B10 Channel faders, gain and key | Built in isolation | Channel overlay and one-step gain trim are gated. Key writes unavailable without proof of free and reversible operation. |
 | B11 Song FX tab, part 14 | Built in isolation | Paused discovery and verified restoration for Gate, Echo and Reverb. Slots need explicit free labels and assignment checks. No current live evidence. |
 
 ## Mixing

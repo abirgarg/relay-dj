@@ -19,8 +19,10 @@ extension Engine {
             throw BridgeIssue("No paused pair with compatible native and audible tempos was found.")
         }
         try requirePausedDecks()
-        try await prepareTempoSession()
-        await quantizeOn()
+        if evidence?.kind != "extras" {
+            try await prepareTempoSession()
+            await quantizeOn()
+        }
         try requirePausedDecks()
         try await jump(to: 0)
         try checkOwnership()
@@ -141,6 +143,7 @@ extension Engine {
         }
 
         try await extrasPhrase(attempt)
+        await quantizeOn()
         try await extrasPads(attempt)
         for d in 0...1 {
             try await attempt("Phrase mapping and return on deck \(d + 1)") {
