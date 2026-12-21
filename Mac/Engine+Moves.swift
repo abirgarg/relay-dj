@@ -56,7 +56,7 @@ extension Engine {
     func planNext(out: Int, index: Int, window: (min: Double, target: Double, max: Double)) throws -> HandoffPlan? {
         refresh()
         let a = decks[out], b = decks[1 - out]
-        guard grids[out]?.provisional != true, !maps[out].isEmpty, !maps[1 - out].isEmpty, let pos = position(out) else { return nil }
+        guard grids[out]?.provisional == false, !maps[out].isEmpty, !maps[1 - out].isEmpty, let pos = position(out) else { return nil }
         func side(_ d: Int, _ r: DeckReading, _ energyIndex: Int) -> [String: Any] {
             ["map": maps[d].map { ["name": $0.name, "bars": $0.bars] }, "bpm": r.tempo ?? r.bpm ?? 0,
              "nativeBpm": r.bpm ?? 0, "key": r.key, "complete": mapIsComplete(d),
@@ -70,9 +70,10 @@ extension Engine {
         let capsNow = movingCaps(from: out)
         var ctx: [String: Any] = ["out": outSide, "in": side(1 - out, b, index),
                                   "window": ["min": window.min, "target": window.target, "max": window.max],
-                                  "caps": capsNow, "style": options.style, "recent": recentMoves, "index": index]
+                                  "caps": capsNow, "style": options.style, "recent": recentMoves, "index": index,
+                                  "room": runway(out), "incomingRoom": b.remaining ?? 0]
         ctx.merge(setProgress(index)) { _, new in new }
-        guard let m = try call("planHandoff", [ctx]).toDictionary(), let id = m["id"] as? String else { return nil }
+        guard let m = try call("planHandoff", [ctx]).toDictionary(), let id = m["id"] as? String, id != "refused" else { return nil }
         let steps = try decodeMoveSteps(m["steps"])
         func int(_ k: String) -> Int? { (m[k] as? Int) ?? (m[k] as? Double).map { Int($0) } }
         return HandoffPlan(id: id, name: m["name"] as? String ?? id, steps: steps, target: int("boundary"), entry: int("entry"),
@@ -87,8 +88,10 @@ extension Engine {
     /// Where the set is (0…1) and the tempo it opened at, for the energy arc
     /// and the tempo lane's slow climb.
     func setProgress(_ index: Int) -> [String: Any] {
-        var info: [String: Any] = ["progress": plan.count > 1 ? min(1, max(0, Double(index) / Double(plan.count - 1))) : 0.5]
-        if let first = plan.first, first.bpm > 0 { info["setStart"] = first.bpm }
+        let duration = max(1, Double(options.minutes) * 60)
+        let progress = musicRemaining.isFinite ? 1 - musicRemaining / duration : Double(index) / Double(max(2, plan.count - 1))
+        var info: [String: Any] = ["progress": min(1, max(0, progress))]
+        if let start = flowState.setStartBpm ?? plan.first?.bpm, start > 0 { info["setStart"] = start }
         return info
     }
 
@@ -102,6 +105,10 @@ extension Engine {
         }
     }
 
+    struct UnavailableWindow: LocalizedError {
+        var errorDescription: String? { "No phrase with enough room for the planned transition." }
+    }
+
     /// A fixed move (the live check) or the fallback when a song's structure
     /// can't be read: it lands on the end of the playing deck's current section.
     func fixedPlan(_ id: String?, out: Int, outgoing: TrackRow, incoming: TrackRow, index: Int) throws -> HandoffPlan {
@@ -111,7 +118,8 @@ extension Engine {
         let capsNow = movingCaps(from: out)
         if let id {
             var context: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
-                "nativeBpm": a.bpm ?? 0, "nextNativeBpm": b.bpm ?? 0, "key": a.key, "nextKey": b.key, "style": options.style]
+                "nativeBpm": a.bpm ?? 0, "nextNativeBpm": b.bpm ?? 0, "key": a.key, "nextKey": b.key, "style": options.style,
+                "room": runway(out), "incomingRoom": b.remaining ?? 0, "recent": recentMoves]
             context.merge(setProgress(index)) { _, new in new }
             raw = try call("moveSteps", [id, capsNow, context]).toDictionary() as? [String: Any] ?? [:]
         } else {
@@ -120,7 +128,8 @@ extension Engine {
                                       "key": a.key.isEmpty ? outgoing.key : a.key, "nextKey": b.key.isEmpty ? incoming.key : b.key,
                                       "energy": plan.indices.contains(index - 1) ? plan[index - 1].energy : 0.5,
                                       "nextEnergy": plan.indices.contains(index) ? plan[index].energy : 0.5,
-                                      "index": index, "caps": capsNow, "style": options.style, "room": a.remaining ?? 120, "recent": recentMoves]
+                                      "index": index, "caps": capsNow, "style": options.style, "room": runway(out),
+                                      "incomingRoom": b.remaining ?? 0, "recent": recentMoves]
             ctx.merge(setProgress(index)) { _, new in new }
             // Bars to the end of the current section (the fallback key moment).
             if let pos = position(out) {
@@ -131,7 +140,12 @@ extension Engine {
             raw = try call("chooseMove", [ctx]).toDictionary() as? [String: Any] ?? [:]
         }
         let move = (raw["id"] as? String) ?? id ?? "emergency"
-        guard move != "refused" else { throw BridgeIssue("The next song is outside the tempo lane. The live deck keeps playing.") }
+        if move == "refused" {
+            if id == nil, let reason = raw["reason"] as? String, ["runway", "structure"].contains(reason) {
+                throw UnavailableWindow()
+            }
+            throw BridgeIssue((raw["name"] as? String ?? "Transition unavailable") + ". The live deck keeps playing.")
+        }
         let steps = try decodeMoveSteps(raw["steps"])
         let names = ["native": "djay transition", "blend": "Bass-swap blend", "longBlend": "Hypnotic bass-swap blend"]
         let pos = position(out)

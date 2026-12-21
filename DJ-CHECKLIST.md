@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 22:10 IST. Reconciled repository and live evidence.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 22:16 IST. Verified silent cue recovery offline.
 
 ## App flow
 
@@ -25,7 +25,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B2 Low, mid and high EQ | Built | 837E06A7 exercised all three bands and the bass exchange with parked decks. |
 | B3 Filter and FX | Built, FX unavailable | 837E06A7 exercised filter sweeps. Empty assignments disable slot effects. |
 | B4 Beat grid and phrasing | Built | Observed-grid and quantize checks tested in simulation. Measure both live phases and actual drift. |
-| B5 Song maps and scrolling sections | Failed in set | FD0FF2FD loaded two three-section prefixes. Deck 2 failed cue verification before the first handoff. |
+| B5 Song maps and scrolling sections | Built, live retest required | FD0FF2FD failed its planned cue. Tests/cues.test.js now exercises the Swift scan and cue path. A fresh signed set must prove recovery. |
 | B6 Loops and rolls | Built | 837E06A7 exercised 4, 8 and 16 bar loops. Shortening, fills and release timing need live playback evidence. |
 | B7 Tempo | Built, retest required | 837E06A7 preserved the owner's existing SYNC. Tempo changes skipped. |
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |

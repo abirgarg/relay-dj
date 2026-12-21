@@ -1097,21 +1097,52 @@ extension Engine {
             let wait = share - seconds(since: liveFrom) - 18 * barPeriod(live)
             if wait > 0 { try await ride(live, until: .now.advanced(by: .seconds(wait))) }
         }
-        let bar = barPeriod(live)
-        let lived = seconds(since: liveFrom)
-        let latest = runway(live) / bar - 12
-        let window = (min: max(2, (share * 0.6 - lived) / bar), target: max(4, (share - lived) / bar),
-                      max: min(max(6, (share * 1.7 - lived) / bar), latest))
-        var chosen: HandoffPlan?
-        if runway(live) > FlowPolicy.reserve(bar: bar) {
-            chosen = try planNext(out: live, index: index, window: window)
-            if chosen == nil { chosen = try planNext(out: live, index: index, window: (min: 2, target: window.target, max: latest)) }
-            if chosen == nil { chosen = try fixedPlan(nil, out: live, outgoing: outgoing, incoming: incoming, index: index) }
+        // A scan made before analysis can consist entirely of plain phrases.
+        // Give later labels one chance, on the masked deck only.
+        if !maps[into].isEmpty, maps[into].allSatisfy({ ["phrase", "trim"].contains(normalized($0.name)) }),
+           preparationTimeAvailable() > 40, decks[into].playKnown, !decks[into].playing {
+            try await mapForSet(into, budget: min(10, preparationTimeAvailable() - 30))
         }
         var prepared: HandoffPlan?
-        if let p = chosen, fitsRunway(p, live: live) {
-            if let e = p.entry, maps[into].indices.contains(e) { try await cueSection(into, e) }
-            else { try await cueFirstBeat(into) }
+        for attempt in 0...1 {
+            try await checkLive(live)
+            refresh()
+            guard ownsPair(), decks[into].playKnown, !decks[into].playing else {
+                flowState.hasControl = false
+                throw BridgeIssue("Deck changed while preparing a cue. Control released.")
+            }
+            let bar = barPeriod(live)
+            let lived = seconds(since: liveFrom)
+            let latest = runway(live) / bar - 12
+            guard runway(live) > FlowPolicy.reserve(bar: bar), latest > 2 else { break }
+            let window = (min: max(2, (share * 0.6 - lived) / bar), target: max(4, (share - lived) / bar),
+                          max: min(max(6, (share * 1.7 - lived) / bar), latest))
+            var chosen = try planNext(out: live, index: index, window: window)
+            if chosen == nil {
+                chosen = try planNext(out: live, index: index, window: (min: 2, target: window.target, max: latest))
+            }
+            if chosen == nil, attempt == 0 {
+                do { chosen = try fixedPlan(nil, out: live, outgoing: outgoing, incoming: incoming, index: index) }
+                catch is UnavailableWindow { break }
+            }
+            guard let candidate = chosen, fitsRunway(candidate, live: live) else { break }
+            do {
+                if let entry = candidate.entry { try await cueSection(into, entry) }
+                else { try await cueFirstBeat(into) }
+                prepared = candidate
+                break
+            } catch let mismatch as CueMismatch {
+                guard mismatch.deck == into, flowState.hasControl, link?.cancelled == false,
+                      ownsPair(), !Task.isCancelled else { throw mismatch }
+                try await checkLive(live)
+                refresh()
+                let budget = min(12, preparationTimeAvailable() - 20)
+                guard attempt == 0, budget > 1.5 else { break }
+                note("Cue changed · mapping deck \(into + 1) again")
+                try await mapForSet(into, budget: budget)
+            }
+        }
+        if let p = prepared, fitsRunway(p, live: live) {
             var shown = mix
             shown.technique = ""; shown.steps = []; shown.stepIndex = -1
             shown.next = p.name + (p.exit.isEmpty ? "" : " · " + p.exit)
@@ -1119,7 +1150,6 @@ extension Engine {
             markMove(p, from: live, in: &shown)
             mix = shown
             note("Next: \(p.name)" + (p.exit.isEmpty ? "" : " on \(p.exit)") + (p.entryName.isEmpty ? "" : " · incoming from its \(p.entryName)"))
-            prepared = p
             try await ride(live, plan: p)
         }
         try await checkLive(live)
@@ -1131,20 +1161,26 @@ extension Engine {
             // The old plan cannot fit. Preserve a confirmed cue, never rush
             // its negative-beat steps or fall back to an unplanned hard cut.
             if prepared == nil { try await cueFirstBeat(into) }
+            try await checkLive(live)
+            refresh()
             var urgent = try fixedPlan("emergency", out: live, outgoing: outgoing, incoming: incoming, index: index)
-            if let p = prepared { urgent.entry = p.entry; urgent.entryName = p.entryName }
-            urgent.target = nil
-            urgent.lead = 0; urgent.tail = 9; urgent.keyOffset = 0
-            let now = ContinuousClock.now
-            guard grids[live]?.provisional != true else {
-                throw BridgeIssue("The adopted song's phrase could not be verified. The live deck keeps playing.")
+            if let p = prepared {
+                urgent.entry = p.entry
+                urgent.entryName = p.entryName
             }
-            let current = grids[live].map { $0.bar(at: now) - flowState.observedBoundary[live] }
-                ?? decks[live].sectionBars.map { -Double($0) }
-            guard let current, let bars = FlowPolicy.emergencyBars(current: current, bar: barPeriod(live), room: runway(live)) else {
+            urgent.target = nil
+            guard urgent.lead == 0, urgent.keyOffset == 0, !urgent.designedDrop,
+                  let firstBeat = urgent.steps.map(\.beat).min(),
+                  let grid = grids[live], !grid.provisional else {
+                throw BridgeIssue("No verified grid for a first-beat blend. The live deck keeps playing.")
+            }
+            let now = ContinuousClock.now
+            let current = grid.bar(at: now) - flowState.observedBoundary[live]
+            guard let bars = FlowPolicy.emergencyBars(current: current, bar: grid.period, room: runway(live),
+                                                       firstBeat: firstBeat, tail: urgent.tail) else {
                 throw BridgeIssue("Insufficient verified bars for a safe overlap. The live deck keeps playing.")
             }
-            flowState.emergencyKey = now.advanced(by: .seconds(bars * barPeriod(live)))
+            flowState.emergencyKey = now.advanced(by: .seconds(bars * grid.period))
             flowState.runwayMoves += 1
             note("Short runway · starting an eight-bar blend on the next phrase")
             move = urgent
@@ -1152,7 +1188,8 @@ extension Engine {
         try await checkLive(live)
         refresh()
         if let due = flowState.emergencyKey {
-            guard -seconds(since: due) >= 2 * barPeriod(live) else {
+            let setupBars = max(0, -(move.steps.map(\.beat).min() ?? 0) / 4)
+            guard -seconds(since: due) >= (setupBars + 0.5) * barPeriod(live) else {
                 throw BridgeIssue("The next phrase is too close for a safe blend.")
             }
         } else if !fitsRunway(move, live: live) {
@@ -1233,8 +1270,11 @@ enum FlowPolicy {
         left >= max(0, -firstBeat / 4) + 1 && (left + Double(tail) + 2) * bar + 3 <= room
     }
 
-    static func emergencyBars(current: Double, bar: Double, room: Double) -> Double? {
-        let bars = ((current + 3) / 8).rounded(.up) * 8 - current
-        return fits(left: bars, firstBeat: -8, tail: 9, bar: bar, room: room) ? bars : nil
+    static func emergencyBars(current: Double, bar: Double, room: Double,
+                              firstBeat: Double = -8, tail: Int = 9) -> Double? {
+        guard current.isFinite, bar.isFinite, bar > 0, firstBeat.isFinite, tail > 0 else { return nil }
+        let prep = max(0, -firstBeat / 4) + 1
+        let bars = ((current + prep) / 8).rounded(.up) * 8 - current
+        return fits(left: bars, firstBeat: firstBeat, tail: tail, bar: bar, room: room) ? bars : nil
     }
 }

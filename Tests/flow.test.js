@@ -72,6 +72,10 @@ test("offline Swift simulation of starts, stop signals, tempo edges and phrase r
                 precondition(FlowPolicy.emergencyBars(current: at, bar: bar, room: 10 * bar) == nil)
             }
         }
+        precondition(FlowPolicy.emergencyBars(current: 4, bar: 2, room: 80, firstBeat: -12, tail: 8) == 4)
+        precondition(FlowPolicy.emergencyBars(current: 4.5, bar: 2, room: 80, firstBeat: -12, tail: 8) == 11.5)
+        precondition(FlowPolicy.emergencyBars(current: 4.5, bar: 2, room: 40, firstBeat: -12, tail: 8) == nil)
+        precondition(FlowPolicy.emergencyBars(current: 0, bar: 0, room: 100) == nil)
         precondition(FlowPolicy.runway(track: 120, pitch: nil, session: 100, music: 80) == 80)
         precondition(FlowPolicy.runway(track: 120, pitch: nil, session: 70, music: 80) == 70)
         precondition(FlowPolicy.runway(track: 120, pitch: 0.2, session: 140, music: 150) == 100)
