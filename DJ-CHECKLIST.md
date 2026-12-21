@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 00:39 IST. Scheduler fault replay.
+[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 00:45 IST. Phrase grids, tempo plan and playlist.
 
 ## App flow
 
@@ -37,12 +37,12 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| C1 Mainstage techno | Built, live pending | Default style. Breakdown → drop swap or double drop; groove → 16–32-bar layered blends; build → switch-up cue drop or tension build. Techno, Hypnotic and Festival styles added. Hear all four in the hidden 12-minute sets. |
+| C1 Mainstage techno | Expanded offline | Partial grids support layered arrangements, vocal-aware entries and two-deck coverage. Keep timed drops exclusive to confirmed maps. Live sets pending. |
 | C2 Prep, layer, swap, exit | Built, live pending | Every move preps the masked incoming, layers on a phrase line, swaps on the 1 and exits on a phrase line. `Tests/StyleRunner.swift` simulates every move of every style in both deck directions with full, manual-tempo, filter-only and bare controls. Measure real step timing live. |
 | C3 Six banned patterns | Built, live pending | `validateMove` covers loops, tempo, overlap, EQ, crossfader and gaps, plus phrase, FX, pads, faders, jog, lanes and capability rules. A unit test for each pattern. The 0.6 loop build and roll cut fail. Every plan passes in a property test over 420 random pairs × 9 styles. Confirm with Mix QA. |
-| C4 Variety | Built, live retest required | Eight style simulations rotate arrangements on dry and mapped songs. Fallback uses a different eight-bar drum trade after an emergency blend. StyleRunner passed 299 plans in both directions. |
+| C4 Variety | Offline style rotation passed | 323 plans and 7,976 simulated steps through StyleRunner in both directions. Shorter layered arrangements remain available with partial maps. No listening verdict. |
 | C6 Performance inside a song | In progress | The owner’s 00:33 report had no gestures outside a single emergency EQ blend. Add per-phrase accents, recorded result and restoration checks on both decks. |
-| C5 Energy progression | Built, live pending | One tempo lane in auditions, ranking, set order and every move. Half and double time and anything 6 % or more slower are refused. Glides aim at the style's rising tempo plan and move intensity rises with set progress. Verify the live BPM climb. |
+| C5 Energy progression | Offline tested | Estimate relative energy across the set, use native and playing BPM in ranking and honor both during silent audition. Verify the audible tempo and energy progression live. |
 
 ## Evidence
 

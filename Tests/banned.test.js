@@ -74,10 +74,12 @@ test("banned 3: an overlap under eight bars without a planned drop cut", () => {
     const cut = [{ beat: 0, do: "play", deck: "in", lead: 0.3 }, { beat: 0, do: "xf.slam", deck: "mix", arg: { to: 1 } }, { beat: 1, do: "pause", deck: "out" }];
     a.ok(rules(cut, { lead: 0 }).includes("overlap"), "a slam into a song that isn't on its drop");
     const plan = { lead: 0, designedDrop: true, boundary: 0, entry: 0, keyOffset: 0, landing: 0 };
-    const context = { out: { map: [{ name: "Build", bars: 16 }, { name: "Groove", bars: 8 }] },
+    const context = { caps: { quantize: true, step: true }, out: { map: [{ name: "Build", bars: 16 }, { name: "Groove", bars: 8 }] },
         in: { map: [{ name: "Drop", bars: 16 }] } };
     a.deepEqual(rules(cut, plan, context), [], "a mapped drop cut is the exception");
     a.ok(rules(cut, plan).includes("overlap"), "a flag alone proves no drop");
+    a.ok(rules(cut, plan, { ...context, caps: { step: true } }).includes("overlap"));
+    a.ok(rules([{ ...cut[0], lead: 0 }, ...cut.slice(1)], plan, context).includes("overlap"));
     for (const change of [{ entry: null }, { boundary: null }, { landing: 1 }, { keyOffset: 8 }])
         a.ok(rules(cut, { ...plan, ...change }, context).includes("overlap"));
     a.ok(rules(cut, plan, { ...context, in: { map: [{ name: "Hook", bars: 16 }] } }).includes("overlap"));

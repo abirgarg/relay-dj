@@ -53,13 +53,10 @@ test("Switch-up: tension build, a cue drop via pads, the incoming drop on the 1"
     a.equal(has(p, "xf.slam")[0].beat, 0);
     a.ok(has(p, "knob.filter", "out").some(s => s.arg.to >= 0.65 && s.beat < 0), "filter rise");
     a.ok(has(p, "fx.on", "out").length || has(p, "fxtab.on", "out").length || has(p, "pad.stab").length, "an FX or pad accent");
-    // Without a confirmed quantize reading the pad step is left out and the
-    // structure cue is the fallback: still a Play on the 1. (With Quantize
-    // known to be off nothing is planned: the runner needs it.)
-    const fallback = plan("mainstage", "build", { only: "switchUp", caps: { quantize: undefined } });
-    a.equal(plan("mainstage", "build", { only: "switchUp", caps: { quantize: false } }), null);
-    a.equal(has(fallback, "pad.prepare").length, 0);
-    a.equal(has(fallback, "play")[0].beat, 0);
+    // A zero-lead cut needs positive Beat quantization even if the
+    // structure otherwise proves both sides of the drop.
+    for (const quantize of [false, undefined])
+        a.equal(plan("mainstage", "build", { only: "switchUp", caps: { quantize } }), null);
 });
 
 test("Tension build: gate chops only over an audible incoming layer", () => {
@@ -217,5 +214,44 @@ test("dry, unmapped sets rotate at least four distinct arrangements in each Rela
             patterns.add(JSON.stringify(p.steps.filter(s => !s.do.startsWith("tempo."))));
         }
         a.ok(patterns.size >= 4, style + " " + recent.join(","));
+    }
+});
+
+test("a dry edit keeps the outgoing lyric clear, then reveals the hook on the one", () => {
+    const p = P.planHandoff({ style: "edit", shape: "arc", progress: 0.42, caps: { ...caps, fx: false },
+        out: { map: map([["Vocal", 32], ["Groove", 32]]), index: 0, barsLeft: 27, bpm: 128, key: "8A" },
+        in: { map: map([["Verse", 8], ["Chorus", 8], ["Drums", 8], ["Hook", 16], ["Groove", 32]]), bpm: 129, key: "9A" },
+        window: { min: 26, max: 28, target: 27 } });
+    a.deepEqual([p.id, p.entry, p.lead, p.landing], ["hookReveal", 2, 8, 3]);
+    a.equal(has(p, "eq.trade")[0].beat, -8);
+    a.equal(has(p, "eq.swap")[0].arg.beats, 2);
+    a.ok(p.steps.every(s => !/^fx|^pad|^loop/.test(s.do)));
+});
+
+test("a double drop refuses clashing keys and ambiguous labels", () => {
+    a.equal(plan("festival", "build", { only: "doubleDrop", in: { key: "3B" } }), null);
+    for (const only of ["dropSwap", "doubleDrop", "tensionSwitch", "switchUp"]) {
+        const ambiguous = inMap.map(x => x.name === "Drop" ? { ...x, name: "Drop / Chorus" } : x);
+        a.equal(plan("festival", "build", { only, in: { map: ambiguous } }), null, only);
+    }
+});
+
+test("16 bars to the grid line still fits four distinct dry arrangements per style", () => {
+    const expected = { mainstage: "rollingSwap", techno: "pressureSwap", festival: "anthemRise",
+        hypnotic: "pulseLayer", edit: "hookReveal", latin: "drumAnswer" };
+    const dry = { step: true, quantize: true, eq: true, filter: true, sync: true, fx: false };
+    for (const [style, signature] of Object.entries(expected)) {
+        const recent = [];
+        for (let i = 0; i < 12; i++) {
+            const p = P.chooseMove({ style, shape: "arc", progress: i / 11, caps: dry, barsLeft: 16, room: 90,
+                incomingRoom: 80, bpm: 128, nextBpm: 129, recent });
+            a.equal(p.lead, 8, style);
+            a.equal(p.designedDrop, false);
+            a.notEqual(p.id, recent.at(-1));
+            a.ok(p.steps.every(s => !/^fx|^pad|^loop/.test(s.do)));
+            a.deepEqual(P.validateMove(p, { caps: dry }), []);
+            recent.push(p.id);
+        }
+        a.ok(recent.includes(signature) && new Set(recent).size >= 4, style + " " + recent);
     }
 });

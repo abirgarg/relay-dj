@@ -185,9 +185,9 @@ test("every library move starts the incoming deck once and pauses the outgoing d
     }
 });
 
-test("the short-runway blend matches the flow budget: setup from −8, Play on 0, pause on +32", () => {
+test("the short-runway blend matches the flow budget: SYNC prep from −12, Play on 0, pause on +32", () => {
     const m = P.moveSteps("emergency", caps, { bpm: 128, nextBpm: 129 });
-    a.equal(Math.min(...m.steps.map(s => s.beat)), -8);
+    a.equal(Math.min(...m.steps.map(s => s.beat)), -12);
     a.equal(m.steps.find(s => s.do === "play").beat, 0);
     a.equal(m.steps.find(s => s.do === "pause").beat, 32);
     a.ok(Math.max(...m.steps.map(s => s.beat)) <= 35);
@@ -366,10 +366,10 @@ test("auditions refuse half time and slower songs in every style", () => {
     a.equal(P.auditionReason("festival", 128, 128, "8A", "2B"), "");
 });
 
-test("short runway plans keep the exact two-bar setup budget and alternate arrangements", () => {
+test("short runway plans reserve three bars for SYNC or two for a manual match and alternate arrangements", () => {
     for (const sync of [true, false]) for (const eq of [true, false]) {
         const verified = { ...caps, sync, eq, xfCurve: true };
-        const context = { bpm: 128, nextBpm: 129, style: "mainstage", barsLeft: 3, room: 31, incomingRoom: 22 };
+        const context = { bpm: 128, nextBpm: 129, style: "mainstage", barsLeft: sync ? 4 : 3, room: 31, incomingRoom: 22 };
         const first = P.chooseMove({ ...context, caps: verified });
         const next = P.chooseMove({ ...context, caps: verified, recent: [first.id] });
         a.equal(first.id, "emergency");
@@ -377,7 +377,8 @@ test("short runway plans keep the exact two-bar setup budget and alternate arran
         a.notDeepEqual(next.steps, first.steps);
         a.deepEqual(P.moveSteps("emergency", verified, { ...context, recent: [first.id] }).steps, next.steps);
         for (const p of [first, next]) {
-            a.ok(p.steps[0].beat >= -8 && p.steps.at(-1).beat <= 32);
+            a.equal(p.steps[0].beat, sync ? -12 : -8);
+            a.ok(p.steps.at(-1).beat <= 32);
             a.equal(p.designedDrop, false);
             a.deepEqual(P.validateMove(p, { caps: verified }), []);
         }
@@ -405,5 +406,53 @@ test("fallback checks the actual prep and pause against both clocks", () => {
         a.ok((barsLeft + p.tail + 2) * 240 / 126 + 3 <= 90);
         a.ok((p.lead + p.tail + 2) * 240 / 126 < 67);
         a.equal(p.designedDrop, false);
+    }
+});
+
+test("spoken key names, tied BPMs and slow grids keep their own meaning", () => {
+    a.equal(P.camelotLabel("e flat minor"), P.camelotLabel("D#m"));
+    a.equal(P.keyRelation("F sharp", "G♭").score, 1);
+    const energy = P.estimateEnergy([{ bpm: 70 }, { bpm: 92 }, { bpm: 92 }, { bpm: 142 }]);
+    a.ok(energy[0].value < energy[1].value);
+    a.equal(energy[1].value, energy[2].value);
+    a.equal(P.tempoRelation(100, 94).syncable, false);
+    a.equal(P.tempoRelation(100, 106).syncable, true);
+});
+
+test("the set ends before an isolated tempo group, even when the limit is larger", () => {
+    const songs = [126, 127, 128, 64, 190].map((b, i) => song(String(i), String(i), b, "8A"));
+    const set = P.planSet(songs, [], 5, "arc", 3);
+    a.equal(set.order.length, 3);
+    a.deepEqual(set.order.map(i => songs[i].bpm).sort(), [126, 127, 128]);
+    const rows = P.rankNext({ current: { bpm: 128, nativeBpm: 64 }, candidates: [{ bpm: 128 }, { bpm: 256 }] });
+    a.ok(rows.every(row => !row.suitable));
+    a.ok(P.auditionReason("festival", 128, 128, "", "", { live: 64 }));
+    for (const nextBpm of [undefined, null, NaN, 0]) {
+        a.equal(P.chooseMove({ bpm: 128, nextBpm, caps }).reason, "tempo");
+        a.ok(P.auditionReason("mainstage", 128, nextBpm, "", ""));
+    }
+});
+
+test("the same arc breathes in intensity without folding the tempo", () => {
+    const candidates = Array.from({ length: 10 }, (_, i) => ({ bpm: 128, key: "8A", energy: i + 1 }));
+    const pick = (style, progress) => P.rankNext({ style, progress, shape: "arc", candidates,
+        current: { bpm: 128, key: "8A" } })[0].index + 1;
+    for (const style of ["edit", "festival", "hypnotic"]) {
+        a.ok(pick(style, 0.3) > pick(style, 0.42));
+        a.ok(pick(style, 0.72) > pick(style, 0.3));
+        a.ok(pick(style, 0.72) > pick(style, 1));
+    }
+    a.ok(pick("techno", 0.42) > pick("edit", 0.42));
+    a.ok(pick("festival", 0.72) > pick("hypnotic", 0.72));
+});
+
+test("version hints guide style picks without disclosing the title in ranking results", () => {
+    const versions = { festival: "Festival Mix", mainstage: "Club Mix", hypnotic: "Dub Mix",
+        latin: "Tribal Remix", techno: "Warehouse Mix", edit: "Piano Edit" };
+    const candidates = Object.values(versions).map(v => ({ title: "Track (" + v + ")", bpm: 128, key: "8A" }));
+    for (const [style, v] of Object.entries(versions)) {
+        const ranked = P.rankNext({ candidates, style, current: { bpm: 128, key: "8A" } });
+        a.ok(candidates[ranked[0].index].title.includes(v));
+        a.ok(!JSON.stringify(ranked).includes("Track"));
     }
 });

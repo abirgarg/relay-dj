@@ -311,9 +311,10 @@ final class DjayControls {
 
     /// Column order comes from the header buttons (Title, Artist, BPM, Key, Time, Genre).
     func columns() -> [String: Int] {
-        guard let table = playlistTable else { return [:] }
+        guard let table = playlistTable, ownerIs(table, link.pid) else { return [:] }
         var map = [String: Int]()
         for (i, col) in elements(table, "AXColumns").enumerated() {
+            guard ownerIs(col, link.pid) else { return [:] }
             let id = axText(col, "AXIdentifier").lowercased()
             let field: String? = ["name": "title", "title": "title", "artist": "artist", "bpm": "bpm", "key": "key",
                                   "duration": "time", "time": "time", "genre": "genre"][id]
@@ -321,39 +322,99 @@ final class DjayControls {
         }
         return map
     }
-    func tracks(limit: Int) -> [TrackRow] {
-        guard let table = playlistTable else { return [] }
-        let cols = columns()
-        guard let titleCol = cols["title"] else { return [] }
-        let rows = elements(table, "AXRows")
-        guard !rows.isEmpty else { return [] }
-        let take = min(limit, rows.count)
-        var out = [TrackRow]()
-        for k in 0..<take {
-            let index = k * rows.count / take             // spread across long playlists
-            let row = rows[index]
-            var cells = elements(row, "AXChildren")
-            func cell(_ c: Int?) -> String {
-                guard let c else { return "" }
-                if cells.count <= c {
-                    var result: CFTypeRef?
-                    let loc = [NSNumber(value: c), NSNumber(value: index)] as CFArray
-                    if AXUIElementCopyParameterizedAttributeValue(table, "AXCellForColumnAndRow" as CFString, loc, &result) == .success,
-                       let e = asElement(result) { return cellText(e).first ?? "" }
-                    return ""
-                }
-                return cellText(cells[c]).first ?? ""
-            }
-            if cells.isEmpty { cells = [] }
-            let title = cell(titleCol)
-            guard !title.isEmpty else { continue }
-            let time = Parse.clock(cell(cols["time"]))?.seconds ?? 0
-            out.append(TrackRow(row: row, index: index, title: title, artist: cell(cols["artist"]),
-                                 bpm: Parse.bpm(cell(cols["bpm"])) ?? 0, key: Parse.key(cell(cols["key"])),
-                                 seconds: time, genre: cell(cols["genre"])))
-        }
-        return out
+    private struct Playlist {
+        let table: AXUIElement
+        let columns: [String: Int]
+        let rows: [AXUIElement]
     }
+
+    private func playlist() -> Playlist? {
+        guard let table = playlistTable, ownerIs(table, link.pid) else { return nil }
+        let cols = columns()
+        guard cols["title"] != nil else { return nil }
+        return Playlist(table: table, columns: cols, rows: elements(table, "AXRows"))
+    }
+
+    private func track(_ list: Playlist, at index: Int) -> TrackRow? {
+        let row = list.rows[index]
+        guard ownerIs(row, link.pid) else { return nil }
+        let cells = elements(row, "AXChildren")
+        func cell(_ name: String) -> String {
+            guard let c = list.columns[name] else { return "" }
+            if cells.indices.contains(c) { return firstCellText(cells[c]) }
+            var result: CFTypeRef?
+            let loc = [NSNumber(value: c), NSNumber(value: index)] as CFArray
+            guard AXUIElementCopyParameterizedAttributeValue(list.table, "AXCellForColumnAndRow" as CFString, loc, &result) == .success,
+                  let e = asElement(result) else { return "" }
+            return firstCellText(e)
+        }
+        let title = cell("title")
+        guard !title.isEmpty else { return nil }
+        return TrackRow(row: row, index: index, title: title, artist: cell("artist"),
+                        bpm: Parse.bpm(cell("bpm")) ?? 0, key: Parse.key(cell("key")),
+                        seconds: Parse.clock(cell("time"))?.seconds ?? 0, genre: cell("genre"))
+    }
+
+    // One AX round trip per visited node. Only accept the same text roles
+    // and attributes as cellText, and stop at the first nonempty result.
+    private static let cellKeys = ["AXRole", "AXValue", "AXTitle", "AXChildren"] as CFArray
+    private func firstCellText(_ node: AXUIElement, depth: Int = 0) -> String {
+        guard depth < 5, ownerIs(node, link.pid) else { return "" }
+        var raw: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(node, Self.cellKeys, [], &raw)
+        if result == .notImplemented || result == .attributeUnsupported {
+            return cellText(node, depth: depth).first ?? ""
+        }
+        guard result == .success, let fields = raw as? [Any], fields.count == 4,
+              let role = fields[0] as? String else { return "" }
+        if role == "AXStaticText" || role == "AXTextField" {
+            return fields[1] as? String ?? (fields[1] as? NSAttributedString)?.string ?? (fields[1] as? NSNumber)?.stringValue ?? ""
+        }
+        if role == "AXPopUpButton" || role == "AXButton" {
+            let title = fields[2] as? String ?? (fields[2] as? NSAttributedString)?.string ?? ""
+            if !title.isEmpty { return title }
+        }
+        guard let children = fields[3] as? [AXUIElement] else { return "" }
+        for child in children.prefix(16) {
+            let text = firstCellText(child, depth: depth + 1)
+            if !text.isEmpty { return text }
+        }
+        return ""
+    }
+
+    func tracks(limit: Int) -> [TrackRow] {
+        guard limit > 0, let list = playlist() else { return [] }
+        let take = min(limit, list.rows.count)
+        return (0..<take).compactMap { track(list, at: $0 * list.rows.count / take) }
+    }
+
+    // Visit the first sample, then bisect the remaining gaps breadth first.
+    // A partial scan spans the table. A complete one uses the same rows as
+    // the synchronous reader, with the same original indices and ordering.
+    func tracks(limit: Int, checkpoint: @MainActor () async throws -> Bool) async throws -> [TrackRow] {
+        guard limit > 0, let list = playlist(), !list.rows.isEmpty else { return [] }
+        let take = min(limit, list.rows.count)
+        var gaps = [1..<take]
+        var out = [TrackRow]()
+        for i in 0..<take {
+            try Task.checkCancellation()
+            let proceed = try await checkpoint()
+            try Task.checkCancellation()
+            guard let current = playlistTable, CFEqual(current, list.table), ownerIs(current, link.pid) else { return [] }
+            guard proceed else { break }
+            let k: Int
+            if i == 0 { k = 0 }
+            else {
+                let gap = gaps[i - 1]
+                k = gap.lowerBound + (gap.count - 1) / 2
+                if k + 1 < gap.upperBound { gaps.append((k + 1)..<gap.upperBound) }
+                if gap.lowerBound < k { gaps.append(gap.lowerBound..<k) }
+            }
+            if let row = track(list, at: k * list.rows.count / take) { out.append(row) }
+        }
+        return out.sorted { $0.index < $1.index }
+    }
+
     func rowTitle(_ row: AXUIElement) -> String {
         let cols = columns()
         guard let c = cols["title"] else { return "" }

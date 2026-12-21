@@ -18,7 +18,7 @@ Beat 0 is the key moment: the outgoing song's section boundary. Every move follo
 3. **Swap on the 1**: `eq.swap` hands over the bass at beat 0. Depending on the move, `xf.slam` or `xf.cut` land there too.
 4. **Exit**: the outgoing thins out (high-pass, highs ducked, echo throw or breathing). The crossfader reaches the incoming on a phrase line (0, +32 or +64). The outgoing pauses right after, and the tempo glide arms on the same beat.
 
-The only short-overlap exception is the switch-up: the incoming starts on its own Drop at beat 0 (`designedDrop`).
+The only short-overlap exception is the switch-up. Beat quantization must be confirmed and the incoming must start on its own labelled Drop at beat 0 with 0.3 beat of send-ahead (`designedDrop`).
 
 ## Section pairs
 
@@ -183,11 +183,23 @@ Latin groove uses an incoming share of 44%, trades hats over −24 to −20, the
 
 Hypnotic opens the fader over 24 beats. Two four-bar low-pass swells accompany the mid exchange. Highs follow at −16, the bass glides across over four beats and the outgoing thins over six bars before the exit.
 
+### Anthem rise (`anthemRise`)
+
+Festival can build tension even without a mapped Drop. Start eight or sixteen bars ahead. The fader reaches 30% over eight beats, then centre over −16 to −8. Trade hats at −24, lift the outgoing high-pass over the final three bars and trade mids at −8. Both decks are audible before a phrase cut on the one. No Song FX or cue jump is needed.
+
+### Hook reveal (`hookReveal`)
+
+Live edits looks for a dry run-up to a Hook or Chorus. The new backing enters under a low-pass, with mids held at 15% and the crossfader at 34%. Open the incoming filter by −8. Bring the fader to centre from −12 to −4 and trade mids from −8 to −2. Roll the bass over two beats on the one. The previous backing dissolves through +32. Keep stutters and chops out of this handoff.
+
+### Drum response (`drumAnswer`)
+
+Latin groove brings percussion to 38% then to centre. At −24 the hats trade. A two-bar incoming filter swell from −16 to −8 is answered by a two-bar outgoing swell through beat 0. Trade mids at −8 and roll the bass over two beats. Start the final six-bar exit at +8.
+
 ### Fixed moves
 - **`blend`**: the layered blend with a 16-bar lead. It is used by the live handoff check.
 - **`longBlend`**: the 32-bar weave.
 - **`emergency`** (short runway):
-  - setup from −8;
+  - setup from −12 or earlier with SYNC, or −8 with a short manual match;
   - Play on 0;
   - the bass changes hands over 2 beats at +16;
   - the crossfader moves from +20 to +32, where the outgoing pauses.
@@ -201,33 +213,43 @@ Hypnotic opens the fader over 24 beats. Two four-bar low-pass swells accompany t
 | `mainstage` (default) | Mainstage techno | dropSwap, doubleDrop, switchUp, tensionSwitch, layerBlend, filterBlend, rollingSwap, echoBlend, breathingBlend | 16, 8, 32 | 75–150 |
 | `techno` | Hard techno | rollingSwap, pressureSwap, percussionTrade, drumLayer, echoBlend, tensionSwitch, switchUp | 16, 32, 8 | 60–120 |
 | `hypnotic` | Hypnotic | hypnoticWeave, pulseLayer, breathingBlend, filterBlend, layerBlend | 32, 64, 16 | 150–330 |
-| `festival` | Festival | dropSwap, doubleDrop, switchUp, tensionSwitch, echoBlend, layerBlend, filterBlend, phraseCut | 8, 16 | 55–110 |
+| `festival` | Festival | anthemRise, dropSwap, doubleDrop, switchUp, tensionSwitch, echoBlend, layerBlend, filterBlend, phraseCut | 8, 16 | 55–110 |
 | `auto` | Auto | all library moves | 16, 8, 32 | 70–170 |
-| `edit` | Live edits | callResponse, switchUp, echoBlend, phraseCut, layerBlend, dropSwap, tensionSwitch | 8, 16 | 45–90 |
-| `latin` | Latin groove | percussionTrade, layerBlend, drumLayer, filterBlend, echoBlend, dropSwap | 8, 16 | 75–145 |
+| `edit` | Live edits | hookReveal, callResponse, switchUp, echoBlend, phraseCut, layerBlend, dropSwap, tensionSwitch | 8, 16 | 45–90 |
+| `latin` | Latin groove | drumAnswer, percussionTrade, layerBlend, drumLayer, filterBlend, echoBlend, dropSwap | 8, 16 | 75–145 |
 | `cut` | Cuts | phraseCut, switchUp, callResponse, echoBlend, layerBlend | 8 | 45–270 |
 | `native` | djay transitions | djay's own | n/a | 45–270 |
 
 `planHandoff` scores each phrase-aligned pair from `phrase.candidates` (per lead, plus the drop-cut and intro-loop variants) for every style move that fits the section context. The score combines:
 - the phrase score, the style weight and the context fit;
-- the energy arc: a move's intensity against the style's rising target (`intensityTarget`);
+- the energy arc: a move's intensity against the selected energy shape (`intensityTarget`);
 - variety: a move never repeats back to back, and recent use costs;
 - key compatibility for long layers, vocal clashes and the energy direction.
 
-The best candidate that passes `validateMove` wins. The previous three moves carry a recency penalty and each use in the last eight adds a smaller penalty. The same history and rising intensity target inform unmapped choices. Without a structure, `chooseMove` picks the style's fallback layer that fits the room left, never the previous move. A refused tempo throws in Swift and the live deck keeps playing.
+The best candidate that passes `validateMove` wins. The previous three moves carry a recency penalty and each use in the last eight adds a smaller penalty. The same history and energy shape inform unmapped choices. Without a structure, `chooseMove` picks the style's fallback layer that fits the room left, never the previous move. A refused tempo throws in Swift and the live deck keeps playing.
+
+## Set progression
+
+The `shape` argument connects `planSet`, `rankNext`, `planHandoff` and `chooseMove`. Flow stays close to a middle level. Rise climbs steadily. Arc eases around 42%, peaks around 72% and then releases. Peak holds high energy with small dips. Hard techno keeps a higher floor. Hypnotic keeps a lower ceiling. Festival and Live edits allow wider contrast and favour a quieter handoff after consecutive high-intensity moves. The tempo ramp stays independent.
+
+Use the energy rating when present. Otherwise the estimate uses genre and tempo, averaging tied ranks and leaving slow BPM readings intact. Version annotations such as Club Mix or Festival Mix can break a tie. The ranking output contains no track titles. These are metadata estimates only.
+
+For each mapped pair, count the bars where both tracks have possible vocals, from entry to the actual crossfader exit. Repeated drum bars shift the incoming vocal timing by the loop extension. Endpoints that touch exactly on the exchange are clear. Prefer another cue if a conflict is likely. A double drop needs two unambiguous Drop labels and no predicted vocal clash. Reject a known incompatible key for that move. Spoken keys such as E flat minor use the same wheel as D♯m. Unknown keys remain unknown.
 
 ## Fallback checks
 
 `chooseMove` uses `room` in seconds, optional `incomingRoom` in seconds and `barsLeft` to the key moment. It reserves one bar before the earliest step, then the rounded tail, two bars and three seconds on the outgoing side. Incoming playback must cover the lead, tail and two more bars. Without a boundary reading the planner estimates the earliest feasible timing. The engine must check the actual phrase after cueing.
 
-Both short blends omit the mixer curve change. Their earliest step is −8 and the outgoing pause is +32. With manual tempo, a pitch ride longer than four beats cannot settle before the readiness check and requires a longer plan. Passing `recent` to `moveSteps("emergency", caps, context)` lets it select the alternate arrangement. A refusal returns `id: "refused"`, a reason and an empty step list. Only mapped plans may request a drop.
+For a partial map, pass `barsLeft` to a verified eight-bar grid line and keep that same absolute target through the run. Never invent another section or Drop. If the long arrangement cannot fit, the filter ride, rolling and pressure swaps, breathing blend and pulsing layer have eight-bar leads. The compact pulse uses two two-bar swells. Shortening a lead keeps the whole eight-bar exit.
+
+Both emergency blends omit the mixer curve change. With SYNC the shortest preparation starts at −12. Manual matching can start at −8. Both pause at +32. `tempo.sync` must precede the readiness check by at least five beats. With manual tempo, a pitch ride longer than four beats cannot settle before the readiness check and requires a longer plan. Passing `recent` to `moveSteps("emergency", caps, context)` lets it select the alternate arrangement. A refusal returns `id: "refused"`, a reason and an empty step list. Only mapped plans may request a drop.
 
 ## One tempo lane
 
 - `auditionReason`, `rankNext`, `planSet`, `planHandoff` and `chooseMove` all use the tempo module (`auditionReasonV2`, `nextScore`, `inLane`, `gridRelation`, `syncPlan`, `rampTarget`).
-- Half and double time and any song 6 % or more slower are refused in every style. Hard techno and hypnotic allow at most 4 % up.
-- `planSet` opens near the style's starting tempo and climbs.
-- Every move arms `tempo.glide` toward `rampTarget(progress)`, so the set ramps up slowly.
+- Half and double time and any song 6 % or more slower are refused in every style. The preferred audition window for hard techno and hypnotic extends to 4% up.
+- `planSet` opens near the style's starting tempo. If every remaining known neighbour is outside the lane, the order ends there. Unknown library tempos can still be auditioned silently. The playback planner needs measured tempos.
+- Relay moves arm `tempo.glide` toward the highest of the current live tempo, the meeting tempo and `rampTarget(progress)`. A planned dip in intensity does not request a slowdown.
 
 ## validateMove(plan, ctx)
 
@@ -269,7 +291,7 @@ With a flag off, the move still plays:
 - no free echo: a pad stab or loop fill;
 - no gate: crossfader chops, or nothing;
 - no SYNC: a tempo match and a jog watch;
-- no quantize reading: the mapped cue instead of the pad cue;
+- no confirmed Beat quantization means no switch-up. A known disabled state prevents every planned move.
 - no Song FX: no accent.
 
 `Tests/moves.test.js` turns each optional flag off for every move.
@@ -282,6 +304,10 @@ With a flag off, the move still plays:
   - `controls` (aspects used) and `stepCount`;
   - `capabilities` (flags true when planned).
 - `planNext` and `fixedPlan` pass `progress` and `setStart` for the energy arc and the tempo plan. `chooseMove` also gets `barsLeft`.
+
+## Offline coverage
+
+`node --test Tests/{planner,moves,styles,banned}.test.js` passed 78 tests. `StyleRunner` simulated 323 plans and 7,976 steps in both directions. The dry short-window test gives each of six styles 16 bars to the exchange and requires at least four distinct arrangements across 12 moves. These checks exercise schedules and simulated control states only.
 
 ## Live pending
 

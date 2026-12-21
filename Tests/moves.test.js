@@ -67,6 +67,10 @@ test("each move turns off any optional control without leaving a hole", () => {
         for (const cap of optional) {
             const caps = { ...FULL, [cap]: cap === "quantize" ? undefined : false };
             const p = force(id, caps);
+            if (id === "switchUp" && cap === "quantize") {
+                a.equal(p, null, "A direct drop needs Beat quantization");
+                continue;
+            }
             a.ok(p, `${id} without ${cap}`);
             a.deepEqual(P.validateMove(p, ctx(caps)), [], `${id} without ${cap}`);
             a.equal(at(p, s => s.do === "play").length, 1);
@@ -163,4 +167,22 @@ test("paired controls need their preparation, arrival and return steps", () => {
         a.ok(P.validateMove({ ...p, steps }, ctx()).length, action);
     }
     a.ok(P.validateMove({ ...p, keyOffset: p.keyOffset + 8 }, ctx()).some(v => v.rule === "loop"));
+});
+
+test("SYNC needs a full readback window for every mapped and short move", () => {
+    for (const id of [...LIBRARY, "emergency", "quickTrade"]) {
+        const p = P.MOVES[id].fixed ? P.moveSteps(id, FULL, { bpm: 128, nextBpm: 128.6 }) : force(id);
+        const check = p.steps.find(s => s.do === "tempo.check");
+        const sync = p.steps.find(s => s.do === "tempo.sync");
+        a.ok(check.beat - sync.beat >= 5, id);
+        const steps = p.steps.map(s => s === sync ? { ...s, beat: check.beat - 4 } : s);
+        a.ok(P.validateMove({ ...p, steps }, ctx()).some(v => v.rule === "tempo"), id);
+    }
+    const urgent = P.moveSteps("emergency", FULL, { bpm: 128, nextBpm: 128.6, barsLeft: 3.99 });
+    a.equal(urgent.reason, "runway");
+});
+
+test("a faster live set holds its speed instead of chasing an earlier tempo target", () => {
+    const p = P.chooseMove({ style: "festival", bpm: 137, nextBpm: 137, setStart: 126, progress: 0.75, caps: FULL });
+    a.equal(p.steps.find(s => s.do === "tempo.glide").arg.bpm, 137);
 });

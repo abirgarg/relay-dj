@@ -89,6 +89,14 @@ test("offline Swift simulation of starts, stop signals, tempo edges and phrase r
                 precondition(FlowPolicy.emergencyBars(current: at, bar: bar, room: 10 * bar) == nil)
             }
         }
+        for n in -80...800 {
+            let position = Double(n) / 8
+            let ahead = FlowPolicy.phraseAhead(current: position, earliest: 12, target: 29.5, latest: 42)!
+            precondition(ahead >= 29.5 && ahead < 37.5 && (position + ahead).truncatingRemainder(dividingBy: 8) == 0)
+        }
+        precondition(FlowPolicy.phraseAhead(current: 7.75, earliest: 12, target: 40, latest: 22) == 16.25)
+        precondition(FlowPolicy.phraseAhead(current: 7.75, earliest: 20, target: 40, latest: 22) == nil)
+        precondition(FlowPolicy.phraseAhead(current: .nan, earliest: 0, target: 40, latest: 60) == nil)
         precondition(FlowPolicy.emergencyBars(current: 4, bar: 2, room: 80, firstBeat: -12, tail: 8) == 4)
         precondition(FlowPolicy.emergencyBars(current: 4.5, bar: 2, room: 80, firstBeat: -12, tail: 8) == 11.5)
         precondition(FlowPolicy.emergencyBars(current: 4.5, bar: 2, room: 40, firstBeat: -12, tail: 8) == nil)

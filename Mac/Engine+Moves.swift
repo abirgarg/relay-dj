@@ -21,6 +21,7 @@ extension Engine {
         var context = ""           // section pair: groove, breakdown or build
         var controls = [String]()  // aspects the move relies on (evidence)
         var caps = [String: Bool]()  // capability flags the move was planned against
+        var gridTarget: Double?    // absolute phrase line on a verified partial grid
     }
 
     func movingCaps(from out: Int) -> [String: Bool] {
@@ -90,7 +91,7 @@ extension Engine {
     func setProgress(_ index: Int) -> [String: Any] {
         let duration = max(1, Double(options.minutes) * 60)
         let progress = musicRemaining.isFinite ? 1 - musicRemaining / duration : Double(index) / Double(max(2, plan.count - 1))
-        var info: [String: Any] = ["progress": min(1, max(0, progress))]
+        var info: [String: Any] = ["progress": min(1, max(0, progress)), "shape": options.shape]
         if let start = flowState.setStartBpm ?? plan.first?.bpm, start > 0 { info["setStart"] = start }
         return info
     }
@@ -109,13 +110,15 @@ extension Engine {
         var errorDescription: String? { "No phrase with enough room for the planned transition." }
     }
 
-    /// A fixed move (the live check) or the fallback when a song's structure
-    /// can't be read: it lands on the end of the playing deck's current section.
-    func fixedPlan(_ id: String?, out: Int, outgoing: TrackRow, incoming: TrackRow, index: Int) throws -> HandoffPlan {
+    /// A verified eight-bar line can outlive the current label. A partial
+    /// map never supplies a speculative Drop or a fabricated future section.
+    func fixedPlan(_ id: String?, out: Int, outgoing: TrackRow, incoming: TrackRow, index: Int,
+                   window: (min: Double, target: Double, max: Double)? = nil) throws -> HandoffPlan {
         refresh()
         let a = decks[out], b = decks[1 - out]
         let raw: [String: Any]
         let capsNow = movingCaps(from: out)
+        var gridTarget: Double?
         if let id {
             var context: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
                 "nativeBpm": a.bpm ?? 0, "nextNativeBpm": b.bpm ?? 0, "key": a.key, "nextKey": b.key, "style": options.style,
@@ -131,15 +134,27 @@ extension Engine {
                                       "index": index, "caps": capsNow, "style": options.style, "room": runway(out),
                                       "incomingRoom": b.remaining ?? 0, "recent": recentMoves]
             ctx.merge(setProgress(index)) { _, new in new }
-            // Bars to the end of the current section (the fallback key moment).
-            if let pos = position(out) {
+            if let grid = grids[out], !grid.provisional, let window {
+                let current = grid.bar(at: .now)
+                let origin = flowState.observedBoundary[out]
+                let latest = min(window.max, (runway(out) - 3) / grid.period - 10)
+                if let ahead = FlowPolicy.phraseAhead(current: current - origin, earliest: window.min,
+                                                       target: window.target, latest: latest) {
+                    gridTarget = current + ahead
+                    ctx["barsLeft"] = ahead
+                }
+            }
+            if gridTarget == nil, let pos = position(out) {
                 var left = pos.barsLeft
                 if left < 2, pos.index + 1 < maps[out].count { left += Double(maps[out][pos.index + 1].bars) }
                 ctx["barsLeft"] = left
             }
+            guard ctx["barsLeft"] != nil else { throw UnavailableWindow() }
             raw = try call("chooseMove", [ctx]).toDictionary() as? [String: Any] ?? [:]
         }
-        let move = (raw["id"] as? String) ?? id ?? "emergency"
+        guard let move = raw["id"] as? String, raw["designedDrop"] as? Bool != true else {
+            throw BridgeIssue("A fixed move needs a verified layered arrangement.")
+        }
         if move == "refused" {
             if id == nil, let reason = raw["reason"] as? String, ["runway", "structure"].contains(reason) {
                 throw UnavailableWindow()
@@ -149,25 +164,24 @@ extension Engine {
         let steps = try decodeMoveSteps(raw["steps"])
         let names = ["native": "djay transition", "blend": "Bass-swap blend", "longBlend": "Hypnotic bass-swap blend"]
         let pos = position(out)
-        var target = pos?.index
+        var target = gridTarget == nil ? pos?.index : nil
         if let c = target, let left = pos?.barsLeft, left < 2, c + 1 < maps[out].count { target = c + 1 }
-        // Cuts land on the incoming song's drop; blends start on its first downbeat.
-        var entry = maps[1 - out].firstIndex { $0.name.lowercased() != "trim" && $0.bars > 0 }
-        if options.drops, raw["designedDrop"] as? Bool == true, !maps[1 - out].isEmpty,
-           let shape = try? call("songShape", [maps[1 - out].map { ["name": $0.name, "bars": $0.bars] }]).toDictionary() {
-            let index = { (k: String) -> Int? in ((shape[k] as? [String: Any])?["index"] as? Int) ?? ((shape[k] as? [String: Any])?["index"] as? Double).map { Int($0) } }
-            entry = index("drop") ?? entry
-        }
+        let entry = maps[1 - out].firstIndex { $0.name.lowercased() != "trim" && $0.bars > 0 }
         let tail = (raw["tail"] as? Int) ?? (raw["tail"] as? Double).map { Int($0) } ?? 9
         return HandoffPlan(id: move, name: raw["name"] as? String ?? names[move] ?? move, steps: steps, target: target,
                            entry: entry, entryName: entry.map { maps[1 - out][$0].name } ?? "", lead: raw["lead"] as? Int ?? 0, tail: tail,
                            tempo: raw["tempo"] as? String ?? "", harmony: raw["harmony"] as? String ?? "", exit: "",
-                           designedDrop: raw["designedDrop"] as? Bool == true, keyOffset: raw["keyOffset"] as? Int ?? raw["lead"] as? Int ?? 0,
-                           context: "fallback", controls: raw["controls"] as? [String] ?? [], caps: capsNow)
+                           designedDrop: false, keyOffset: raw["keyOffset"] as? Int ?? raw["lead"] as? Int ?? 0,
+                           context: gridTarget == nil ? "fallback" : "phrase", controls: raw["controls"] as? [String] ?? [],
+                           caps: capsNow, gridTarget: gridTarget)
     }
 
     /// Bars from now to the plan's key moment.
     func barsToKey(_ p: HandoffPlan, deck: Int) -> Double? {
+        if let bar = p.gridTarget {
+            guard let g = grids[deck], !g.provisional else { return nil }
+            return bar - g.bar(at: .now)
+        }
         if let target = p.target, let g = grids[deck], let end = startBar(deck, target + 1) { return end - g.bar(at: .now) }
         return barsToKeyFromLabels(p, deck: deck).map(Double.init)
     }
@@ -202,7 +216,8 @@ extension Engine {
             throw BridgeIssue("Cannot confirm Beat quantization on both decks. Early transport presses withheld.")
         }
         try await prepareLoops(p.steps, from: out)
-        let endBar = p.target.flatMap { startBar(out, $0 + 1) }
+        let endBar = p.gridTarget ?? p.target.flatMap { startBar(out, $0 + 1) }
+        if p.gridTarget != nil, grids[out] == nil { throw BridgeIssue("The planned phrase grid was lost.") }
         let byGrid = flowState.emergencyKey == nil && grids[out]?.provisional == false && endBar != nil
         let corrections0 = grids[out]?.corrections ?? 0, moved0 = grids[out]?.moved ?? 0
         var key: ContinuousClock.Instant? = flowState.emergencyKey ?? (byGrid ? grids[out]!.time(ofBar: endBar!) : nil)
@@ -612,6 +627,8 @@ extension Engine {
                                    "bpm": [a.tempo ?? a.bpm ?? 0, b.tempo ?? b.bpm ?? 0], "key": [a.key, b.key], "tempo": p.tempo,
                                    "harmony": p.harmony, "outgoingSection": a.section, "exit": p.exit, "entry": p.entryName, "lead": p.lead]
         info["incomingStartSeconds"] = start
+        flowState.handoffStart = start
+        if let target = p.gridTarget { info["phraseBar"] = target }
         info["incomingClockBefore"] = before
         info["incomingClockAfter"] = after
         info["incomingMotionSeconds"] = motion

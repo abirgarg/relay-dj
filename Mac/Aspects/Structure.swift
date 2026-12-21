@@ -462,6 +462,8 @@ extension Engine {
            left <= (flowState.lastBars ?? left) { return i }
         let native = r.bpm ?? ((r.tempo ?? 0) / (1 + (r.pitch ?? 0)))
         let bar = native > 40 ? 240 / native : 0
+        // Bar positions below skip the leading Trim; the clock includes it.
+        let lead = map.first.map { $0.name.lowercased() == "trim" ? Double($0.bars) : 0 } ?? 0
         var start = 0
         var best: (index: Int, error: Double)?
         for (i, s) in map.enumerated() {
@@ -471,7 +473,7 @@ extension Engine {
             let at = Double(start + s.bars - left)
             // Never match a later, identically named section back into a
             // truncated map. Trim and whole-second clocks add some skew.
-            let error = r.elapsed.map { bar > 0 ? abs(at - $0 / bar) : 0 } ?? 0
+            let error = r.elapsed.map { bar > 0 ? abs(at + lead - $0 / bar) : 0 } ?? 0
             guard error <= 3 else { continue }
             if best == nil || error < best!.error { best = (i, error) }
         }
@@ -523,7 +525,7 @@ extension Engine {
         if let due = flowState.emergencyKey {
             keyOut = grids[out]?.bar(at: due)
         } else {
-            keyOut = (plan.target ?? position(out)?.index).flatMap { startBar(out, $0 + 1) }
+            keyOut = plan.gridTarget ?? (plan.target ?? position(out)?.index).flatMap { startBar(out, $0 + 1) }
         }
         let entry = (plan.entry ?? firstIn).flatMap { startBar(incoming, $0) }
         let keyIn = entry.map { $0 + Double(plan.keyOffset) }

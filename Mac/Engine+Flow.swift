@@ -96,14 +96,48 @@ extension Engine {
 
     // MARK: library and loading
     func waitForTable(_ playlist: String, limit: Int = 240) async throws -> [TrackRow] {
-        guard let djay else { throw CancellationError() }
+        guard let djay, let link else { throw CancellationError() }
+        let reading = ContinuousClock.now
+        let preview = limit == 24 && flowState.live == nil
         for _ in 0..<40 {
             djay.rescan()
             if djay.selectedPlaylist() == playlist {
-                let rows = djay.tracks(limit: limit)
-                if !rows.isEmpty { return rows }
+                var count = 0
+                var inspected = ContinuousClock.now
+                let rows = try await djay.tracks(limit: limit) {
+                    defer { count += 1 }
+                    if self.rampsActive {
+                        // Yield to the same guarded mixer pulse between rows.
+                        try await link.wait(0.001)
+                    } else if count.isMultiple(of: 8) { await Task.yield() }
+                    guard self.flowState.hasControl, !link.cancelled else { throw CancellationError() }
+                    if self.seconds(since: inspected) > 0.35 {
+                        try await link.recoveringWindow {}
+                        guard djay.sourceIsAppleMusic, djay.selectedPlaylist() == playlist else {
+                            self.flowState.hasControl = false
+                            throw BridgeIssue("The playlist changed while reading songs.")
+                        }
+                        if let live = self.flowState.live {
+                            try await self.checkLive(live)
+                            self.refresh()
+                            guard self.preparationTimeAvailable() > 18 else { return false }
+                        }
+                        inspected = .now
+                    }
+                    // Leave time for both loads. The sample is distributed
+                    // over the whole table even when the budget ends early.
+                    if preview && count >= 8 && self.seconds(since: reading) > 2.1 { return false }
+                    return true
+                }
+                if !rows.isEmpty {
+                    guard djay.sourceIsAppleMusic, djay.selectedPlaylist() == playlist else {
+                        flowState.hasControl = false
+                        throw BridgeIssue("The source changed before the next load.")
+                    }
+                    return rows
+                }
             }
-            try await link!.wait(0.25)
+            try await link.wait(0.25)
         }
         throw BridgeIssue("djay didn't show the songs in “\(playlist)”.")
     }
@@ -732,7 +766,7 @@ extension Engine {
             if let known = analysed[t.analysisID] { meta["bpm"] = known.bpm; meta["key"] = known.key }
             return meta
         }
-        let current: [String: Any] = ["bpm": now ?? 0, "key": cur.key, "artist": cur.artist]
+        let current: [String: Any] = ["bpm": now ?? 0, "nativeBpm": cur.bpm ?? 0, "key": cur.key, "artist": cur.artist]
         let ranking = try call("rankNext", [["current": current, "candidates": candidates, "progress": progress, "shape": options.shape,
                                             "seed": Int.random(in: 1...2_000_000_000), "recentArtists": recentArtists,
                                             "favoriteArtists": favoriteArtists, "style": options.style,
@@ -779,13 +813,24 @@ extension Engine {
         guard let link else { throw CancellationError() }
         var attempted = Set<Int>()
         var queued = preloaded
-        while attempted.count < 12 {
+        // Keep at most one measured in-lane alternative. After testing the
+        // other candidates, reload it once and repeat every hard check.
+        var reserve: (track: TrackRow, cost: Double)?
+        var preferReserve = false
+        while attempted.count < 12 || reserve != nil {
             try await checkLive(live)
             refresh()
             let room = runway(live)
             guard room >= 14 * barPeriod(live) + 6 else { return nil }
             let choices = try ranked(rows, against: live, used: used.union(attempted), progress: progress)
-            guard let track = queued ?? choices.first else { return nil }
+            let returning = queued == nil && reserve != nil &&
+                (preferReserve || choices.isEmpty || attempted.count >= 3 || preparationTimeAvailable() <= 30)
+            guard let track = returning ? reserve?.track : queued ?? choices.first else { return nil }
+            if returning {
+                reserve = nil
+                preferReserve = false
+                note("Rechecking the closest measured song on the parked deck")
+            }
             attempted.insert(track.index)
             if queued != nil {
                 queued = nil
@@ -811,23 +856,37 @@ extension Engine {
                 flowState.hasControl = false
                 throw BridgeIssue("The incoming deck changed during analysis.")
             }
-            guard safePair(decks[live], got), (got.remaining ?? 0) > 60,
-                  Set(artistsOf(got.artist)).isDisjoint(with: recentArtists.last ?? []) else {
+            let prior = Set((recentArtists.last ?? []) + artistsOf(decks[live].artist))
+            guard safePair(decks[live], got), (got.remaining ?? 0) > 60, !flowState.playedTitles.contains(normalized(got.title)),
+                  Set(artistsOf(got.artist)).isDisjoint(with: prior) else {
                 note("Silent audition skipped · tempo, artist or duration unsuitable")
                 continue
             }
             let liveTempo = decks[live].tempo ?? decks[live].bpm ?? 0
             let reason = try call("auditionReason", [options.style, liveTempo, got.bpm ?? 0, decks[live].key, got.key,
-                                                     ["progress": progress, "start": flowState.setStartBpm ?? liveTempo]]).toString() ?? ""
+                                                     ["nativeBpm": decks[live].bpm ?? 0, "live": liveTempo,
+                                                      "progress": progress, "start": flowState.setStartBpm ?? liveTempo]]).toString() ?? ""
             // The owner's rule: never a slower, half-time or out-of-lane switch,
             // even when few songs are left. Those are skipped, not settled for.
             if ["Slower by", "Half-time", "Double-time", "Outside the tempo lane", "Tempo unknown"].contains(where: { reason.hasPrefix($0) }) {
                 note("Silent audition skipped · \(reason.lowercased())")
                 continue
             }
-            if !reason.isEmpty, choices.count > 1, attempted.count < 3, preparationTimeAvailable() > 45 {
-                note("Auditioning a closer match")
-                continue
+            if !returning, !reason.isEmpty, let native = got.bpm, liveTempo > 0 {
+                let harmony = (try? call("keyRelation", [decks[live].key, got.key]).toDictionary())?["score"] as? Double ?? 0.5
+                let cost = abs(native / liveTempo - 1) * 100 + 2 * (1 - harmony)
+                if reserve == nil || cost < reserve!.cost { reserve = (track, cost) }
+                if choices.contains(where: { $0.index != track.index }), attempted.count < 3, preparationTimeAvailable() > 45 {
+                    note("Auditioning a closer match")
+                    continue
+                }
+                // A weaker second choice should not displace a better first
+                // one when there is still time for one bounded recheck.
+                if let best = reserve, best.track.index != track.index, preparationTimeAvailable() > 18 {
+                    preferReserve = true
+                    continue
+                }
+                reserve = nil
             }
             try await checkLive(live)
             refresh()
@@ -843,7 +902,7 @@ extension Engine {
             let mapWait = ContinuousClock.now
             var lastReport = -10.0
             while maps[deck].isEmpty, seconds(since: mapWait) < 25, preparationTimeAvailable() > 40 {
-                try await link.wait(2)
+                try await link.wait(seconds(since: started) < 15 ? 0.25 : 0.75)
                 try await checkLive(live)
                 refresh()
                 let waited = seconds(since: mapWait)
@@ -872,6 +931,12 @@ extension Engine {
 
     func publishPlan(_ played: [TrackRow], upcoming: [TrackRow]) {
         let all = played + upcoming.filter { u in !played.contains { $0.index == u.index } }
+        let metadata = all.map { row -> [String: Any] in
+            var record = row.metadata
+            if let hit = analysed[row.analysisID] { record["bpm"] = hit.bpm }
+            return record
+        }
+        let energies = (try? call("estimateEnergy", [metadata]).toArray()) as? [[String: Any]] ?? []
         plan = all.enumerated().map { i, t in
             let known = analysed[t.analysisID]
             let bpm = known?.bpm ?? t.bpm
@@ -886,7 +951,7 @@ extension Engine {
                 link = [harmony, tempo].filter { !$0.isEmpty }.joined(separator: " · ")
             }
             let camelot = (try? call("camelotLabel", [key]).toString()) ?? ""
-            let energy = bpm > 0 ? max(0.1, min(1, (bpm - 95) / 45)) : 0.5
+            let energy = energies.indices.contains(i) ? energies[i]["value"] as? Double ?? 0.5 : 0.5
             return PlanStep(id: i, title: t.title, artist: t.artist, bpm: bpm, key: camelot.isEmpty ? key : camelot, energy: energy, link: link)
         }
     }
@@ -984,32 +1049,39 @@ extension Engine {
         // Measure music from Play, then leave separate time for the parked
         // clock proof, readback and restoring settings. No move may borrow it.
         flowState.musicDeadline = liveFrom.advanced(by: .seconds(total))
-        link.extend(by: max(0, musicRemaining + 20 - link.remaining))
+        link.extend(by: max(0, musicRemaining + 60 - link.remaining))
         until = Date().addingTimeInterval(max(0, musicRemaining))
         say(adoption == nil ? "Set started on deck \(live + 1)" : "Continuing the song on deck \(live + 1)")
         flowState.setStartBpm = decks[live].tempo ?? decks[live].bpm
 
         var rows = preview
-        var expanded = preview.count < 24
+        var expanded = false
         while options.startupTest || musicRemaining > 46 {
             let index = played.count
             let progress = min(1, max(1 / Double(estimate), 1 - musicRemaining / total))
             refresh()
-            if !expanded, index > 1, preparationTimeAvailable() > 45 {
-                rows = try await waitForTable(name)
-                recallAnalysis(rows)
-                expanded = true
+            if !expanded, index > 1, preparationTimeAvailable() > 45, glideDeck == nil {
+                let shortlisted = try ranked(rows, against: live, used: used, progress: progress)
+                if shortlisted.count < 6 {
+                    rows = try await waitForTable(name)
+                    recallAnalysis(rows)
+                    expanded = true
+                }
             }
             var next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used,
                                           progress: progress, preloaded: openingPair)
             openingPair = nil
             if next == nil, !expanded, preparationTimeAvailable() > 35 {
+                try await finishTempoForPlanning(live)
                 rows = try await waitForTable(name)
                 recallAnalysis(rows)
                 expanded = true
                 next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
             }
             guard let incoming = next else {
+                let left = FlowPolicy.runway(track: decks[live].remaining, pitch: decks[live].pitch,
+                                             session: link.remaining, music: .infinity)
+                if !options.startupTest, index > 1, musicRemaining < 90, left > musicRemaining + 5 { break }
                 if options.pauseAtEnd {
                     try await endCheckPlayback(live)
                     throw BridgeIssue("No verified song fits the remaining time, tempo and artist spacing. Both decks paused.")
@@ -1044,12 +1116,14 @@ extension Engine {
             let outgoing = played[index - 1]
             played.append(incoming)
             publishPlan(played, upcoming: [])
+            flowState.handoffStart = nil
             try await mixNext(out: live, outgoing: outgoing, incoming: incoming, index: index,
                               total: total, estimate: estimate, liveFrom: liveFrom)
             live = 1 - live
             flowState.live = live
             followPartialMap(live)
-            liveFrom = .now
+            guard let onset = flowState.handoffStart else { throw BridgeIssue("No confirmed start for the new track.") }
+            liveFrom = started.advanced(by: .seconds(onset))
             flowState.playedTitles.insert(normalized(incoming.title))
             recentArtists = Array((recentArtists + [artistsOf(incoming.artist)]).suffix(4))
             var now = mix; now.nowIndex = index; now.next = ""; now.toKey = nil; mix = now
@@ -1145,7 +1219,6 @@ extension Engine {
             }
             try await link.wait(0.01)
             sampleGrid(live)
-            try automationTick()
         }
     }
 
@@ -1157,6 +1230,28 @@ extension Engine {
         return FlowPolicy.fits(left: left, firstBeat: first, tail: tail, bar: barPeriod(live), room: runway(live))
     }
 
+    /// Freeze the measured tempo before sizing a manual ride or a linked
+    /// meeting. A queued last nudge still needs its own readback.
+    func finishTempoForPlanning(_ live: Int) async throws {
+        guard glideDeck != nil || tempoState.gliding != nil else { return }
+        guard let link, ownsPair() else { throw BridgeIssue("The songs changed before tempo planning.") }
+        if !rampActive(.tempo(live)) { await glideStep() }
+        guard let ramp = automation.ramps[.tempo(live)], tempoState.gliding == live else { return }
+        retireGlide()
+        for i in 0...55 {
+            try Task.checkCancellation()
+            if let value = laneValue(.tempo(live)), abs(value - ramp.sent) < 0.0005 {
+                try await checkLive(live)
+                guard ownsPair() else { throw BridgeIssue("The song changed during the tempo ride.") }
+                tempoState.targets[live] = value
+                evidence?.feature("glide", live, "held at measured tempo for next plan")
+                return
+            }
+            if i < 55 { try await link.wait(0.02) }
+        }
+        throw BridgeIssue("The final pitch step was not confirmed. Entry withheld.")
+    }
+
     func mixNext(out live: Int, outgoing: TrackRow, incoming: TrackRow, index: Int,
                  total: Double, estimate: Int, liveFrom: ContinuousClock.Instant) async throws {
         let into = 1 - live
@@ -1164,18 +1259,21 @@ extension Engine {
         try await checkLive(live)
         refresh()
         let share = (try? call("trackShare", [total, estimate, decks[live].duration ?? outgoing.seconds, options.style]).toDouble()) ?? 120
-        // A partial opening map has only the label currently playing. Wait
-        // for the intended portion of the song before choosing a nearby exit.
+        // Leave the whole lead, tempo preparation and cue verification in
+        // front of the intended exchange. A long blend needs 32 bars.
         if flowState.observeDeck == live {
-            let wait = share - seconds(since: liveFrom) - 18 * barPeriod(live)
+            let lead = options.style == "hypnotic" ? 42.0 : 32.0
+            let wait = min(share - seconds(since: liveFrom) - lead * barPeriod(live),
+                           preparationTimeAvailable() - 15)
             if wait > 0 { try await ride(live, until: .now.advanced(by: .seconds(wait))) }
         }
         // A scan made before analysis can consist entirely of plain phrases.
         // Give later labels one chance, on the masked deck only.
-        if !maps[into].isEmpty, maps[into].allSatisfy({ ["phrase", "trim"].contains(normalized($0.name)) }),
+        if !mapIsComplete(into) || maps[into].allSatisfy({ ["phrase", "trim"].contains(normalized($0.name)) }),
            preparationTimeAvailable() > 40, decks[into].playKnown, !decks[into].playing {
             try await mapForSet(into, budget: min(10, preparationTimeAvailable() - 30))
         }
+        try await finishTempoForPlanning(live)
         var prepared: HandoffPlan?
         for attempt in 0...1 {
             try await checkLive(live)
@@ -1194,8 +1292,8 @@ extension Engine {
             if chosen == nil {
                 chosen = try planNext(out: live, index: index, window: (min: 2, target: window.target, max: latest))
             }
-            if chosen == nil, attempt == 0 {
-                do { chosen = try fixedPlan(nil, out: live, outgoing: outgoing, incoming: incoming, index: index) }
+            if chosen == nil {
+                do { chosen = try fixedPlan(nil, out: live, outgoing: outgoing, incoming: incoming, index: index, window: window) }
                 catch is UnavailableWindow { break }
             }
             guard let candidate = chosen, fitsRunway(candidate, live: live) else { break }
@@ -1295,6 +1393,7 @@ struct FlowState {
     var progress = [PlaybackProgress(), PlaybackProgress()]
     var playedTitles = Set<String>()
     var musicDeadline: ContinuousClock.Instant?
+    var handoffStart: Double?
     var preparationDeadline: ContinuousClock.Instant?
     var loadDeadline: ContinuousClock.Instant?
     var emergencyKey: ContinuousClock.Instant?
@@ -1342,6 +1441,17 @@ enum FlowPolicy {
     }
 
     static func reserve(bar: Double) -> Double { max(62, 25 * bar + 6) }
+
+    /// Absolute grid coordinates are relative to the first observed phrase
+    /// boundary. Use an exact line even with fractional bar positions.
+    static func phraseAhead(current: Double, earliest: Double, target: Double, latest: Double) -> Double? {
+        guard [current, earliest, target, latest].allSatisfy(\.isFinite), latest >= 4 else { return nil }
+        let last = ((current + latest) / 8).rounded(.down) * 8
+        let preferred = ((current + max(24, earliest, target)) / 8).rounded(.up) * 8
+        let left = min(last, preferred) - current
+        guard left >= max(4, earliest), left <= latest + 1e-6 else { return nil }
+        return left
+    }
 
     static func fits(left: Double, firstBeat: Double, tail: Int, bar: Double, room: Double) -> Bool {
         left >= max(0, -firstBeat / 4) + 1 && (left + Double(tail) + 2) * bar + 3 <= room
