@@ -846,9 +846,16 @@ extension Engine {
                     let d = decks[deck]
                     note("Deck \(deck + 1) waiting for djay · BPM \(d.bpm == nil ? "no" : "yes") · label \(d.section.isEmpty ? "none" : d.section) \(d.sectionBars.map(String.init) ?? "–") · clock \(d.remaining == nil ? "no" : "yes") · at \(Int(d.elapsed ?? -1)) s")
                 }
-                if decks[deck].sectionBars != nil {
+                if decks[deck].sectionBars != nil || decks[deck].section.lowercased() == "trim" {
                     try await mapForSet(deck, budget: min(35, preparationTimeAvailable() - 30))
                 }
+            }
+            // A song whose phrases can't be verified can't be cued on the beat.
+            // While the live song has runway, try another one on the silent deck.
+            if maps[deck].isEmpty, preparationTimeAvailable() > 60, attempted.count < 4 {
+                note("Deck \(deck + 1) shows no verifiable phrases · trying another song")
+                used.insert(track.index)
+                continue
             }
             if maps[deck].isEmpty { note("Deck \(deck + 1) has no section labels yet · the move falls back to the bar countdown") }
             used.insert(track.index)

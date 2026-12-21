@@ -123,6 +123,9 @@ enum SectionRole: String, CaseIterable {
 
 private extension DeckReading {
     var mappedSection: SongSection? {
+        // Some songs show a Trim label with no countdown: a lead-in shorter
+        // than a bar. It is still the start of the song, before the first phrase.
+        if sectionBars == nil, section.lowercased() == "trim" { return SongSection(name: section, bars: 0) }
         guard let count = sectionBars else { return nil }
         // Songs djay hasn't labelled show only a bar countdown: map them as
         // plain phrases (role unknown), so their boundaries still time moves.
