@@ -141,8 +141,11 @@ extension Engine {
 
     /// Two consecutive matching samples. A moving clock alone can precede
     /// djay's new label, and equal labels on adjacent phrases are common.
+    /// `leaving`: the section a jump starts from. A Trim lead-in can be
+    /// shorter than one clock step, so leaving it may not move djay's
+    /// whole-second clock; a new label or countdown then proves the jump.
     private func stableSection(_ deck: Int, track: StructureState.Track?, from left: Double?,
-                               timeout: Double) async throws -> DeckReading? {
+                               timeout: Double, leaving: SongSection? = nil) async throws -> DeckReading? {
         guard let link else { throw CancellationError() }
         let began = ContinuousClock.now
         var previous: DeckReading?
@@ -151,8 +154,9 @@ extension Engine {
             guard canPrepareSection else { break }
             let r = try pausedReading(deck, track: track)
             guard canPrepareSection, seconds(since: began) < timeout else { break }
+            let newSection = leaving.map { r.mappedSection != nil && r.mappedSection != $0 } ?? false
             guard let now = r.remaining, now.isFinite, let elapsed = r.elapsed,
-                  left.map({ now < $0 - 0.5 }) ?? (elapsed <= 1),
+                  (left.map { now < $0 - 0.5 } ?? (elapsed <= 1)) || newSection,
                   StructureState.Track(r) != nil, let section = r.mappedSection else {
                 previous = nil
                 continue
@@ -266,7 +270,8 @@ extension Engine {
         guard let track = StructureState.Track(before), before.remaining == left,
               let current = before.mappedSection, phraseReady(deck), canPrepareSection else { return nil }
         try link.press(.beatJump(deck, forward: true))
-        guard let r = try await stableSection(deck, track: track, from: left, timeout: 1.3),
+        guard let r = try await stableSection(deck, track: track, from: left, timeout: 1.3,
+                                              leaving: current.name.lowercased() == "trim" ? current : nil),
               let remaining = r.remaining else { return nil }
         // A phrase jump should cover the previous countdown. Trim can be
         // shorter than a bar and AX clocks are rounded to whole seconds.
