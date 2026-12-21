@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:34 IST. Wired phrase, structure, loop, tempo and cue hooks.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:35 IST. Integrated part 10 · guarded jog alignment.
 
 ## App flow
 
@@ -29,7 +29,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B6 Loops and rolls | Built | Loop extension, one-beat shortening floor and short fills. Need real timing and restoration evidence. |
 | B7 Tempo | Built | Native and audible tempo checks with paused SYNC guards. Pending live readback. |
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
-| B9 Jog and pitch correction | Pending | Require drift evidence |
+| B9 Jog and pitch correction | Built | Reversible ±0.1% jog under proven drift only. Simulated timing and readbacks passed. Dedicated Pitch Bend and real response unverified. |
 | B10 Channel faders, gain and key | Built in isolation | Channel overlay and one-step gain trim are gated. Key writes unavailable without proof of free and reversible operation. |
 | B11 Song FX tab, part 14 | Built in isolation | Paused discovery and verified restoration for Gate, Echo and Reverb. Slots need explicit free labels and assignment checks. No current live evidence. |
 
