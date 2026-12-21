@@ -793,6 +793,12 @@ extension Engine {
                 try await checkLive(live)
                 refresh()
                 if decks[deck].sectionBars != nil, !decks[deck].section.isEmpty {
+                    // An early attempt may have left the silent deck past its start.
+                    if let djay, (decks[deck].elapsed ?? 0) > 1, !decks[deck].playing {
+                        try djay.menu(["Deck \(deck + 1)", "Go to Beginning"])
+                        try await link.wait(0.4)
+                        refresh()
+                    }
                     try await mapForSet(deck, budget: min(35, preparationTimeAvailable() - 30))
                 }
             }
