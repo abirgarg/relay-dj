@@ -18,6 +18,9 @@ extension Engine {
         var exit = ""
         var designedDrop = false
         var keyOffset = 0          // bars into the entry section where the incoming is at the key moment
+        var context = ""           // section pair: groove, breakdown or build
+        var controls = [String]()  // aspects the move relies on (evidence)
+        var caps = [String: Bool]()  // capability flags the move was planned against
     }
 
     func movingCaps(from out: Int) -> [String: Bool] {
@@ -27,6 +30,8 @@ extension Engine {
         available["phraseJump"] = (0...1).allSatisfy { jumpSize($0)?.lowercased() == "phrase" }
         for (name, enabled) in knobCapabilities(out) { available[name] = enabled }
         for (name, enabled) in faderCapabilities(out) { available[name] = enabled }
+        // Song FX accents on the outgoing deck: only verified free effects.
+        for (name, enabled) in songFXCapabilities(out) { available[name] = enabled }
         // Avoid undoing a user's existing kill, loop, filter or FX setting
         // when the move restores the controls it touched.
         if !options.eq || caps["eqSweep"] == false || decks.contains(where: { $0.eq.contains(where: { ($0 ?? 0) <= 0.01 }) }) { available["eq"] = false }
@@ -62,9 +67,11 @@ extension Engine {
         outSide["barsLeft"] = pos.barsLeft
         outSide["originBar"] = flowState.observedBoundary[out]
         outSide["provisional"] = grids[out]?.provisional ?? false
-        let ctx: [String: Any] = ["out": outSide, "in": side(1 - out, b, index),
+        let capsNow = movingCaps(from: out)
+        var ctx: [String: Any] = ["out": outSide, "in": side(1 - out, b, index),
                                   "window": ["min": window.min, "target": window.target, "max": window.max],
-                                  "caps": movingCaps(from: out), "style": options.style, "recent": recentMoves, "index": index]
+                                  "caps": capsNow, "style": options.style, "recent": recentMoves, "index": index]
+        ctx.merge(setProgress(index)) { _, new in new }
         guard let m = try call("planHandoff", [ctx]).toDictionary(), let id = m["id"] as? String else { return nil }
         let steps = try decodeMoveSteps(m["steps"])
         func int(_ k: String) -> Int? { (m[k] as? Int) ?? (m[k] as? Double).map { Int($0) } }
@@ -73,7 +80,16 @@ extension Engine {
                            tempo: m["tempo"] as? String ?? "", harmony: m["harmony"] as? String ?? "",
                            exit: [m["exitFrom"] as? String ?? "", m["exitTo"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: " → "),
                            designedDrop: m["designedDrop"] as? Bool == true,
-                           keyOffset: int("keyOffset") ?? int("lead") ?? 0)
+                           keyOffset: int("keyOffset") ?? int("lead") ?? 0,
+                           context: m["context"] as? String ?? "", controls: m["controls"] as? [String] ?? [], caps: capsNow)
+    }
+
+    /// Where the set is (0…1) and the tempo it opened at, for the energy arc
+    /// and the tempo lane's slow climb.
+    func setProgress(_ index: Int) -> [String: Any] {
+        var info: [String: Any] = ["progress": plan.count > 1 ? min(1, max(0, Double(index) / Double(plan.count - 1))) : 0.5]
+        if let first = plan.first, first.bpm > 0 { info["setStart"] = first.bpm }
+        return info
     }
 
     func decodeMoveSteps(_ raw: Any?) throws -> [MoveStep] {
@@ -92,20 +108,30 @@ extension Engine {
         refresh()
         let a = decks[out], b = decks[1 - out]
         let raw: [String: Any]
+        let capsNow = movingCaps(from: out)
         if let id {
-            let context: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
+            var context: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
                 "nativeBpm": a.bpm ?? 0, "nextNativeBpm": b.bpm ?? 0, "key": a.key, "nextKey": b.key, "style": options.style]
-            raw = try call("moveSteps", [id, movingCaps(from: out), context]).toDictionary() as? [String: Any] ?? [:]
+            context.merge(setProgress(index)) { _, new in new }
+            raw = try call("moveSteps", [id, capsNow, context]).toDictionary() as? [String: Any] ?? [:]
         } else {
-            let ctx: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
+            var ctx: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
                                       "nativeBpm": a.bpm ?? 0, "nextNativeBpm": b.bpm ?? 0,
                                       "key": a.key.isEmpty ? outgoing.key : a.key, "nextKey": b.key.isEmpty ? incoming.key : b.key,
                                       "energy": plan.indices.contains(index - 1) ? plan[index - 1].energy : 0.5,
                                       "nextEnergy": plan.indices.contains(index) ? plan[index].energy : 0.5,
-                                      "index": index, "caps": movingCaps(from: out), "style": options.style, "room": a.remaining ?? 120, "recent": recentMoves]
+                                      "index": index, "caps": capsNow, "style": options.style, "room": a.remaining ?? 120, "recent": recentMoves]
+            ctx.merge(setProgress(index)) { _, new in new }
+            // Bars to the end of the current section (the fallback key moment).
+            if let pos = position(out) {
+                var left = pos.barsLeft
+                if left < 2, pos.index + 1 < maps[out].count { left += Double(maps[out][pos.index + 1].bars) }
+                ctx["barsLeft"] = left
+            }
             raw = try call("chooseMove", [ctx]).toDictionary() as? [String: Any] ?? [:]
         }
         let move = (raw["id"] as? String) ?? id ?? "emergency"
+        guard move != "refused" else { throw BridgeIssue("The next song is outside the tempo lane. The live deck keeps playing.") }
         let steps = try decodeMoveSteps(raw["steps"])
         let names = ["native": "djay transition", "blend": "Bass-swap blend", "longBlend": "Hypnotic bass-swap blend"]
         let pos = position(out)
@@ -122,7 +148,8 @@ extension Engine {
         return HandoffPlan(id: move, name: raw["name"] as? String ?? names[move] ?? move, steps: steps, target: target,
                            entry: entry, entryName: entry.map { maps[1 - out][$0].name } ?? "", lead: raw["lead"] as? Int ?? 0, tail: tail,
                            tempo: raw["tempo"] as? String ?? "", harmony: raw["harmony"] as? String ?? "", exit: "",
-                           designedDrop: raw["designedDrop"] as? Bool == true, keyOffset: raw["keyOffset"] as? Int ?? raw["lead"] as? Int ?? 0)
+                           designedDrop: raw["designedDrop"] as? Bool == true, keyOffset: raw["keyOffset"] as? Int ?? raw["lead"] as? Int ?? 0,
+                           context: "fallback", controls: raw["controls"] as? [String] ?? [], caps: capsNow)
     }
 
     /// Bars from now to the plan's key moment.
@@ -245,7 +272,8 @@ extension Engine {
             let late = seconds(since: due(step))
             movesState.maxLateMs = max(movesState.maxLateMs, max(0, late) * 1000)
             if late > 0.5 * beatSeconds {
-                if ["roll", "loopHalf", "loop.roll", "loop.fill", "pad.stab", "pad.juggle", "eq.stab", "jog.check"].contains(step.action) {
+                if ["roll", "loopHalf", "loop.roll", "loop.fill", "pad.stab", "pad.juggle", "eq.stab", "xf.stab",
+                    "jog.check", "jog.align", "jog.watch", "jog.bend", "phrase.check"].contains(step.action) {
                     note("Skipped a late \(step.label.lowercased())")
                     movesState.skipped += 1
                     continue
@@ -285,6 +313,9 @@ extension Engine {
                 try await confirmStart(wait: true)
                 guard playing(into) else { throw BridgeIssue("The incoming deck stopped before the layer.") }
                 if step.action == "fade" { releaseUI() }
+                // Lane-aware: let the previous crossfader move land (it keeps
+                // ticking with every other lane) instead of colliding with it.
+                try await settleCrossfaderLane(limit: 1.5 * beatSeconds) { poll() }
             }
             if step.action == "pause" {
                 guard step.deck == "out" else { throw BridgeIssue("Unexpected pause step.") }
@@ -320,6 +351,20 @@ extension Engine {
         return MoveTiming(key: key ?? .now, slamMs: slamMs, byGrid: byGrid,
                           corrections: (grids[out]?.corrections ?? corrections0) - corrections0,
                           movedMs: Int((((grids[out]?.moved ?? moved0) - moved0) * 1000).rounded()))
+    }
+
+    /// Waits, without blocking any other lane, for a pending crossfader move
+    /// to arrive. A move still unfinished after `limit` seconds fails the
+    /// step the way the crossfader handler would.
+    func settleCrossfaderLane(limit: Double, poll: () -> Void) async throws {
+        guard let link, crossfaderState.pending != nil else { return }
+        let until = ContinuousClock.now.advanced(by: .seconds(max(0.05, limit)))
+        while crossfaderState.pending != nil, ContinuousClock.now < until {
+            try await link.wait(0.008)
+            poll()
+            try automationTick()
+            try verifyCrossfader()
+        }
     }
 
     func ownsPair() -> Bool {
@@ -407,7 +452,10 @@ extension Engine {
         recentMoves.append(p.id)
         var sample = HandoffSample(from: out + 1, to: into + 1, move: p.id, seconds: seconds(since: began),
                                    paths: faderPath, outgoingPaused: true, incomingPlaying: true)
-        var info: [String: Any] = ["style": options.style, "keyOffset": p.keyOffset, "tail": p.tail,
+        var info: [String: Any] = ["style": options.style, "move": p.id, "moveName": p.name, "context": p.context,
+                                   "controls": p.controls, "stepCount": p.steps.count,
+                                   "capabilities": p.caps.filter { $0.value }.keys.sorted(),
+                                   "keyOffset": p.keyOffset, "tail": p.tail,
                                    "bpm": [a.tempo ?? a.bpm ?? 0, b.tempo ?? b.bpm ?? 0], "key": [a.key, b.key], "tempo": p.tempo,
                                    "harmony": p.harmony, "outgoingSection": a.section, "exit": p.exit, "entry": p.entryName, "lead": p.lead]
         info["incomingStartSeconds"] = start

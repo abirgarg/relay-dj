@@ -117,7 +117,12 @@ struct MoveStep {
         case "brake": return "Brake"
         case "fxOn": return "Echo on"
         case "fxOff": return "Echo off"
-        default: return action
+        default:
+            // Builders label their steps; a few helper steps come unlabelled.
+            let names = ["jog.check": "Check phase", "jog.align": "Nudge into phase", "jog.watch": "Ride the jog",
+                         "phrase.check": "Check beat alignment", "tempo.check": "Check tempo", "eq.check": "Check EQ",
+                         "fader.check": "Check channel", "knob.confirm": "Check filter", "loop.prep": "Confirm loop size"]
+            return names[action] ?? action
         }
     }
 }

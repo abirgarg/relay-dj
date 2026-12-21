@@ -1,99 +1,309 @@
-// Offline bridge test. Runs the bundled JavaScript through JavaScriptCore
-// and the real MoveRunner, with in-memory decks and no AX or keyboard I/O.
+// Offline bridge test. Runs the bundled technique modules and Planner.js
+// through JavaScriptCore, then every move of every style through the real
+// MoveStep parser and MoveRunner in both deck directions. An in-memory mixer
+// simulates every namespaced step (crossfader, EQ, filter, deck FX, Song FX,
+// loops, tempo, pads, jog, channel faders) and checks what a DJ would hear:
+// no crossfader move toward a silent deck, no lane collisions, no outgoing
+// stop while it is in the mix, and every incoming control restored at the end.
+// No AX, keyboard or audio I/O.
 import Foundation
 import JavaScriptCore
 
+struct SimFailure: Error, CustomStringConvertible { let description: String }
+
 @MainActor
-private final class TestMixer: DeckOps {
+private final class SimMixer: DeckOps {
     let from: Int
+    var to: Int { 1 - from }
+    var now = 0.0                       // beat of the step being performed
     var live: Set<Int>
-    var fader = 0.0
-    var kills = Set<String>(), loops = Set<Int>(), effects = Set<Int>(), filters = Set<Int>()
     var count = 0
+    // Crossfader toward the incoming deck: a ramp from → target over [start, end].
+    var xfFrom = 0.0, xfTarget = 0.0, xfStart = -1e9, xfEnd = -1e9, xfBusy = -1e9
+    var eq = [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]], eqBusy = [String: Double]()
+    var filter = [0.5, 0.5], filterBusy = [-1e9, -1e9]
+    var volume = [1.0, 1.0], gain = [0.5, 0.5]
+    var fx = [Set<String>(), Set<String>()], fxUntil = [-1e9, -1e9]
+    var tabPrepared: String?, tabOn = false
+    var loops = [false, false], armed = [false, false]
+    var synced = false, jogged = 0, pads = 0
+    var failures = [String]()
 
     init(from: Int) { self.from = from; live = [from] }
+
+    func fail(_ message: String) { failures.append("beat \(now): \(message)") }
+    func expect(_ ok: Bool, _ message: @autoclosure () -> String) { if !ok { fail(message()) } }
+
+    func xf(_ t: Double) -> Double {
+        if t >= xfEnd { return xfTarget }
+        if t <= xfStart { return xfFrom }
+        return xfFrom + (xfTarget - xfFrom) * (t - xfStart) / (xfEnd - xfStart)
+    }
+    func moveXF(to target: Double, beats: Double) {
+        expect(now >= xfBusy - 1e-9, "crossfader move before the previous one landed")
+        expect(target <= 0.01 || live.contains(to), "crossfader opens toward a silent incoming")
+        expect(target >= 0.99 || live.contains(from), "crossfader returns to a stopped outgoing")
+        xfFrom = xf(now); xfTarget = target; xfStart = now; xfEnd = now + max(0, beats); xfBusy = xfEnd
+    }
+    var masked: Bool { xf(now) <= 0.005 && !live.contains(to) }
+    func band(_ name: String?) -> Int { ["low": 0, "mid": 1, "high": 2][name ?? "low"] ?? 0 }
+    func eqLane(_ deck: Int, _ b: Int, beats: Double) {
+        let key = "\(deck)-\(b)"
+        expect(now >= (eqBusy[key] ?? -1e9) - 1e-9, "two EQ moves on one band")
+        eqBusy[key] = now + beats
+    }
+
+    // MARK: classic DeckOps
     func stepStarted(_ index: Int, _ label: String) {
-        precondition(index == count && !label.isEmpty)
+        if index != count || label.isEmpty { fail("step order or label") }
         count += 1
     }
     func play(_ deck: Int) async throws {
-        precondition(deck != from && live.insert(deck).inserted)
+        expect(deck == to && !live.contains(deck), "Play on the wrong deck")
+        expect(xf(now) <= 0.005, "incoming started with the crossfader open")
+        live.insert(deck)
     }
     func pause(_ deck: Int) async throws {
-        precondition(deck == from && fader == 1 && live.remove(deck) != nil)
+        expect(deck == from, "pause on the incoming deck")
+        expect(now >= xfEnd - 1e-9 && xf(now) >= 0.995, "outgoing paused while still in the mix")
+        expect(live.contains(to), "outgoing paused before the incoming plays")
+        expect(fx[from].isEmpty || now >= fxUntil[from], "outgoing paused with an effect on")
+        expect(!tabOn, "outgoing paused with a Song FX accent on")
+        live.remove(deck)
     }
-    func fade(toward deck: Int, from: Double, to: Double, seconds: Double) async throws {
-        precondition(fader == from && to > from && seconds > 0)
-        try await crossfade(to, toward: deck)
+    func fade(toward deck: Int, from: Double, to: Double, seconds: Double) async throws { fail("blocking fade in a new move") }
+    func crossfade(_ position: Double, toward deck: Int) async throws { fail("legacy crossfader jump in a new move") }
+    func transition(to deck: Int) async throws {
+        expect(deck == to && !live.contains(deck) && xf(now) <= 0.005, "djay transition from a parked incoming")
+        live.insert(deck)
+        moveXF(to: 1, beats: 32)
     }
-    func crossfade(_ position: Double, toward deck: Int) async throws {
-        precondition(deck != from && live.contains(deck) && (0...1).contains(position))
-        fader = position
+    func sync(_ deck: Int) async throws { expect(deck == to && !live.contains(deck), "sync on a parked incoming"); synced = true }
+    func eq(_ deck: Int, _ band: Band, _ kill: Bool) async throws { fail("legacy EQ kill in a new move") }
+    func filterStep(_ deck: Int, _ steps: Int) async throws { fail("legacy filter step in a new move") }
+    func filterReset(_ deck: Int) async throws { fail("legacy filter reset in a new move") }
+    func loopSet(_ deck: Int, beats: Double) async throws { fail("legacy loop in a new move") }
+    func loopHalf(_ deck: Int) async throws { fail("loop halving") }
+    func loopOff(_ deck: Int) async throws { fail("legacy loop release in a new move") }
+    func roll(_ deck: Int, size: Int, seconds: Double) async throws { fail("legacy roll in a new move") }
+    func brake(_ deck: Int) async throws { fail("brake in a new move") }
+    func fx(_ deck: Int, _ on: Bool) async throws { fail("legacy FX switch in a new move") }
+
+    // MARK: namespaced steps
+    func performExtended(_ step: MoveStep, from out: Int, beat: Double, holdLimit: Double?) async throws {
+        let d = step.deck == "out" ? from : to
+        let o = step.options, s = step.strings
+        switch step.action {
+        case "xf.curve": expect(xf(now) <= 0.01 || xf(now) >= 0.99, "curve changed mid-mix")
+        case "xf.ramp":
+            expect((o["beats"] ?? 0) >= 1, "crossfader ramp shorter than a beat")
+            moveXF(to: o["to"] ?? -1, beats: o["beats"] ?? 0)
+        case "xf.cut":
+            let p = xf(now)
+            expect(p > 0.01 && p < 0.99 && live.contains(to) && live.contains(from), "cut without both layers in the mix")
+            moveXF(to: o["to"] ?? -1, beats: 0)
+        case "xf.slam":
+            expect(step.beat == 0, "slam off the one")
+            moveXF(to: 1, beats: 0)
+        case "xf.stab":
+            expect(abs(xf(now) - 0.5) < 0.011 && now >= xfBusy, "stabs from a settled centre")
+            expect(live.contains(to) && live.contains(from), "stabs need both layers")
+            xfBusy = now + (o["beats"] ?? 4)
+        case "eq.ramp", "eq.restore", "eq.carve":
+            let b = band(s["band"])
+            eqLane(d, b, beats: o["beats"] ?? 4)
+            if step.action == "eq.ramp" { eq[d][b] = o["to"] ?? -1 }
+            else if step.action == "eq.restore" { eq[d][b] = 0.5 }
+            else { eq[d][b] = 0.5 * (1 - (o["depth"] ?? 0.4)) }
+            expect((0...1).contains(eq[d][b]), "EQ target out of range")
+        case "eq.swap":
+            let b = band(s["band"])
+            expect(step.deck == "mix" && abs(eq[to][b] - (o["floor"] ?? 0.05)) < 0.026, "swap needs the incoming band parked")
+            expect(b != 0 || step.beat == 0, "bass swap off the one")
+            eqLane(to, b, beats: o["beats"] ?? 1); eqLane(from, b, beats: o["beats"] ?? 1)
+            eq[to][b] = 0.5; eq[from][b] = o["floor"] ?? 0.05
+        case "eq.trade":
+            for name in (s["bands"] ?? "").split(separator: ",").map(String.init) {
+                let b = band(name)
+                expect(b != 0, "bass trade")
+                expect(eq[to][b] < 0.5 - 1e-9, "trade needs the incoming band ducked")
+                eqLane(to, b, beats: o["beats"] ?? 8); eqLane(from, b, beats: o["beats"] ?? 8)
+                eq[to][b] = 0.5; eq[from][b] = o["floor"] ?? 0.3
+            }
+        case "eq.check", "eq.stab", "eq.release": break
+        case "knob.filter":
+            expect(now >= filterBusy[d] - 1e-9, "two filter moves at once")
+            expect(abs((o["to"] ?? 0.5) - filter[d]) < 0.15 || (o["beats"] ?? 0) >= 1 || (d == to && masked), "filter jump")
+            filter[d] = o["to"] ?? 0.5
+            filterBusy[d] = now + (o["beats"] ?? 4)
+        case "knob.confirm": expect(abs((o["to"] ?? -1) - filter[d]) < 0.001, "filter confirm mismatch")
+        case "knob.breathe":
+            expect(now >= filterBusy[d] - 1e-9 && live.contains(d), "breathing on a busy or stopped filter")
+            filterBusy[d] = now + (o["beats"] ?? 32)
+        case "fx.on":
+            let name = step.text ?? ["1": "echo", "2": "flanger", "3": "gate"]["\(Int(o["slot"] ?? 0))"] ?? "?"
+            expect(step.deck == "out" && fx[d].isEmpty && now >= fxUntil[d] && !tabOn, "overlapping effects")
+            if name == "gate" { expect(xf(now) >= 0.4 && live.contains(to), "gate without an audible incoming") }
+            fx[d].insert(name)
+        case "fx.off":
+            let name = step.text ?? ["1": "echo", "2": "flanger", "3": "gate"]["\(Int(o["slot"] ?? 0))"] ?? "?"
+            expect(fx[d].remove(name) != nil, "effect off without on")
+        case "fx.echoThrow":
+            expect(fx[d].isEmpty && now >= fxUntil[d], "echo over another effect")
+            fxUntil[d] = now + (o["beats"] ?? 2)
+        case "fxtab.prepare":
+            expect(step.deck == "out" && tabPrepared == nil && fx[d].isEmpty, "Song FX prepared twice or over deck FX")
+            tabPrepared = s["effect"]
+        case "fxtab.on":
+            expect(tabPrepared == s["effect"] && !tabOn, "Song FX on without preparation")
+            if s["effect"] == "gate" { expect(xf(now) >= 0.4 && live.contains(to), "gate chops without an audible incoming") }
+            tabOn = true
+        case "fxtab.ramp": expect(tabPrepared == s["effect"], "Song FX ramp without ownership")
+        case "fxtab.off": expect(tabOn, "Song FX off without on"); tabOn = false
+        case "fxtab.restore": expect(tabPrepared != nil && !tabOn, "Song FX restore while on"); tabPrepared = nil
+        case "loop.prep": expect(!loops[d], "resizing an active loop")
+        case "loop.extend":
+            expect(!loops[d], "loop already active")
+            loops[d] = true
+            if !live.contains(d) { armed[d] = true; expect(masked, "intro loop armed on an audible deck") }
+        case "loop.hold", "loop.build":
+            expect(live.contains(d) && !loops[d], "hold a playing groove once")
+            loops[d] = true
+        case "loop.halve": expect(loops[d] && step.deck == "out", "halving outside a build")
+        case "loop.release": expect(loops[d] && live.contains(d), "release a playing loop"); loops[d] = false
+        case "loop.fill", "loop.roll", "pad.stab", "pad.juggle":
+            expect(live.contains(d) && !loops[d], "fill on a stopped or looping deck")
+            expect((o["beats"] ?? 1) <= 1, "fill longer than a beat")
+            pads += 1
+        case "pad.prepare": expect(d == to && masked, "pad cue on an audible deck")
+        case "tempo.prepare", "tempo.match": expect(!live.contains(to), "tempo meet after the incoming started")
+        case "tempo.sync": expect(d == to && !live.contains(to), "SYNC on a playing incoming"); synced = true
+        case "tempo.check", "tempo.lock": break
+        case "tempo.glide": expect(d == to, "glide on the outgoing deck")
+        case "tempo.ramp", "tempo.unsync": fail("unexpected tempo step \(step.action)")
+        case "jog.align", "jog.watch", "jog.check", "jog.bend":
+            expect(live.contains(d) && !synced, "jog on a stopped or synced deck")
+            jogged += 1
+        case "fader.ramp":
+            let lane = s["lane"] ?? "volume", target = o["to"] ?? -1
+            if lane == "gain" { expect(d == to && masked && (0.35...0.6).contains(target), "gain trim on an audible deck") ; gain[d] = target }
+            else {
+                if d == to { expect(target >= 0.65 && (masked || live.contains(d)), "incoming level") }
+                else { expect(target >= 0.8 && live.contains(to) && live.contains(from), "outgoing ride while both play") }
+                volume[d] = target
+            }
+        case "fader.restore": if (s["lane"] ?? "volume") == "volume" { volume[d] = 1 } else { gain[d] = 0.5 }
+        case "fader.matchGain": expect(d == to && masked, "gain match on an audible deck")
+        case "fader.check", "phrase.check": break
+        case "key.shift", "key.match", "key.restore": expect(d == to && masked, "key change on an audible deck")
+        default: fail("unsimulated step \(step.action)")
+        }
     }
-    func sync(_ deck: Int) async throws { precondition(deck != from && !live.contains(deck)) }
-    func eq(_ deck: Int, _ band: Band, _ kill: Bool) async throws {
-        let key = "\(deck) \(band.rawValue)"
-        if kill { precondition(kills.insert(key).inserted) }
-        else { precondition(kills.remove(key) != nil) }
+
+    func finish() {
+        now = 1e6
+        expect(live == [to], "only the incoming deck plays at the end")
+        expect(xf(now) >= 0.995, "crossfader across at the end")
+        expect(eq[to].allSatisfy { abs($0 - 0.5) < 1e-9 }, "incoming EQ restored")
+        expect(abs(filter[to] - 0.5) < 1e-9, "incoming filter neutral")
+        expect(abs(volume[to] - 1) < 1e-9, "incoming channel fully open")
+        expect(fx[0].isEmpty && fx[1].isEmpty && !tabOn && tabPrepared == nil, "effects released")
+        expect(!loops[0] && !loops[1], "loops released")
     }
-    func filterStep(_ deck: Int, _ steps: Int) async throws {
-        precondition(steps != 0)
-        filters.insert(deck)
-    }
-    func filterReset(_ deck: Int) async throws { precondition(filters.remove(deck) != nil) }
-    func loopSet(_ deck: Int, beats: Double) async throws {
-        precondition([4.0, 16.0].contains(beats) && deck != from && !live.contains(deck))
-        precondition(loops.insert(deck).inserted)
-    }
-    func loopOff(_ deck: Int) async throws { precondition(loops.remove(deck) != nil) }
-    func roll(_ deck: Int, size: Int, seconds: Double) async throws {
-        precondition(deck == from && live.contains(deck) && (2...4).contains(size) && seconds > 0)
-    }
-    func fx(_ deck: Int, _ on: Bool) async throws {
-        if on { precondition(effects.insert(deck).inserted) }
-        else { precondition(effects.remove(deck) != nil) }
-    }
-    func brake(_ deck: Int) async throws { preconditionFailure("unexpected brake") }
-    func loopHalf(_ deck: Int) async throws { preconditionFailure("unexpected loop shortening") }
-    func transition(to deck: Int) async throws { preconditionFailure("unexpected native transition") }
 }
 
 @main
 @MainActor
 private enum StyleRunner {
+    static func load(_ js: JSContext, _ planner: String) throws {
+        let dir = (planner as NSString).deletingLastPathComponent + "/techniques"
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir)
+            .filter { $0.hasSuffix(".js") && $0 != "index.js" }.sorted()
+        for f in files {
+            js.evaluateScript(try String(contentsOfFile: dir + "/" + f, encoding: .utf8))
+            guard js.exception == nil else { throw SimFailure(description: "\(f): \(String(describing: js.exception))") }
+        }
+        js.evaluateScript(try String(contentsOfFile: planner, encoding: .utf8))
+        guard js.exception == nil else { throw SimFailure(description: "Planner: \(String(describing: js.exception))") }
+    }
+
+    static func map(_ list: [(String, Int)]) -> [[String: Any]] { list.map { ["name": $0.0, "bars": $0.1] } }
+
+    static func run(_ rows: [[String: Any]], label: String) async throws -> Int {
+        let steps = rows.compactMap(MoveStep.init)
+        guard !steps.isEmpty, steps.count == rows.count else { throw SimFailure(description: "\(label): unparsable steps") }
+        let ordered = steps.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }.map(\.element)
+        for from in 0...1 {
+            let mixer = SimMixer(from: from)
+            let runner = MoveRunner(ops: mixer, from: from, beat: 60 / 128)
+            for (index, step) in ordered.enumerated() {
+                mixer.now = step.beat
+                try await runner.perform(step, index: index, holdLimit: 0.4)
+            }
+            mixer.finish()
+            if !mixer.failures.isEmpty {
+                throw SimFailure(description: "\(label) deck \(from + 1)→\(2 - from): " + mixer.failures.prefix(4).joined(separator: "; "))
+            }
+        }
+        return steps.count
+    }
+
     static func main() async throws {
         let js = JSContext()!
         let path = CommandLine.arguments.dropFirst().first ?? "Mac/Planner.js"
-        js.evaluateScript(try String(contentsOfFile: path, encoding: .utf8))
-        precondition(js.exception == nil, String(describing: js.exception))
-        let map: [[String: Any]] = zip(["Intro", "Groove", "Breakdown", "Buildup", "Drop", "Chorus", "Outro"],
-                                       [8, 40, 8, 8, 16, 16, 16]).map { ["name": $0, "bars": $1] }
-        let song: [String: Any] = ["map": map, "bpm": 126.0, "key": "8A", "energy": 0.6]
-        let caps = ["sync": true, "eq": true, "filter": true, "step": true, "loops": true, "rolls": true, "fx": true]
-        let styles = ["edit": ["hookReply", "skipBeat"], "hypnotic": ["spiral", "shadow"],
-                      "techno": ["rollingLock", "pressure"], "latin": ["latinSwing"]]
-        for (style, moves) in styles {
-            var recent = [String]()
-            for id in moves {
-                let input: [String: Any] = ["style": style, "caps": caps, "recent": recent,
-                    "out": song.merging(["index": 1, "barsLeft": 40]) { _, b in b }, "in": song,
-                    "window": ["min": 10, "max": 48, "target": 40]]
-                let raw = js.objectForKeyedSubscript("planHandoff")!.call(withArguments: [input])!
-                guard js.exception == nil, let plan = raw.toDictionary(), let actual = plan["id"] as? String,
-                      let rows = plan["steps"] as? [[String: Any]] else { fatalError("Bridge failed \(String(describing: js.exception))") }
-                precondition(actual == id, "\(actual) instead of \(id)")
-                let steps = rows.compactMap(MoveStep.init)
-                precondition(!steps.isEmpty && rows.count == steps.count)
-                for from in 0...1 {
-                    let mixer = TestMixer(from: from)
-                    let runner = MoveRunner(ops: mixer, from: from, beat: 60 / 126)
-                    for (index, step) in steps.enumerated() { try await runner.perform(step, index: index) }
-                    precondition(mixer.live == [1 - from] && mixer.fader == 1)
-                    precondition(mixer.kills.isEmpty && mixer.loops.isEmpty && mixer.effects.isEmpty && mixer.filters.isEmpty)
+        try load(js, path)
+        guard let table = js.evaluateScript("JSON.stringify(Object.fromEntries(Object.entries(STYLES).map(([k, v]) => [k, Object.keys(v.moves)])))")?.toString(),
+              let styles = try JSONSerialization.jsonObject(with: Data(table.utf8)) as? [String: [String]] else {
+            throw SimFailure(description: "No style table")
+        }
+        // Section pairs that put the key moment on a groove, a breakdown and a build.
+        let outgoing = map([("Intro", 16), ("Groove", 32), ("Breakdown", 16), ("Buildup", 8), ("Drop", 32), ("Groove", 32), ("Outro", 16), ("Trim", 0)])
+        let incoming = map([("Intro", 16), ("Groove", 16), ("Buildup", 8), ("Drop", 32), ("Breakdown", 16), ("Drop", 32), ("Outro", 16), ("Trim", 0)])
+        let windows: [(index: Int, left: Double, target: Double)] = [(1, 30, 30), (1, 30, 46), (1, 30, 54), (2, 10, 12), (0, 12, 44), (1, 30, 100)]
+        let full: [String: Bool] = ["eq": true, "filter": true, "loops": true, "rolls": true, "sync": true, "step": true, "native": true,
+            "quantize": true, "volume": true, "gain": true, "xfCurve": true, "echo": true, "flanger": true, "gate": true, "drops": true,
+            "songFXEcho": true, "songFXGate": true, "songFXReverb": true]
+        let manual = full.merging(["sync": false, "songFXEcho": false, "songFXGate": false, "songFXReverb": false]) { _, b in b }
+        let bare: [String: Bool] = ["step": true, "quantize": true, "drops": true]
+        let filterOnly = bare.merging(["filter": true]) { _, b in b }
+        var total = 0, moves = 0
+        for style in styles.keys.sorted() {
+            for id in styles[style] ?? [] {
+                for (capsName, caps) in [("full", full), ("manual tempo", manual), ("filter only", filterOnly), ("bare", bare)] {
+                    var found: [String: Any]?
+                    for w in windows where found == nil {
+                        for inBpm in [128.0, 130.5] where found == nil {
+                            let input: [String: Any] = ["style": style, "caps": caps, "recent": [String](), "progress": 0.6,
+                                "out": ["map": outgoing, "index": w.index, "barsLeft": w.left, "bpm": 128.0, "nativeBpm": 128.0, "key": "8A", "complete": true],
+                                "in": ["map": incoming, "bpm": inBpm, "nativeBpm": inBpm, "key": "9A"],
+                                "window": ["min": 4, "max": 200, "target": w.target]]
+                            let raw = js.objectForKeyedSubscript("planHandoff")!.call(withArguments: [input, ["only": id]])
+                            guard js.exception == nil else { throw SimFailure(description: "\(style)/\(id): \(String(describing: js.exception))") }
+                            if let p = raw?.toDictionary() as? [String: Any], p["id"] as? String == id { found = p }
+                        }
+                    }
+                    guard let plan = found, let rows = plan["steps"] as? [[String: Any]] else {
+                        // Without its controls a drop move may simply not exist; a groove move always must.
+                        if capsName == "full" || capsName == "manual tempo" { throw SimFailure(description: "\(style)/\(id) has no plan with \(capsName) controls") }
+                        continue
+                    }
+                    total += try await run(rows, label: "\(style)/\(id) (\(capsName))")
+                    moves += 1
                 }
-                print("Offline \(id) · \(steps.count) steps · both directions passed")
-                recent.append(id)
+                print("Offline \(style) · \(id) · both directions passed")
             }
         }
+        for id in ["blend", "longBlend", "emergency", "native"] {
+            for caps in [full, bare.merging(["native": true]) { _, b in b }] {
+                let raw = js.objectForKeyedSubscript("moveSteps")!.call(withArguments: [id, caps, ["bpm": 128, "nextBpm": 129, "style": "mainstage"]])
+                guard js.exception == nil, let plan = raw?.toDictionary() as? [String: Any], let rows = plan["steps"] as? [[String: Any]] else {
+                    throw SimFailure(description: "fixed \(id) failed")
+                }
+                total += try await run(rows, label: "fixed \(id)")
+                moves += 1
+            }
+            print("Offline fixed · \(id) · both directions passed")
+        }
+        print("Style runner: \(moves) plans, \(total) steps, both directions, no failures")
     }
 }
