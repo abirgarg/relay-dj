@@ -7,6 +7,8 @@ import Combine
 // action is confirmed by reading djay's own controls back.
 @MainActor
 final class Engine: ObservableObject, DeckOps {
+    /// The one engine: the window, the menu bar and the check launcher share it.
+    static let shared = Engine()
     enum Mode: Equatable { case scan, set(String), check, extras }
     struct Options {
         var minutes = 10

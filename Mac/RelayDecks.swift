@@ -27,12 +27,18 @@ enum RelayEntry {
 @MainActor
 private final class RelayLifecycle: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    /// A runner check starts here, not from a view: macOS may restore the
+    /// window as closed (an earlier check hid it), and then no view appears.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard CheckEvidence.token != nil, CommandLine.arguments.contains("--autostart") else { return }
+        Task { @MainActor in await CheckLauncher.autostart(Engine.shared) }
+    }
 }
 
 @MainActor
 struct RelayDecksApp: App {
     @NSApplicationDelegateAdaptor(RelayLifecycle.self) private var lifecycle
-    @StateObject private var engine = Engine()
+    @StateObject private var engine = Engine.shared
     var body: some Scene {
         Window("Relay", id: "relay") {
             Group {
@@ -379,15 +385,26 @@ struct CheckView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in trusted = AXIsProcessTrusted() }
         .task { await autostart() }
     }
-    private func begin() {
-        guard !ran, !engine.busy, !Task.isCancelled else { return }
+    private func begin() { CheckLauncher.begin(engine) }
+    private func autostart() async { await CheckLauncher.autostart(engine) }
+}
+
+/// Starts a runner check (`--verify-session`) without depending on any view.
+@MainActor
+enum CheckLauncher {
+    static var parkAfterCheck: Bool {
+        CommandLine.arguments.contains("--start-test") || CommandLine.arguments.contains("--pause-at-end") ||
+            CommandLine.arguments.contains("--autostart")
+    }
+    static func begin(_ engine: Engine) {
+        guard !engine.checkStarted, !engine.busy, !Task.isCancelled else { return }
         engine.checkStarted = true
         if CommandLine.arguments.contains("--hide-window"), CommandLine.arguments.contains("--background"),
            CommandLine.arguments.contains("--autostart") {
             // Only this app’s window, never djay or the active workspace.
             let windows = NSApp.windows.filter { $0.isVisible && !($0 is NSPanel) }
             for window in windows { window.orderOut(nil) }
-            engine.checkWindowHidden = !windows.isEmpty && windows.allSatisfy { !$0.isVisible }
+            engine.checkWindowHidden = windows.allSatisfy { !$0.isVisible }
         }
         // A timed set can also be started from the terminal runner for testing.
         if let playlist = setSource {
@@ -400,26 +417,28 @@ struct CheckView: View {
             engine.start(.set(playlist), o)
             return
         }
-        engine.start(extras ? .extras : .check, Engine.Options(minutes: 4, shape: "flow", style: "mainstage", pauseAtEnd: true,
-                                                            background: CommandLine.arguments.contains("--background")))
+        engine.start(CommandLine.arguments.contains("--extras") ? .extras : .check,
+                     Engine.Options(minutes: 4, shape: "flow", style: "mainstage", pauseAtEnd: true,
+                                    background: CommandLine.arguments.contains("--background")))
     }
-    private func autostart() async {
-        guard CommandLine.arguments.contains("--autostart"), !ran else { return }
+    static func autostart(_ engine: Engine) async {
+        guard CommandLine.arguments.contains("--autostart"), !engine.checkStarted, !started else { return }
+        started = true
         if !AXIsProcessTrusted() {
             // A background check must not raise a system prompt or steal focus.
             try? CheckEvidence.recordBlock("Accessibility access unavailable at automatic launch.",
-                kind: setSource != nil ? (CommandLine.arguments.contains("--start-test") ? "startup" : "set") : extras ? "extras" : "handoff",
+                kind: setSource != nil ? (CommandLine.arguments.contains("--start-test") ? "startup" : "set") :
+                    CommandLine.arguments.contains("--extras") ? "extras" : "handoff",
                 style: setSource != nil ? requestedStyle : nil)
             return
         }
-        trusted = AXIsProcessTrusted()
-        guard trusted, !ran, !Task.isCancelled else { return }
         // Wait for Relay's own launch activation to finish before handing djay
         // the focus. A background session never takes the focus at all.
         if !CommandLine.arguments.contains("--background") {
             for _ in 0..<30 where !NSApp.isActive { try? await Task.sleep(for: .milliseconds(100)) }
         }
         try? await Task.sleep(for: .seconds(1.5))
-        begin()
+        begin(engine)
     }
+    private static var started = false
 }
