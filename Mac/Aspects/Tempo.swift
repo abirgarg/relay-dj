@@ -7,6 +7,10 @@ import AppKit
 struct TempoState {
     var checkingPaused = false
     var enabledLocks = Set<Int>()
+    /// SYNC lights intentionally cleared during paused setup, separate
+    /// from the links established during a transition.
+    var suspendedSync = Set<Int>()
+    var pendingSync = [Int: Bool]()
     var originalPitch = [Int: Double]()
     var targets = [Int: Double]()
     var gliding: Int?
@@ -157,6 +161,7 @@ extension Engine {
     }
 
     private func checkTempoPlayback() throws {
+        guard flowState.hasControl else { throw CancellationError() }
         if tempoState.checkingPaused { try requirePausedDecks() }
     }
 
@@ -175,13 +180,24 @@ extension Engine {
     // separate tempo.check so a slow AX redraw can't hold up an entry.
     private func setTempoButton(_ name: String, _ deck: Int, _ on: Bool) async throws {
         guard let djay, let link else { throw CancellationError() }
-        if try tempoButton(name, deck) == on { return }
+        let current = try tempoButton(name, deck)
+        if name == "Sync", tempoState.pendingSync[deck] == current { tempoState.pendingSync[deck] = nil }
+        if current == on && (name != "Sync" || tempoState.pendingSync[deck] == nil) { return }
         try checkTempoPlayback()
-        try djay.press(djay.deckName(name, deck))
-        for _ in 0..<16 {
+        if name == "Sync", let pending = tempoState.pendingSync[deck] {
+            guard pending == on else { throw BridgeIssue("Still waiting for the previous SYNC change.") }
+        } else {
+            if name == "Sync" { tempoState.pendingSync[deck] = on }
+            try djay.press(djay.deckName(name, deck))
+        }
+        // Never press twice in one call: allow a full display redraw.
+        for _ in 0..<55 {
             try await link.wait(0.02)
-            try automationTick()
-            if try tempoButton(name, deck) == on { return }
+            try checkTempoPlayback()
+            if try tempoButton(name, deck) == on {
+                if name == "Sync" { tempoState.pendingSync[deck] = nil }
+                return
+            }
         }
         throw BridgeIssue("\(name) didn't change on deck \(deck + 1).")
     }
@@ -228,6 +244,7 @@ extension Engine {
         try await ensureKeyLocks()
         for d in linked {
             try requirePausedDecks()
+            tempoState.suspendedSync.insert(d)
             try await setTempoButton("Sync", d, false)
         }
         for d in 0...1 {
@@ -240,13 +257,25 @@ extension Engine {
 
     // MARK: SYNC
 
+    /// A new follower must still be the same masked, paused song at the
+    /// instant we change a link. Never unlink a deck to find out if it plays.
+    private func requireFollower(_ d: Int) throws {
+        try checkTempoPlayback()
+        guard let djay, ownsPair() else { throw BridgeIssue("Decks changed during tempo preparation.") }
+        let incoming = djay.read(d), live = djay.read(1 - d)
+        guard incoming.playKnown, !incoming.playing, live.playKnown,
+              live.playing || tempoState.checkingPaused else {
+            throw BridgeIssue("Prepare tempo while the incoming deck is paused.")
+        }
+    }
+
     private func engageSync(_ deck: Int) throws {
         guard options.sync, caps["sync"] == true, initialSync != nil, let djay else {
             throw BridgeIssue("SYNC isn't available for this transition.")
         }
-        try checkTempoPlayback()
+        try requireFollower(deck)
         try validateTempoLane(from: 1 - deck)
-        guard try !tempoButton("Sync", deck), try !tempoButton("Sync", 1 - deck) else {
+        guard try !tempoButton("Sync", deck), try !tempoButton("Sync", 1 - deck) || leaderless(1 - deck) else {
             throw BridgeIssue("SYNC was already active before the handoff.")
         }
         for d in 0...1 {
@@ -258,7 +287,9 @@ extension Engine {
             if tempoState.targets[d] == nil { tempoState.targets[d] = pitch }
         }
         // SYNC also enables the leader. Track both before awaiting AX.
-        try checkTempoPlayback()
+        try requireFollower(deck)
+        guard tempoState.pendingSync[deck] == nil else { throw BridgeIssue("Waiting for SYNC readback.") }
+        tempoState.pendingSync[deck] = true
         ownedSync.formUnion([deck, 1 - deck])
         try djay.press(djay.deckName("Sync", deck))
     }
@@ -275,26 +306,51 @@ extension Engine {
         }
         evidence?.feature("tempo", 0, "matched")
         evidence?.extra["tempoLayerGapPct"] = abs(a / b - 1) * 100
-        if sync { for d in 0...1 { evidence?.feature("sync", d, "on") } }
+        if sync {
+            for d in 0...1 {
+                tempoState.pendingSync[d] = nil
+                evidence?.feature("sync", d, "on")
+            }
+        }
     }
 
     func sync(_ deck: Int) async throws {
-        try await prepareTempoSession()
+        // Native transitions have a playing leader. Only the paused
+        // feature check needs to run session setup here.
+        try requireFollower(deck)
+        if tempoState.checkingPaused { try await prepareTempoSession() }
         retireGlide()
+        try await unsync(deck)
+        try requireFollower(deck)
         try engageSync(deck)
-        try await idle(0.3)
+        for _ in 0..<55 {
+            try await idle(0.02)
+            try requireFollower(deck)
+            if try tempoButton("Sync", deck), try tempoButton("Sync", 1 - deck),
+               let a = djay?.read(0).tempo, let b = djay?.read(1).tempo,
+               abs(a - b) <= max(0.2, a * 0.0015) { break }
+        }
         try checkLayer(sync: true)
     }
 
     func unsync(_ deck: Int) async throws {
         guard let djay, ownedSync.contains(deck) else { return }
         try checkTempoPlayback()
-        if try !tempoButton("Sync", deck) { ownedSync.remove(deck); return }
-        let other = djay.read(1 - deck)
-        guard other.playKnown, !other.playing || (try? tempoButton("Sync", 1 - deck)) == false else {
-            throw BridgeIssue("Wait for the playing deck to glide out of SYNC.")
+        if tempoState.pendingSync.values.contains(true) {
+            guard try tempoButton("Sync", 0), try tempoButton("Sync", 1) else {
+                throw BridgeIssue("The previous SYNC link is still unconfirmed.")
+            }
+            tempoState.pendingSync = tempoState.pendingSync.filter { !$0.value }
         }
-        guard silentSyncChange(djay.read(deck)) else { throw BridgeIssue("A playing deck needs to glide out of SYNC.") }
+        if try !tempoButton("Sync", deck) {
+            tempoState.pendingSync[deck] = nil
+            ownedSync.remove(deck)
+            return
+        }
+        // djay 6.0.2, measured live 22 Dec: switching a paused deck's SYNC off
+        // never changes the playing deck, even when that deck follows it.
+        let reading = djay.read(deck)
+        guard reading.playKnown, !reading.playing else { throw BridgeIssue("A playing deck needs to glide out of SYNC.") }
         try await setTempoButton("Sync", deck, false)
         ownedSync.remove(deck)
         evidence?.feature("sync", deck, "off")
@@ -306,64 +362,69 @@ extension Engine {
         r.playKnown && (!r.playing || (r.sync && abs(r.pitch ?? 1) < 0.0005))
     }
 
-    /// Release SYNC on one deck without an audible jump. A silent change
-    /// presses the button. A playing follower with an offset (or any deck
-    /// when `byNudge`) is released with one 0.1 % nudge towards its own
-    /// tempo, which djay treats as "leave SYNC, keep this speed". Refused
-    /// while both decks play: unlinking mid-layer breaks the beat lock.
-    private func releaseSync(_ d: Int, byNudge: Bool = false) async throws {
-        guard let djay, let link else { throw CancellationError() }
+    /// Release SYNC on one deck without an audible jump. Measured live on
+    /// djay 6.0.2 (22 Dec): a tempo nudge never releases SYNC, it moves the
+    /// pitch while SYNC stays on; switching a paused leader off changes
+    /// nothing; switching a playing follower off snaps it to its own tempo.
+    /// So: unlink the paused partner first, and release a playing deck only
+    /// once it sits within one 0.1 % step of its own tempo.
+    private func releaseSync(_ d: Int) async throws {
+        guard let djay else { throw CancellationError() }
         try checkTempoPlayback()
         guard try tempoButton("Sync", d) else { return }
         guard ownedSync.contains(d), !rampActive(.tempo(d)) else {
             throw BridgeIssue("Only a settled Relay link can be released.")
         }
-        try checkLock(d)
         let r = djay.read(d), other = djay.read(1 - d)
         guard r.playKnown, other.playKnown else { throw BridgeIssue("Can't verify playback before releasing SYNC.") }
-        guard !other.playing else {
+        guard !(r.playing && other.playing) else {
             throw BridgeIssue("Releasing SYNC while both decks play would break the beat lock.")
         }
+        if !other.playing, try tempoButton("Sync", 1 - d) { try await unsync(1 - d) }
         guard let pitch = laneValue(.tempo(d)), pitch.isFinite else { throw BridgeIssue("Can't read tempo before releasing SYNC.") }
-        if !byNudge && (silentSyncChange(r) || abs(pitch) < 0.0005) {
-            try await setTempoButton("Sync", d, false)
-        } else {
-            guard pitch > -0.06, pitch <= 0.06 else { throw BridgeIssue("SYNC offset outside the lane.") }
-            let up = pitch < 0
-            try link.press(.tempo(d, up: up))
-            // djay 6: the first nudge on a synced deck releases SYNC and keeps
-            // the current tempo (seen live 21 Dec); an older build also moved
-            // it one 0.1 % step. Either is a smooth release, never a jump.
-            let expected = pitch + (up ? 0.001 : -0.001)
-            var released = false
-            // djay redraws the SYNC button and tempo readout about once a second.
-            for _ in 0..<75 {
-                try await link.wait(0.02)
-                try automationTick()
-                if try !tempoButton("Sync", d), let actual = laneValue(.tempo(d)),
-                   abs(actual - pitch) < 0.0006 || abs(actual - expected) < 0.0006 {
-                    released = true
-                    break
-                }
-            }
-            guard released else { throw BridgeIssue("Can't confirm a smooth release from SYNC.") }
+        guard silentSyncChange(r) || abs(pitch) <= 0.0011 else {
+            throw BridgeIssue("Glide deck \(d + 1) to its own tempo before releasing SYNC.")
         }
+        try await setTempoButton("Sync", d, false)
         ownedSync.remove(d)
         evidence?.feature("sync", d, "released")
     }
 
+    /// After a glide: a leaderless follower at its own tempo (within one 0.1 %
+    /// step) leaves SYNC with at most a 0.1 % snap. Pitched for the set's tempo
+    /// plan it keeps SYNC: harmless without a leader, and the next incoming
+    /// deck can link to it.
+    private func releaseAtOwnTempo(_ d: Int) async throws {
+        guard try leaderless(d), let pitch = laneValue(.tempo(d)), abs(pitch) <= 0.0011 else { return }
+        try requireFollower(1 - d)
+        try await setTempoButton("Sync", d, false)
+        ownedSync.remove(d)
+        // The slider can snap to zero on release. Keep ownership until
+        // the next pause so a nonzero original manual pitch is restored.
+        tempoState.targets[d] = laneValue(.tempo(d)) ?? pitch
+        evidence?.feature("sync", d, "released at own tempo")
+    }
+
+    /// A follower whose leader is off keeps SYNC lit but takes tempo nudges.
+    private func leaderless(_ d: Int) throws -> Bool {
+        try ownedSync.contains(d) && tempoButton("Sync", d) && !tempoButton("Sync", 1 - d)
+    }
+
     @discardableResult
     func restoreSync() async -> [Int] {
-        guard let djay, let link, let initial = initialSync, initial.count == 2 else { return [] }
+        guard flowState.hasControl, let djay, let link, let initial = initialSync, initial.count == 2 else { return [] }
         for _ in 0..<4 {
             guard (try? link.ensureControl()) != nil else { return [] }
             let r = [djay.read(0), djay.read(1)]
             guard r.allSatisfy({ $0.playKnown && !$0.playing }),
                   let left = djay.toggleState("Sync", 0), let right = djay.toggleState("Sync", 1),
-                  let d = (0...1).first(where: { [left, right][$0] != initial[$0] }) else { break }
+                  let d = (0...1).first(where: { [left, right][$0] != initial[$0] &&
+                    (ownedSync.contains($0) || tempoState.suspendedSync.contains($0)) }) else { break }
             do {
+                try requirePausedDecks()
                 try await setTempoButton("Sync", d, initial[d])
                 ownedSync.remove(d)
+                tempoState.suspendedSync.remove(d)
                 evidence?.feature("sync", d, "restored")
             } catch { break }
         }
@@ -394,7 +455,7 @@ extension Engine {
               (4...256).contains(beats), (0.2...1.5).contains(beat) else {
             throw BridgeIssue("Can't verify a safe tempo ramp on deck \(d + 1).")
         }
-        guard try !tempoButton("Sync", d) else { throw BridgeIssue("Release SYNC before adjusting pitch.") }
+        guard try !tempoButton("Sync", d) || leaderless(d) else { throw BridgeIssue("Release SYNC before adjusting pitch.") }
         let goal = (target * 1000).rounded() / 1000
         guard goal > -0.06, !reading.playing || TempoState.inLane(100 * (1 + pitch), 100 * (1 + goal)) else {
             throw BridgeIssue("That ramp would leave the live tempo lane.")
@@ -411,7 +472,7 @@ extension Engine {
 
     private func verifyPitch(_ d: Int) throws {
         try checkLock(d)
-        guard try !tempoButton("Sync", d), !rampActive(.tempo(d)), let goal = tempoState.targets[d], let actual = laneValue(.tempo(d)),
+        guard try !tempoButton("Sync", d) || leaderless(d), !rampActive(.tempo(d)), let goal = tempoState.targets[d], let actual = laneValue(.tempo(d)),
               abs(actual - goal) < 0.0005 else {
             evidence?.feature("tempo", d, "failed")
             throw BridgeIssue("Deck \(d + 1) didn't reach its target tempo.")
@@ -421,19 +482,24 @@ extension Engine {
 
     private func requireFreeTempo(_ ctx: StepContext) throws {
         for d in [ctx.from, ctx.to] {
-            guard try !tempoButton("Sync", d), !rampActive(.tempo(d)) || tempoState.gliding == d else {
-                throw BridgeIssue("Wait for a free, unlinked tempo lane.")
+            guard !rampActive(.tempo(d)) || tempoState.gliding == d else {
+                throw BridgeIssue("Wait for a free tempo lane.")
             }
+        }
+        // The live deck may still hold a leaderless SYNC from the last handoff:
+        // the incoming deck can link to it (measured live 22 Dec).
+        guard try !tempoButton("Sync", ctx.to), try !tempoButton("Sync", ctx.from) || leaderless(ctx.from) else {
+            throw BridgeIssue("Wait for a free, unlinked tempo lane.")
         }
     }
 
     private func prepareMeeting(_ ctx: StepContext, beats: Double) async throws {
-        guard let djay else { throw CancellationError() }
-        let b = djay.read(ctx.to)
-        guard b.playKnown, !b.playing else { throw BridgeIssue("Prepare tempo while the incoming deck is paused.") }
+        try requireFollower(ctx.to)
+        try await unsync(ctx.to)
         try validateTempoLane(from: ctx.from)
         try requireFreeTempo(ctx)
         try await ensureKeyLocks()
+        try requireFollower(ctx.to)
         let out = try tempoReading(ctx.from), inc = try tempoReading(ctx.to)
         let (outPitch, inPitch) = try TempoState.meeting(outNative: out.native, outLive: out.live, inNative: inc.native)
         retireGlide()
@@ -444,12 +510,13 @@ extension Engine {
     /// tempo.match: no SYNC. The live deck rides to a faster incoming song's
     /// own tempo, or a slower incoming song is lifted to the live tempo.
     private func prepareMatch(_ ctx: StepContext, beats: Double) async throws {
-        guard let djay else { throw CancellationError() }
-        let b = djay.read(ctx.to)
-        guard b.playKnown, !b.playing else { throw BridgeIssue("Match tempo while the incoming deck is paused.") }
+        try requireFollower(ctx.to)
+        guard try !tempoButton("Sync", ctx.from) else { throw BridgeIssue("A manual match needs an unlinked live deck.") }
+        try await unsync(ctx.to)
         try validateTempoLane(from: ctx.from)
         try requireFreeTempo(ctx)
         try await ensureKeyLocks()
+        try requireFollower(ctx.to)
         let out = try tempoReading(ctx.from), inc = try tempoReading(ctx.to)
         let plan = try TempoState.match(outNative: out.native, outLive: out.live, inNative: inc.native)
         retireGlide()
@@ -459,14 +526,13 @@ extension Engine {
     }
 
     /// Retire only the previous glide. EQ and fader lanes keep moving.
-    private func retireGlide() {
+    func retireGlide() {
         if let d = tempoState.gliding { automation.ramps[.tempo(d)] = nil }
         tempoState.gliding = nil
         glideDeck = nil
     }
 
-    /// The first 0.1% nudge releases a pitched follower without the jump
-    /// caused by pressing its SYNC button. Never nudge during the layer.
+    /// Only ride the follower after the paused leader is unlinked.
     private func beginGlide(_ d: Int, beats: Double) async throws {
         guard let djay else { throw CancellationError() }
         let r = djay.read(d), other = djay.read(1 - d)
@@ -474,7 +540,13 @@ extension Engine {
         guard tempoState.gliding != d else { return }
         try checkLock(d)
         guard (8...256).contains(beats) else { throw BridgeIssue("Invalid glide length.") }
-        if try tempoButton("Sync", d) { try await releaseSync(d) }
+        // A nudge never releases SYNC (measured live). Unlink the paused
+        // leader (silent); the follower glides with SYNC on and is released
+        // once it sits at its own tempo.
+        if try tempoButton("Sync", 1 - d) {
+            let other = djay.read(1 - d)
+            if other.playKnown, !other.playing { try await unsync(1 - d) }
+        }
         guard let actual = laneValue(.tempo(d)), let native = djay.read(d).bpm ?? r.bpm else {
             throw BridgeIssue("Can't read tempo after SYNC.")
         }
@@ -483,6 +555,7 @@ extension Engine {
                                         planned: tempoState.requestedBpm)
         tempoState.requestedBpm = nil
         if abs(actual - home) < 0.0005 {
+            try await releaseAtOwnTempo(d)
             glideDeck = nil
             evidence?.feature("glide", d, "restored")
             return
@@ -507,6 +580,7 @@ extension Engine {
             try checkLock(d)
             guard !rampActive(.tempo(d)) else { return }
             try verifyPitch(d)
+            try await releaseAtOwnTempo(d)
             evidence?.feature("glide", d, "restored")
         } catch {
             automation.ramps[.tempo(d)] = nil
@@ -593,17 +667,41 @@ extension Engine {
 
     func tidyTempo(_ deck: Int) async {
         let live = 1 - deck
+        if tempoState.gliding == deck { retireGlide() }   // a stale glide from its last turn as the live deck
+        // The paused outgoing deck (SYNC leader) first: silent, measured live.
+        await restoreIdlePitch(deck)
         if glideDeck == live || tempoState.targets[live] != nil || ownedSync.contains(live) {
             glideDeck = live
             await glideStep()
         }
-        await restoreIdlePitch(deck)
         tempoState.requestedBeats = 64
     }
 
     func cleanUpTempo() async {
         retireGlide()
         tempoState.requestedBpm = nil
+        guard flowState.hasControl else { return }
+        // A timed-out link may still light BOTH buttons. Do not relinquish
+        // the leader or start another write while that input is in flight.
+        if !tempoState.pendingSync.isEmpty {
+            do {
+                guard let link else { throw CancellationError() }
+                for attempt in 0...55 {
+                    try link.ensureControl()
+                    try checkTempoPlayback()
+                    for (d, on) in tempoState.pendingSync where try tempoButton("Sync", d) == on {
+                        if try !on || tempoButton("Sync", 1 - d) { tempoState.pendingSync[d] = nil }
+                    }
+                    if tempoState.pendingSync.isEmpty { break }
+                    guard attempt < 55 else { throw BridgeIssue("SYNC readback timed out during cleanup.") }
+                    try await link.wait(0.02)
+                }
+            } catch {
+                for d in tempoState.pendingSync.keys { evidence?.feature("sync", d, "restore failed") }
+                note("Check SYNC in djay · \(error.localizedDescription)")
+                return
+            }
+        }
         for d in 0...1 {
             automation.ramps[.tempo(d)] = nil
             await restoreIdlePitch(d)
@@ -646,7 +744,7 @@ extension Engine {
 
     /// Live check on two loaded, paused decks: Key Lock read back, ±0.5 %
     /// ramps and back on both decks, a no-SYNC match, SYNC on and off, a
-    /// SYNC release by nudge, a glide, and finally that pitch, SYNC and Key
+    /// leader release with follower offset, a glide, and that pitch, SYNC and Key
     /// Lock on both decks are exactly as found.
     func extrasTempo(_ attempt: (String, () async throws -> Void) async throws -> Void) async throws {
         try requirePausedDecks()
@@ -717,18 +815,23 @@ extension Engine {
                 }
                 try await restored()
                 if abs(b.native / a.native - 1) >= 0.002 {
-                    try await attempt("Tempo · SYNC release by one nudge") {
+                    try await attempt("Tempo · SYNC leader off keeps the follower") {
                         try await sync(1)
                         guard let linked = laneValue(.tempo(1)), abs(linked) >= 0.0015 else {
                             throw BridgeIssue("The follower shows no SYNC offset.")
                         }
-                        try await releaseSync(1, byNudge: true)
+                        // Measured live 22 Dec: the follower keeps SYNC and its offset.
+                        try await unsync(0)
+                        guard try tempoButton("Sync", 1), let still = laneValue(.tempo(1)), abs(still - linked) < 0.0006 else {
+                            throw BridgeIssue("Switching the leader off changed the follower.")
+                        }
+                        try await unsync(1)
                         guard try !tempoButton("Sync", 1) else { throw BridgeIssue("SYNC stayed on.") }
                     }
                     try await restored()
                 } else {
-                    note("Tempo · SYNC release by nudge skipped: both songs share one BPM")
-                    evidence?.feature("sync", 1, "nudge release skipped")
+                    note("Tempo · follower offset check skipped because both songs share one BPM")
+                    evidence?.feature("sync", 1, "offset check skipped")
                 }
             } else {
                 note("Tempo · SYNC check skipped: SYNC is off for this session")

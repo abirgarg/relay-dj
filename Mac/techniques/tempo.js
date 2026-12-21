@@ -206,8 +206,8 @@
     }
 
     // Add to a move with play at 'at' and pause before the glide. The
-    // pre-roll is silent on the incoming side. SYNC gets its own beat
-    // before the readiness check so no asynchronous wait can delay play.
+    // pre-roll is silent on the incoming side. Reserve five beats between SYNC and
+    // readiness for a full AX redraw even at 250 BPM. No blocking at Play.
     // Without SYNC, tempo.match rides the live deck before the entry; pass
     // `change` (inBpm / liveBpm − 1, or syncPlan's rideBeats) to size it.
     // `glideBpm` (e.g. the next rampTarget) aims the exit glide at the plan.
@@ -219,8 +219,8 @@
             // enough beats for the actual gap before SYNC links the decks.
             const pb = Number.isFinite(change) ? rideBeats(change, 4) : 4;
             if (pb > 64) throw new RangeError("Tempo meeting too long");
-            steps.push(step(at - pb - 4, "prepare", "mix", "Meet the tempo", { beats: pb }),
-                       step(at - 2, "sync", "in", "Link beats", {}));
+            steps.push(step(at - pb - 8, "prepare", "mix", "Meet the tempo", { beats: pb }),
+                       step(at - 6, "sync", "in", "Link beats", {}));
         } else {
             if (matchBeats !== undefined && (!Number.isInteger(matchBeats) || matchBeats < 4 || matchBeats % 4))
                 throw new RangeError("Invalid match length");

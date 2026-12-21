@@ -4,7 +4,7 @@
 
 `DeckReading.bpm` is the analysed track tempo. `tempo` is the current playing tempo and can show the other deck's speed even on a paused follower. `pitch` is the Tempo slider fraction. A reading of −0.7% is −0.007. A nudge moves the slider by 0.001. If the live display disappears, Relay can derive playing BPM from analysed BPM and the slider.
 
-djay links both SYNC buttons. A follower can snap back to native BPM when switched off. The first tempo nudge releases that link in steps of 0.1%. Nudging either side during a linked blend risks breaking beat lock. Relay therefore brings the two speeds together in the lead-in, holds them through the blend, then eases the incoming deck home.
+djay links both SYNC buttons. A follower can snap back to native BPM when switched off. On djay 6.0.2 a nudge changes pitch by 0.1% and leaves the link on. Turning off the paused leader preserves the follower’s pitch. Nudging either side during a linked blend risks breaking beat lock. Relay therefore brings the two speeds together in the lead-in, holds them through the blend, then eases the incoming deck home.
 
 ## Song selection
 
@@ -20,14 +20,14 @@ Use `RelayTechniques.tempo` from JavaScriptCore or require `Mac/techniques/tempo
 const steps = RelayTechniques.tempo.overlap({ at: -64, beats: 80, sync: true });
 ```
 
-Merge these steps into a move that starts the incoming deck at −64 and pauses the outgoing deck by +16. The builder owns tempo only. It requires at least eight bars in whole bars, plus two bars of preparation. Set `sync` from the actual capability and user preference. Inherit the outgoing grid for moves containing `tempo.sync`.
+Merge these steps into a move that starts the incoming deck at −64 and pauses the outgoing deck by +16. The builder owns tempo only. It requires at least eight bars in whole bars, plus at least three bars of preparation for SYNC. Set `sync` from the actual capability and user preference. Inherit the outgoing grid for moves containing `tempo.sync`.
 
 | Step | Example beat | Action |
 |---|---:|---|
-| `tempo.prepare`, mix, `{beats:5}` | −72 | Check both locks and native BPM, then ease both lanes to a common speed. The incoming side must still be paused. A faster track can lift the outgoing tempo by up to 0.4% from neutral. |
-| `tempo.sync`, in | −66 | Verify both pitch targets before linking the incoming deck. The short silent lead-in leaves time for the AX display to update. Omitted if disabled. |
+| `tempo.prepare`, mix, `{beats:4}` | −76 | Check both locks and native BPM, then ease both lanes to a common speed. The incoming side must still be paused. A faster track can lift the outgoing tempo by up to 0.4% from neutral. |
+| `tempo.sync`, in | −70 | Verify both pitch targets before linking the incoming deck. Five beats before the check allow a full AX redraw. Omitted if disabled. |
 | `tempo.check`, mix, `{sync:1}` | −65 and −24 | Recheck the lane, Key Lock, both SYNC indicators and live BPM. With `sync:0`, check both manual slider targets and live BPM instead. |
-| `tempo.glide`, in, `{beats:64}` | +16 | Arm a return after the outgoing deck has paused. The first nudge releases SYNC. A linear lane finishes the return over at least the requested beats, with roughly one nudge per beat at most. |
+| `tempo.glide`, in, `{beats:64}` | +16 | Arm a return after the outgoing deck has paused. Relay first unlinks the paused leader. A linear lane finishes the return over at least the requested beats, with roughly one nudge per beat at most. |
 
 `glide({at:0, beats:64})` builds just the exit step. Use 8–256 beats in whole bars. `ramp({at:-32, deck:"in", to:-0.012, beats:16})` builds a standalone `tempo.ramp` and a `tempo.check` one beat after it finishes. Use a free, unlinked deck. Targets are pitch fractions in (−0.06, 0.06] rounded to 0.1%, with 4–256 beats in whole bars. Leave jog corrections clear of these lanes.
 
@@ -65,6 +65,6 @@ const steps = tempo.overlap({
 
 `lock({at})` emits `tempo.lock` for both decks. `unsync({at,deck})` emits `tempo.unsync` for a Relay-owned link with both decks paused. Never unlink to prepare jog or manual matching. Check `tempoAllowsJog(d)` immediately before using the tempo nudge fallback. Keep pitch corrections out of linked layers, ramps and pending glides.
 
-`tempo.glide` accepts an optional planned `bpm`. The target favors ±4% of native and limits a single ride to −1% or +4% of the current speed. Near a slider stop, the live speed limit takes precedence. Only the post-handoff glide can nudge a playing follower free once its partner is confirmed paused. Session setup can temporarily unlink existing SYNC only with both decks paused and a recorded SYNC baseline. Cleanup defers relinking while music plays.
+`tempo.glide` accepts an optional planned `bpm`. The target favors ±4% of native and limits a single ride to −1% or +4% of the current speed. Near a slider stop, the live speed limit takes precedence. Once its partner is paused and unlinked, the new live deck may glide with SYNC on. Relay releases its own link only within one 0.1% step of native tempo. A larger offset keeps the light on and lets the next incoming deck follow it. Native moves verify the active pair and do not repeat the paused setup. Session setup can temporarily unlink existing SYNC only with both decks paused and a recorded SYNC baseline. Cleanup defers relinking while music plays.
 
-The paused tempo check skips pre-existing SYNC links. It verifies Key Lock, ±0.5% rides, manual matching, link and release, a nudge release when the songs differ, glide and restoration. Each pitch tick rechecks both transports. Missing readback or a failed restore stops further checks. The Node suite also sweeps manual and linked plans, style ramps, hidden native changes and quantized glide limits. Actual AX timing and audio remain unverified.
+The paused tempo check skips pre-existing SYNC links. It verifies Key Lock, ±0.5% rides, manual matching, link and release, a paused leader release with preserved follower pitch when the songs differ, glide and restoration. Each pitch tick rechecks both transports. Missing readback or a failed restore stops further checks. The Node suite also sweeps manual and linked plans, style ramps, hidden native changes and quantized glide limits. Actual AX timing and audio remain unverified.

@@ -44,14 +44,15 @@ test("ranking favors a slow rise, with a smaller lift at either end", () => {
     assert.equal(live, 138);
 });
 
-test("pre-roll leaves a beat for SYNC readback, holds through the layer and glides at exit", () => {
+test("pre-roll leaves a full redraw for SYNC readback, holds through the layer and glides at exit", () => {
     const steps = tempo.overlap({ at: -64, beats: 80 });
     assert.deepEqual(steps.map(s => [s.beat, s.do]), [
-        [-72, "tempo.prepare"], [-66, "tempo.sync"], [-65, "tempo.check"],
+        [-76, "tempo.prepare"], [-70, "tempo.sync"], [-65, "tempo.check"],
         [-24, "tempo.check"], [16, "tempo.glide"]
     ]);
     assert.ok(steps[0].beat + steps[0].arg.beats < steps[1].beat);
     assert.equal(steps[1].deck, "in");
+    assert.ok((steps[2].beat - steps[1].beat) * 60 / 250 >= 1.1);
     assert.equal(steps[2].arg.sync, 1);
     assert.equal(steps[4].arg.beats, 64);
     const manual = tempo.overlap({ sync: false });

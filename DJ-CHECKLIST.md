@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 00:26 IST. Resumed after 06d1d9e.
+[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 00:33 IST. Return replay passed offline.
 
 ## App flow
 
@@ -27,7 +27,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B4 Beat grid and phrasing | Built | Observed-grid and quantize checks tested in simulation. Measure both live phases and actual drift. |
 | B5 Song maps and scrolling sections | Built, live retest required | FD0FF2FD failed its planned cue. Tests/cues.test.js now exercises the Swift scan and cue path. A fresh signed set must prove recovery. |
 | B6 Loops and rolls | Built | 837E06A7 exercised 4, 8 and 16 bar loops. Shortening, fills and release timing need live playback evidence. |
-| B7 Tempo | Failed during return, fix under review | Both B0B7B161 and 424142DF refused tempo preparation for 2 → 1. The pending fix releases the paused leader first. Test ordinary and native transitions in both directions. |
+| B7 Tempo | Offline replay passed, live pending | Tests/SyncReplay.swift exercises the production tempo code in both directions including slow SYNC, paused leader release and pitch restoration. Reproduce on the signed build with real djay. |
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
 | B9 Jog and pitch correction | Built | Reversible ±0.1% jog under proven drift only. Simulated timing and readbacks passed. Dedicated Pitch Bend and real response unverified. |
 | B10 Channel faders, gain and key | Built, key unavailable | 837E06A7 restored channel volumes and gain. No reversible key proof. |

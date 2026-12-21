@@ -501,7 +501,7 @@ extension Engine {
     /// Plays one planned transition from deck `out` to the other deck.
     func handoff(from out: Int, plan p: HandoffPlan, index: Int, cued: Bool = false) async throws {
         let into = 1 - out
-        glideDeck = nil
+        retireGlide()          // no stale glide marker or ramp may survive into this move
         refresh()
         let a = decks[out], b = decks[into]
         let bpm = a.tempo ?? a.bpm ?? 120
@@ -593,10 +593,8 @@ extension Engine {
         if timing.byGrid { note("Timed on the bar grid" + (timing.corrections > 0 ? " · refined \(timing.corrections)× by \(timing.movedMs) ms" : "")) }
         var done = mix; done.handoffs += 1; done.stepIndex = done.steps.count; mix = done
         say("\(p.name) done · deck \(into + 1) playing, deck \(out + 1) paused")
-        if options.sync, let pitch = djay.read(into).pitch, abs(pitch) >= 0.0005 {
-            glideDeck = into
-            note("Deck \(into + 1) glides back to its own tempo (\(String(format: "%+.1f", -pitch * 100)) %)")
-        }
+        // tidyTempo has already applied the move's requested destination.
+        // Re-arming here would start a second, unplanned ride to native BPM.
     }
 
 }
