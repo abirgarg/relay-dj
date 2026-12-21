@@ -27,6 +27,7 @@ private final class SimMixer: DeckOps {
     var tabPrepared: String?, tabOn = false
     var loops = [false, false], armed = [false, false]
     var synced = false, jogged = 0, pads = 0
+    var playAt: Double?, exitAt: Double?, filled = Set<Double>()
     var failures = [String]()
 
     init(from: Int) { self.from = from; live = [from] }
@@ -43,6 +44,7 @@ private final class SimMixer: DeckOps {
         expect(now >= xfBusy - 1e-9, "crossfader move before the previous one landed")
         expect(target <= 0.01 || live.contains(to), "crossfader opens toward a silent incoming")
         expect(target >= 0.99 || live.contains(from), "crossfader returns to a stopped outgoing")
+        if target == 1 { exitAt = now + beats }
         xfFrom = xf(now); xfTarget = target; xfStart = now; xfEnd = now + max(0, beats); xfBusy = xfEnd
     }
     var masked: Bool { xf(now) <= 0.005 && !live.contains(to) }
@@ -61,6 +63,7 @@ private final class SimMixer: DeckOps {
     func play(_ deck: Int) async throws {
         expect(deck == to && !live.contains(deck), "Play on the wrong deck")
         expect(xf(now) <= 0.005, "incoming started with the crossfader open")
+        playAt = now
         live.insert(deck)
     }
     func pause(_ deck: Int) async throws {
@@ -75,6 +78,7 @@ private final class SimMixer: DeckOps {
     func crossfade(_ position: Double, toward deck: Int) async throws { fail("legacy crossfader jump in a new move") }
     func transition(to deck: Int) async throws {
         expect(deck == to && !live.contains(deck) && xf(now) <= 0.005, "djay transition from a parked incoming")
+        playAt = now
         live.insert(deck)
         moveXF(to: 1, beats: 32)
     }
@@ -170,12 +174,23 @@ private final class SimMixer: DeckOps {
             expect(live.contains(d) && !loops[d], "hold a playing groove once")
             loops[d] = true
         case "loop.halve": expect(loops[d] && step.deck == "out", "halving outside a build")
-        case "loop.release": expect(loops[d] && live.contains(d), "release a playing loop"); loops[d] = false
+        case "loop.release":
+            expect(loops[d] && live.contains(d), "release a playing loop")
+            let exit = o["at"] ?? -1, length = o["beats"] ?? 0
+            expect(exit.truncatingRemainder(dividingBy: 32) == 0 && now == exit - min(4, length / 2), "incorrect loop release")
+            loops[d] = false
         case "loop.fill", "loop.roll", "pad.stab", "pad.juggle":
             expect(live.contains(d) && !loops[d], "fill on a stopped or looping deck")
             expect((o["beats"] ?? 1) <= 1, "fill longer than a beat")
+            if step.namespace == "pad" {
+                let juggle = step.action == "pad.juggle"
+                expect(now < 0 && o["size"] == (juggle ? 3 : 4) && o["beats"] == (juggle ? 1 : 0.75), "unsupported pad fill")
+            }
+            let end = now + (step.namespace == "pad" ? 1 : (o["beats"] ?? 1))
+            expect(end.truncatingRemainder(dividingBy: 32) == 0 && filled.insert(end).inserted, "stacked or off-phrase fill")
             pads += 1
-        case "pad.prepare": expect(d == to && masked, "pad cue on an audible deck")
+        case "pad.prepare":
+            expect(d == to && masked && !loops[d] && o["entry"] != nil && s["role"] == "drop", "unverified pad cue")
         case "tempo.prepare", "tempo.match": expect(!live.contains(to), "tempo meet after the incoming started")
         case "tempo.sync": expect(d == to && !live.contains(to), "SYNC on a playing incoming"); synced = true
         case "tempo.check", "tempo.lock": break
@@ -200,7 +215,10 @@ private final class SimMixer: DeckOps {
         }
     }
 
-    func finish() {
+    func finish(designedDrop: Bool) {
+        if let playAt, let exitAt {
+            expect(designedDrop ? (playAt == 0 && exitAt == 0) : exitAt - playAt >= 32, "unexpected short overlap")
+        } else { fail("missing transport or exit") }
         now = 1e6
         expect(live == [to], "only the incoming deck plays at the end")
         expect(xf(now) >= 0.995, "crossfader across at the end")
@@ -229,7 +247,7 @@ private enum StyleRunner {
 
     static func map(_ list: [(String, Int)]) -> [[String: Any]] { list.map { ["name": $0.0, "bars": $0.1] } }
 
-    static func run(_ rows: [[String: Any]], label: String) async throws -> Int {
+    static func run(_ rows: [[String: Any]], label: String, designedDrop: Bool = false) async throws -> Int {
         let steps = rows.compactMap(MoveStep.init)
         guard !steps.isEmpty, steps.count == rows.count else { throw SimFailure(description: "\(label): unparsable steps") }
         let ordered = steps.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }.map(\.element)
@@ -240,7 +258,7 @@ private enum StyleRunner {
                 mixer.now = step.beat
                 try await runner.perform(step, index: index, holdLimit: 0.4)
             }
-            mixer.finish()
+            mixer.finish(designedDrop: designedDrop)
             if !mixer.failures.isEmpty {
                 throw SimFailure(description: "\(label) deck \(from + 1)→\(2 - from): " + mixer.failures.prefix(4).joined(separator: "; "))
             }
@@ -287,13 +305,13 @@ private enum StyleRunner {
                         if capsName == "full" || capsName == "manual tempo" { throw SimFailure(description: "\(style)/\(id) has no plan with \(capsName) controls") }
                         continue
                     }
-                    total += try await run(rows, label: "\(style)/\(id) (\(capsName))")
+                    total += try await run(rows, label: "\(style)/\(id) (\(capsName))", designedDrop: plan["designedDrop"] as? Bool == true)
                     moves += 1
                 }
                 print("Offline \(style) · \(id) · both directions passed")
             }
         }
-        for id in ["blend", "longBlend", "emergency", "native"] {
+        for id in ["blend", "longBlend", "emergency", "quickTrade", "native"] {
             for caps in [full, bare.merging(["native": true]) { _, b in b }] {
                 let raw = js.objectForKeyedSubscript("moveSteps")!.call(withArguments: [id, caps, ["bpm": 128, "nextBpm": 129, "style": "mainstage"]])
                 guard js.exception == nil, let plan = raw?.toDictionary() as? [String: Any], let rows = plan["steps"] as? [[String: Any]] else {
@@ -303,6 +321,21 @@ private enum StyleRunner {
                 moves += 1
             }
             print("Offline fixed · \(id) · both directions passed")
+        }
+        // Exercise real fallback selection in addition to forced recipes.
+        for style in styles.keys.sorted() {
+            var recent = [String]()
+            for left in [32, 24, 16, 4, 4] {
+                let input: [String: Any] = ["style": style, "caps": full, "recent": recent,
+                    "bpm": 128, "nextBpm": 129, "barsLeft": left, "room": 120, "incomingRoom": 120]
+                let raw = js.objectForKeyedSubscript("chooseMove")!.call(withArguments: [input])
+                guard js.exception == nil, let p = raw?.toDictionary() as? [String: Any],
+                      let id = p["id"] as? String, id != recent.last, p["designedDrop"] as? Bool == false,
+                      let rows = p["steps"] as? [[String: Any]] else { throw SimFailure(description: "fallback \(style) failed") }
+                recent.append(id)
+                total += try await run(rows, label: "fallback \(style)/\(id)")
+                moves += 1
+            }
         }
         print("Style runner: \(moves) plans, \(total) steps, both directions, no failures")
     }

@@ -169,7 +169,7 @@ function runSet(style, minutes = 30, seed = 1) {
 }
 
 test("Variety: no move twice in a row and at least four distinct moves per 30 minutes", () => {
-    for (const style of ["mainstage", "techno", "hypnotic", "festival", "auto"]) {
+    for (const style of ["mainstage", "techno", "hypnotic", "festival", "auto", "edit", "latin", "cut"]) {
         for (const seed of [1, 7, 42]) {
             const { ids } = runSet(style, 30, seed);
             for (let k = 1; k < ids.length; k++) a.notEqual(ids[k], ids[k - 1], style + " " + ids.join(","));
@@ -186,5 +186,36 @@ test("The energy arc rises through the set", () => {
         a.ok(avg(intensity.slice(-third)) >= avg(intensity.slice(0, third)) - 1e-9,
             style + " " + intensity.map(x => x.toFixed(2)).join(","));
         a.ok(P.intensityTarget(style, 1) > P.intensityTarget(style, 0), style);
+    }
+});
+
+test("four styles use different rhythms with the controls available on a dry mixer", () => {
+    const dry = { songFXEcho: false, songFXReverb: false, songFXGate: false, echo: false, gate: false, flanger: false };
+    const edit = plan("edit", "groove", { only: "callResponse", caps: dry });
+    a.ok(has(edit, "xf.stab").some(s => s.arg.beats === 2));
+    a.ok(has(edit, "pad.juggle").some(s => s.arg.size === 3 && s.beat === -1));
+    const latin = plan("latin", "groove", { only: "percussionTrade", caps: dry });
+    a.deepEqual(has(latin, "eq.trade").map(s => [s.arg.bands, s.beat]), [["high", -24], ["mid", -8]]);
+    a.ok(has(latin, "knob.breathe").some(s => s.arg.every === 4));
+    const hypnotic = plan("hypnotic", "long", { only: "pulseLayer", caps: dry });
+    a.ok(has(hypnotic, "knob.breathe", "in").some(s => s.arg.every === 16));
+    a.equal(has(hypnotic, "eq.swap")[0].arg.beats, 4);
+    const techno = plan("techno", "groove", { only: "pressureSwap", caps: dry });
+    a.ok(has(techno, "xf.stab").some(s => s.arg.beats === 4));
+    a.equal(has(techno, "eq.swap")[0].arg.beats, 1);
+});
+
+test("dry, unmapped sets rotate at least four distinct arrangements in each Relay style", () => {
+    for (const style of Object.keys(P.STYLES).filter(id => id !== "native")) {
+        const recent = [], patterns = new Set();
+        for (let i = 0; i < 12; ++i) {
+            const p = P.chooseMove({ style, caps: { step: true, quantize: true, eq: true, filter: true, rolls: true, sync: true },
+                room: 240, bpm: 128, nextBpm: 129, progress: i / 11, recent });
+            a.notEqual(p.id, recent.at(-1));
+            a.equal(p.designedDrop, false);
+            recent.push(p.id);
+            patterns.add(JSON.stringify(p.steps.filter(s => !s.do.startsWith("tempo."))));
+        }
+        a.ok(patterns.size >= 4, style + " " + recent.join(","));
     }
 });

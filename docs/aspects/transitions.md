@@ -96,7 +96,7 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
   - +8: o high-pass.
   - +22: echo on (Song FX tab) or +23 (deck echo).
   - +24 → +32: crossfader out.
-  - Without a free echo, a pad stab on +31 instead.
+  - Without a free echo, a single loop fill at +31 when rolls and Beat quantization are verified. The pad handler only accepts negative beats.
 - **You hear:** after the swap the old track is thrown into an echo as it leaves.
 
 ### Hypnotic weave (`hypnoticWeave`)
@@ -171,6 +171,18 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
   - 0: bass swap and a crossfader cut.
 - **You hear:** an eight-bar tease and a clean cut on the phrase line.
 
+### Call and response (`callResponse`)
+
+Live edits teases the incoming hook over eight or sixteen bars. Trade mids from −24 to −20. From a settled centre, isolate the outgoing groove in eighth notes from −12 to −10 only at a supported tempo. A short filter rise ends at −4. One optional quarter-beat pad roll on the outgoing deck at −1 answers the hook before the bass swap. Exit over +4 to +32.
+
+### Percussion trade (`percussionTrade`)
+
+Latin groove uses an incoming share of 44%, trades hats over −24 to −20, then trades mids at −8. The bass rolls across over two beats. Two one-bar filter swells keep percussion moving before a high-pass exit. Hard techno can select this between the faster pressure swaps.
+
+### Pulsing layer (`pulseLayer`)
+
+Hypnotic opens the fader over 24 beats. Two four-bar low-pass swells accompany the mid exchange. Highs follow at −16, the bass glides across over four beats and the outgoing thins over six bars before the exit.
+
 ### Fixed moves
 - **`blend`**: the layered blend with a 16-bar lead. It is used by the live handoff check.
 - **`longBlend`**: the 32-bar weave.
@@ -179,6 +191,7 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
   - Play on 0;
   - the bass changes hands over 2 beats at +16;
   - the crossfader moves from +20 to +32, where the outgoing pauses.
+- **`quickTrade`** shares the emergency setup and pause times. It brings percussion to centre in four beats, trades mids at +8 and exits with an accelerating eight-beat ride. It follows an emergency if another short runway leaves no longer move available.
 - **`native`**: djay's own transition.
 
 ## Styles
@@ -186,13 +199,13 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
 | id | Name | Moves (weight) | Leads | Pace (s/song) |
 |---|---|---|---|---|
 | `mainstage` (default) | Mainstage techno | dropSwap, doubleDrop, switchUp, tensionSwitch, layerBlend, filterBlend, rollingSwap, echoBlend, breathingBlend | 16, 8, 32 | 75–150 |
-| `techno` | Hard techno | rollingSwap, pressureSwap, drumLayer, echoBlend, tensionSwitch, switchUp | 16, 32, 8 | 60–120 |
-| `hypnotic` | Hypnotic | hypnoticWeave, breathingBlend, filterBlend, layerBlend | 32, 64, 16 | 150–330 |
-| `festival` | Festival | dropSwap, doubleDrop, switchUp, tensionSwitch, echoBlend, layerBlend, filterBlend | 8, 16 | 55–110 |
+| `techno` | Hard techno | rollingSwap, pressureSwap, percussionTrade, drumLayer, echoBlend, tensionSwitch, switchUp | 16, 32, 8 | 60–120 |
+| `hypnotic` | Hypnotic | hypnoticWeave, pulseLayer, breathingBlend, filterBlend, layerBlend | 32, 64, 16 | 150–330 |
+| `festival` | Festival | dropSwap, doubleDrop, switchUp, tensionSwitch, echoBlend, layerBlend, filterBlend, phraseCut | 8, 16 | 55–110 |
 | `auto` | Auto | all library moves | 16, 8, 32 | 70–170 |
-| `edit` | Live edits | switchUp, echoBlend, phraseCut, dropSwap, tensionSwitch | 8, 16 | 45–90 |
-| `latin` | Latin groove | layerBlend, drumLayer, filterBlend, echoBlend, dropSwap | 8, 16 | 75–145 |
-| `cut` | Cuts | phraseCut, switchUp, echoBlend | 8 | 45–270 |
+| `edit` | Live edits | callResponse, switchUp, echoBlend, phraseCut, layerBlend, dropSwap, tensionSwitch | 8, 16 | 45–90 |
+| `latin` | Latin groove | percussionTrade, layerBlend, drumLayer, filterBlend, echoBlend, dropSwap | 8, 16 | 75–145 |
+| `cut` | Cuts | phraseCut, switchUp, callResponse, echoBlend, layerBlend | 8 | 45–270 |
 | `native` | djay transitions | djay's own | n/a | 45–270 |
 
 `planHandoff` scores each phrase-aligned pair from `phrase.candidates` (per lead, plus the drop-cut and intro-loop variants) for every style move that fits the section context. The score combines:
@@ -201,7 +214,13 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
 - variety: a move never repeats back to back, and recent use costs;
 - key compatibility for long layers, vocal clashes and the energy direction.
 
-The best candidate that passes `validateMove` wins. Without a structure, `chooseMove` picks the style's fallback layer that fits the room left, never the previous move. A refused tempo throws in Swift and the live deck keeps playing.
+The best candidate that passes `validateMove` wins. The previous three moves carry a recency penalty and each use in the last eight adds a smaller penalty. The same history and rising intensity target inform unmapped choices. Without a structure, `chooseMove` picks the style's fallback layer that fits the room left, never the previous move. A refused tempo throws in Swift and the live deck keeps playing.
+
+## Fallback checks
+
+`chooseMove` uses `room` in seconds, optional `incomingRoom` in seconds and `barsLeft` to the key moment. It reserves one bar before the earliest step, then the rounded tail, two bars and three seconds on the outgoing side. Incoming playback must cover the lead, tail and two more bars. Without a boundary reading the planner estimates the earliest feasible timing. The engine must check the actual phrase after cueing.
+
+Both short blends omit the mixer curve change. Their earliest step is −8 and the outgoing pause is +32. With manual tempo, a pitch ride longer than four beats cannot settle before the readiness check and requires a longer plan. Passing `recent` to `moveSteps("emergency", caps, context)` lets it select the alternate arrangement. A refusal returns `id: "refused"`, a reason and an empty step list. Only mapped plans may request a drop.
 
 ## One tempo lane
 
@@ -233,6 +252,8 @@ It returns `[{rule, beat, message}]`. The rules are:
 | `caps` | Each step needs its verified capability flag |
 
 Relay 0.6's loop build (4 → 2 → 1 → ½ then a slam) and roll cut (½, ¼, ⅛ rolls) fail `loop` and `overlap`. Every old move except djay's native transition fails.
+
+The validator replays the full crossfader path with the live easing functions, including both halves of each stab. Deck Gate and Song FX Gate require at least 40% incoming throughout activation. Song FX must match a complete builder envelope, including a dry return and restore. The drop exception needs an outgoing build or peak and an incoming labelled Drop at the actual cue on beat zero. A flag alone cannot exempt a short overlap. Incoming bass, EQ trades, channel opening, tempo preparation and glide are checked as pairs. The incoming position after a loop must subtract exactly the repeated passes.
 
 ## Capabilities
 

@@ -146,3 +146,21 @@ test("every move runs in both deck directions through the same relative steps", 
     // Steps name decks as out/in/mix only; the runner maps them to deck 1 or 2.
     for (const id of LIBRARY) for (const s of force(id).steps) a.ok(["out", "in", "mix"].includes(s.deck), id);
 });
+
+test("a dry echo exit uses a supported positive-beat loop fill, never a late pad", () => {
+    const caps = { ...FULL, fx: false };
+    const p = force("echoBlend", caps);
+    a.ok(p.steps.some(s => s.do === "loop.fill" && s.beat === 31));
+    a.ok(p.steps.every(s => !/^fx(tab)?\.|^pad\./.test(s.do)));
+    a.deepEqual(P.validateMove(p, ctx(caps)), []);
+});
+
+test("paired controls need their preparation, arrival and return steps", () => {
+    const p = force("layerBlend");
+    for (const action of ["tempo.prepare", "tempo.sync", "tempo.glide", "eq.swap", "eq.trade", "fader.restore", "knob.filter"]) {
+        const steps = p.steps.filter(s => s.do !== action);
+        a.ok(steps.length < p.steps.length, action);
+        a.ok(P.validateMove({ ...p, steps }, ctx()).length, action);
+    }
+    a.ok(P.validateMove({ ...p, keyOffset: p.keyOffset + 8 }, ctx()).some(v => v.rule === "loop"));
+});

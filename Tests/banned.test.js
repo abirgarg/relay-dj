@@ -73,7 +73,14 @@ test("banned 3: an overlap under eight bars without a planned drop cut", () => {
     a.ok(rules(short, { lead: 4 }).includes("overlap"));
     const cut = [{ beat: 0, do: "play", deck: "in", lead: 0.3 }, { beat: 0, do: "xf.slam", deck: "mix", arg: { to: 1 } }, { beat: 1, do: "pause", deck: "out" }];
     a.ok(rules(cut, { lead: 0 }).includes("overlap"), "a slam into a song that isn't on its drop");
-    a.deepEqual(rules(cut, { lead: 0, designedDrop: true }), [], "the planned drop cut is the one exception");
+    const plan = { lead: 0, designedDrop: true, boundary: 0, entry: 0, keyOffset: 0, landing: 0 };
+    const context = { out: { map: [{ name: "Build", bars: 16 }, { name: "Groove", bars: 8 }] },
+        in: { map: [{ name: "Drop", bars: 16 }] } };
+    a.deepEqual(rules(cut, plan, context), [], "a mapped drop cut is the exception");
+    a.ok(rules(cut, plan).includes("overlap"), "a flag alone proves no drop");
+    for (const change of [{ entry: null }, { boundary: null }, { landing: 1 }, { keyOffset: 8 }])
+        a.ok(rules(cut, { ...plan, ...change }, context).includes("overlap"));
+    a.ok(rules(cut, plan, { ...context, in: { map: [{ name: "Hook", bars: 16 }] } }).includes("overlap"));
 });
 
 test("banned 4: an un-eased full EQ kill on an audible layer", () => {
@@ -152,7 +159,7 @@ test("property: every planned move in every style passes every rule and validato
                 in: { map: inMap, bpm: inBpm, nativeBpm: inBpm, key: pick(["8A", "9A", "3B", ""]), energy: rnd() },
                 window: { min: 4, max: 4 + rnd() * 120, target: 8 + rnd() * 80 } };
             const p = P.planHandoff(s);
-            const ctx = { caps, out: { map: outMap, bpm, nativeBpm: bpm, originBar: 0 }, in: { map: inMap, bpm: inBpm, nativeBpm: inBpm } };
+            const ctx = { caps, out: { map: outMap, bpm, nativeBpm: bpm, complete: s.out.complete, originBar: 0 }, in: { map: inMap, bpm: inBpm, nativeBpm: inBpm } };
             if (p) {
                 planned++;
                 seen.add(style + ":" + p.id);
@@ -172,8 +179,15 @@ test("property: every planned move in every style passes every rule and validato
                 if (!p.designedDrop) a.ok(p.lead >= 8, "eight bars or more");
             } else if (style !== "native") {
                 const f = P.chooseMove({ ...s, bpm, nextBpm: inBpm, nativeBpm: bpm, nextNativeBpm: inBpm, key: s.out.key, nextKey: s.in.key, room: 60 + rnd() * 300 });
-                if (f.id === "refused") { refused++; a.ok(!inLane, "refused only outside the lane"); continue; }
+                if (f.id === "refused") {
+                    refused++;
+                    a.deepEqual(f.steps, []);
+                    a.ok(!inLane || !caps.quantize || !caps.step || f.reason === "runway", f.reason);
+                    continue;
+                }
                 fallbacks++;
+                a.notEqual(f.id, recent.at(-1));
+                a.equal(f.designedDrop, false);
                 a.ok(inLane, `fallback ${f.id} outside the lane`);
                 a.deepEqual(P.validateMove({ steps: f.steps, lead: f.lead }, { caps, out: { bpm, nativeBpm: bpm }, in: { bpm: inBpm, nativeBpm: inBpm } }), [], `fallback ${style} ${f.id}`);
             }
@@ -183,4 +197,48 @@ test("property: every planned move in every style passes every rule and validato
     a.ok(refused > 20 && fallbacks > 100, `fallbacks ${fallbacks}, refused ${refused}`);
     for (const id of ["layerBlend", "dropSwap", "switchUp", "rollingSwap", "hypnoticWeave", "echoBlend", "phraseCut"])
         a.ok([...seen].some(x => x.endsWith(":" + id)), id + " exercised");
+});
+
+test("historical fader curves and isolation strokes govern gate coverage", () => {
+    const sim = P.simulateMix(base());
+    a.equal(sim.positionAt(-36), 0);
+    a.equal(sim.positionAt(-30), 0.078125);
+    a.equal(sim.positionAt(-24), 0.5);
+    a.equal(sim.positionAt(24), 0.75);
+    a.equal(sim.positionAt(32), 1);
+    const caps = { eq: true, step: true, gate: true, songFXGate: true };
+    for (const [rule, gate] of [
+        ["fx", T.knobs.gateBuild({ at: 0, beats: 8, caps })],
+        ["songfx", T.songfx.gateChop({ at: 0, caps })]
+    ]) {
+        const check = steps => P.validateMove({ steps, lead: 8 }, { caps });
+        a.deepEqual(check(base().concat(gate)), []);
+        const early = gate.map(s => ({ ...s, beat: s.beat - 26 }));
+        a.ok(check(base().concat(early)).some(x => x.rule === rule), "gate during entry");
+        const stab = T.crossfader.stabs({ at: -3, every: 0.5, beats: 1, gate: "in", bpm: 128 });
+        a.ok(check(base().concat(gate, stab)).some(x => x.rule === rule), "isolation inside gate");
+        for (let i = 0; i < gate.length; ++i) {
+            const missing = gate.filter((_, j) => j !== i);
+            a.ok(check(base().concat(missing)).some(x => x.rule === rule), "missing " + gate[i].do);
+            a.ok(check(base().concat(gate, gate[i])).some(x => x.rule === rule), "duplicate " + gate[i].do);
+        }
+    }
+});
+
+test("one safe exit, matched controls and no late or duplicate pad fills", () => {
+    const check = steps => P.validateMove({ steps, lead: 8 }, { caps: { step: true, eq: true, volume: true, rolls: true, quantize: true } });
+    for (const action of ["play", "pause", "xf.ramp", "eq.ramp", "eq.swap"]) {
+        a.ok(check(base().filter(x => x.do !== action)).length, "missing " + action);
+        a.ok(check(base().concat(base().find(x => x.do === action))).length, "duplicate " + action);
+    }
+    const pad = T.pads.stab({ at: -1 })[0];
+    for (const extra of [[pad, pad], [{ ...pad, beat: 31 }], [{ ...pad, arg: { size: 3, beats: 0.75 } }],
+        [pad, ...T.loops.phraseFill({ end: 0 })], [{ beat: -40, do: "pad.prepare", deck: "in", arg: { role: "drop", entry: 1 } }]])
+        a.ok(check(base().concat(extra)).some(x => x.rule === "pads"));
+    const orphan = T.faders.ramp({ at: -40, lane: "volume", to: 0.7 });
+    a.ok(check(base().concat(orphan)).some(x => x.rule === "faders"));
+    const mute = { beat: -40, do: "lane.ramp", deck: "in", arg: { lane: "volume", to: 0, beats: 4 } };
+    a.ok(check(base().concat(mute)).some(x => x.rule === "faders"));
+    const fake = { beat: 0, do: "transition", deck: "mix" };
+    a.ok(check(base().concat(fake)).some(x => x.rule === "transport"));
 });

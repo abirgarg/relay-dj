@@ -168,7 +168,14 @@ test("fallback moves only use controls verified in this session", () => {
 
 test("every library move starts the incoming deck once and pauses the outgoing deck after it", () => {
     for (const id of Object.keys(P.MOVES)) {
-        const { steps } = P.moveSteps(id, caps, { bpm: 128, nextBpm: 128, style: "mainstage" });
+        const result = P.moveSteps(id, caps, { bpm: 128, nextBpm: 128, style: "mainstage" });
+        const { steps } = result;
+        if (P.MOVES[id].landingDrop || P.MOVES[id].dropCut) {
+            a.equal(result.reason, "structure");
+            a.deepEqual(steps, []);
+            continue;
+        }
+        a.deepEqual(P.validateMove(result, { caps }), [], id);
         const starts = steps.filter(s => ["play", "cutTo", "transition"].includes(s.do));
         a.equal(starts.length, 1, id);
         const pause = steps.find(s => s.do === "pause");
@@ -357,4 +364,46 @@ test("auditions refuse half time and slower songs in every style", () => {
     a.ok(P.auditionReason("techno", 140, 145.9, "8A", "8A"), "hard techno takes at most 4 % up");
     a.ok(P.auditionReason("hypnotic", 124, 125, "8A", "2B"), "hypnotic wants keys that layer");
     a.equal(P.auditionReason("festival", 128, 128, "8A", "2B"), "");
+});
+
+test("short runway plans keep the exact two-bar setup budget and alternate arrangements", () => {
+    for (const sync of [true, false]) for (const eq of [true, false]) {
+        const verified = { ...caps, sync, eq, xfCurve: true };
+        const context = { bpm: 128, nextBpm: 129, style: "mainstage", barsLeft: 3, room: 31, incomingRoom: 22 };
+        const first = P.chooseMove({ ...context, caps: verified });
+        const next = P.chooseMove({ ...context, caps: verified, recent: [first.id] });
+        a.equal(first.id, "emergency");
+        a.equal(next.id, "quickTrade");
+        a.notDeepEqual(next.steps, first.steps);
+        a.deepEqual(P.moveSteps("emergency", verified, { ...context, recent: [first.id] }).steps, next.steps);
+        for (const p of [first, next]) {
+            a.ok(p.steps[0].beat >= -8 && p.steps.at(-1).beat <= 32);
+            a.equal(p.designedDrop, false);
+            a.deepEqual(P.validateMove(p, { caps: verified }), []);
+        }
+    }
+});
+
+test("fallback refuses impossible runway, unsafe tempo and unavailable controls", () => {
+    for (const override of [{ room: 10 }, { barsLeft: 2.99 }, { barsLeft: 40, room: 60 }, { incomingRoom: 12 },
+        { nativeBpm: 63 }, { nextNativeBpm: 63 }, { caps: { ...caps, step: false } }, { caps: { ...caps, quantize: false } },
+        { caps: { ...caps, sync: false }, barsLeft: 4, nextBpm: 130 }]) {
+        const p = move(override);
+        a.equal(p.id, "refused", JSON.stringify(override));
+        a.deepEqual(p.steps, []);
+    }
+    for (const id of ["emergency", "native", "blend", "unknown"]) {
+        a.equal(P.moveSteps(id, caps, { bpm: 126, nextBpm: 63 }).id, "refused");
+    }
+});
+
+test("fallback checks the actual prep and pause against both clocks", () => {
+    for (const style of Object.keys(P.STYLES)) for (const barsLeft of [3, 11, 12, 17, 24, 40, 96]) {
+        const p = move({ style, barsLeft, room: 90, incomingRoom: 67 });
+        if (p.id === "refused") { a.equal(p.reason, "runway"); continue; }
+        a.ok(barsLeft >= 1 - p.steps[0].beat / 4);
+        a.ok((barsLeft + p.tail + 2) * 240 / 126 + 3 <= 90);
+        a.ok((p.lead + p.tail + 2) * 240 / 126 < 67);
+        a.equal(p.designedDrop, false);
+    }
 });
