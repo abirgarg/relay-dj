@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:32 IST. Integrated part 8 · tempo and sync controls.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:32 IST. Integrated part 9 · temporary pad safety and cue fallbacks.
 
 ## App flow
 
@@ -28,7 +28,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B5 Song maps and scrolling sections | Built | Section map budget and cache tested offline. Verify actual seek latency and board refresh. |
 | B6 Loops and rolls | Built | Loop extension, one-beat shortening floor and short fills. Need real timing and restoration evidence. |
 | B7 Tempo | Built | Native and audible tempo checks with paused SYNC guards. Pending live readback. |
-| B8 Temporary hot cues | Unavailable on measured layout | Individual delete and occupancy unconfirmed. Verified fallback logic offline. Actual jumps and short rolls need live confirmation. |
+| B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
 | B9 Jog and pitch correction | Pending | Require drift evidence |
 | B10 Channel faders, gain and key | Pending | Measure and restore controls |
 | B11 Song FX tab, part 14 | Built in isolation | Paused discovery and verified restoration for Gate, Echo and Reverb. Slots need explicit free labels and assignment checks. No current live evidence. |

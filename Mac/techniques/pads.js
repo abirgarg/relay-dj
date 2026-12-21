@@ -1,10 +1,38 @@
 "use strict";
-// Trigger pads: temporary hot cues, cue drops, stabs and juggles.
-// Pure functions only: nothing here touches djay.
-// Steps follow docs/aspects/CONTRACT.md: {beat, do: "pad.<action>", deck, arg, label?, lead?}.
+// An entry is a zero-based section index in the incoming song map. The
+// planner supplies the section and the exit. Pads never choose a slot.
 (function (root) {
     const T = root.RelayTechniques || (root.RelayTechniques = {});
-    const api = {};
+    const roles = ["drop", "build", "hook"];
+
+    function prepare({ at = -8, entry, role = "drop" } = {}) {
+        if (!Number.isSafeInteger(at) || at % 4 || at < -4096 || at > -4 || !roles.includes(role)) return [];
+        if (entry !== undefined && (!Number.isSafeInteger(entry) || entry < 0 || entry > 4096)) return [];
+        const arg = entry === undefined ? { role } : { role, entry };
+        return [{ beat: at, do: "pad.prepare", deck: "in", arg, label: "Cue " + role }];
+    }
+
+    // Resolve the pad while masked. The normal play step keeps start
+    // confirmation in the move runner and leaves the slam free on beat 0.
+    function cueDrop({ at = 0, entry, quantize = true } = {}) {
+        if (quantize !== true || !Number.isSafeInteger(at) || at % 32 || at > 0) return [];
+        const ready = prepare({ at: at - 8, entry });
+        if (!ready.length) return [];
+        ready[0].arg.required = 1;
+        return ready.concat({ beat: at, do: "play", deck: "in", lead: 0.3, label: "Cue drop" });
+    }
+
+    // One momentary roll, released before the next action. The playhead
+    // continues through it. No loop-length changes or transport toggles.
+    function fill(kind, { at = -1, deck = "out", rolls = true } = {}) {
+        if (rolls !== true || !["in", "out"].includes(deck) || !Number.isSafeInteger(at) ||
+            at < -4096 || at >= 0 || (at + 1) % 32) return [];
+        const juggle = kind === "juggle";
+        return [{ beat: at, do: "pad." + kind, deck, lead: 0.12,
+            arg: { size: juggle ? 3 : 4, beats: juggle ? 1 : 0.75 },
+            label: juggle ? "Pad juggle" : "Pad stab" }];
+    }
+    const api = { prepare, cueDrop, stab: o => fill("stab", o), juggle: o => fill("juggle", o) };
     T.pads = api;
     if (typeof module !== "undefined") module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
