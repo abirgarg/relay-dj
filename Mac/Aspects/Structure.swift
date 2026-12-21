@@ -418,8 +418,12 @@ extension Engine {
             guard let track, phraseReady(deck), r.mappedSection != nil else {
                 throw BridgeIssue("The Trim on deck \(deck + 1) has no verified phrase jump.")
             }
+            // A Trim can be a long beatless lead-in (10 bars seen live), so the
+            // first phrase may start well after 6 s. jumpSection already checked
+            // that the jump covered the Trim's own length.
+            let trimSeconds = Double(r.mappedSection?.bars ?? 0) * 240 / max(60, r.bpm ?? 120)
             guard let after = try await jumpSection(deck, from: r.remaining, expected: r),
-                  let first = after.mappedSection, (after.elapsed ?? .infinity) <= 6,
+                  let first = after.mappedSection, (after.elapsed ?? .infinity) <= max(6, trimSeconds + 2),
                   SectionRole(first.name) != .trim else {
                 try await rewindSections(deck, track: track)
                 throw BridgeIssue("Could not confirm the first playable phrase on deck \(deck + 1).")
