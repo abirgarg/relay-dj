@@ -30,8 +30,7 @@ extension Engine {
         case .tempo(let d): try link.press(.tempo(d, up: up))
         case .eq(let d, let b): try djay.step(djay.deckName(["Low EQ", "Mid EQ", "High EQ"][Band.allCases.firstIndex(of: b)!], d), up: up)
         case .filter(let d): filterTouched.insert(d); try djay.step(djay.deckName("Filter", d), up: up)
-        case .volume(let d): try djay.step(djay.deckName("Line volume", d), up: up)
-        case .gain(let d): try djay.step(djay.deckName("Gain", d), up: up)
+        case .volume, .gain: try sendFaderStep(lane, up: up)
         }
     }
     private func minGap(_ lane: Lane) -> Double {
@@ -160,7 +159,7 @@ extension Engine {
             try await performCrossfader(xf, ctx)
         case .filter: return try await performFilterLane(step, ctx)
         case .volume, .gain:
-            throw BridgeIssue("Use the owned filter, gain or channel fader step.")
+            try await performFaders(step, ctx)
         }
         if (step.options["wait"] ?? 0) > 0 { try await settle(lane, timeout: beats * ctx.beat + 4) }
     }

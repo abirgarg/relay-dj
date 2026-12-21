@@ -26,6 +26,7 @@ extension Engine {
         available["xfCurve"] = caps["xfCurve"] != false && readXFCurve() != nil
         available["phraseJump"] = (0...1).allSatisfy { jumpSize($0)?.lowercased() == "phrase" }
         for (name, enabled) in knobCapabilities(out) { available[name] = enabled }
+        for (name, enabled) in faderCapabilities(out) { available[name] = enabled }
         // Avoid undoing a user's existing kill, loop, filter or FX setting
         // when the move restores the controls it touched.
         if !options.eq || caps["eqSweep"] == false || decks.contains(where: { $0.eq.contains(where: { ($0 ?? 0) <= 0.01 }) }) { available["eq"] = false }
@@ -379,6 +380,7 @@ extension Engine {
         movesState = MovesState(out: out)
         let timing = try await runMove(p, from: out, spb: spb)
         try await finishEQMoves()
+        try await finishFaderMoves()
         try await verifyArrival(into)
         for band in Band.allCases where originalEQ[into][Band.allCases.firstIndex(of: band)!] != nil { try await eq(into, band, false) }
         if filterTouched.contains(into) { try await filterReset(into) }
@@ -397,6 +399,7 @@ extension Engine {
         if movesState.outgoingPauseSeconds == nil { movesState.outgoingPauseSeconds = seconds(since: started) }
         flowState.live = into
         await tidy(out)
+        try requireFadersRestored(out)
         _ = try await confirmMotion(live: into)
         guard let start = movesState.incomingStartSeconds, let stop = movesState.outgoingPauseSeconds,
               let djay, djay.toggleState("Play / Pause", out) == false,
