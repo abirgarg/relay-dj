@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:32 IST. Integrated part 7 · loops and short rolls.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:32 IST. Integrated part 8 · tempo and sync controls.
 
 ## App flow
 
@@ -27,7 +27,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B4 Beat grid and phrasing | Built | Observed-grid and quantize checks tested in simulation. Measure both live phases and actual drift. |
 | B5 Song maps and scrolling sections | Built | Section map budget and cache tested offline. Verify actual seek latency and board refresh. |
 | B6 Loops and rolls | Built | Loop extension, one-beat shortening floor and short fills. Need real timing and restoration evidence. |
-| B7 Tempo | Built in isolation | Both native and audible lanes, reversible Key Lock and guarded SYNC preparation. Test on hardware. |
+| B7 Tempo | Built | Native and audible tempo checks with paused SYNC guards. Pending live readback. |
 | B8 Temporary hot cues | Unavailable on measured layout | Individual delete and occupancy unconfirmed. Verified fallback logic offline. Actual jumps and short rolls need live confirmation. |
 | B9 Jog and pitch correction | Pending | Require drift evidence |
 | B10 Channel faders, gain and key | Pending | Measure and restore controls |

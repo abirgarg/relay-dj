@@ -74,3 +74,71 @@ test("standalone ramps pair each nonblocking move with a later readback", () => 
     assert.throws(() => tempo.glide({ beats: 0 }));
     assert.throws(() => tempo.glide({ beats: NaN }));
 });
+
+test("style targets climb smoothly, hold after 85%, and never drop a fast opener", () => {
+    for (const [style, lane] of Object.entries(tempo.LANES)) {
+        const targets = Array.from({ length: 101 }, (_, i) => tempo.rampTarget(i / 100, undefined, undefined, style));
+        assert.equal(targets[0], lane.start);
+        assert.ok(targets.every((n, i) => !i || (n >= targets[i - 1] && n - targets[i - 1] < 0.5)));
+        assert.ok(targets.slice(85).every(n => n === lane.peak));
+        assert.equal(tempo.rampTarget(1, 150, 135, style), 150);
+        assert.equal(tempo.pickOpener([null, lane.start + 1, lane.start - 1], style), 2);
+    }
+    assert.equal(tempo.styleLane("techno").id, "hardtechno");
+    assert.equal(tempo.nextScore("festival", null, 130), 0);
+    assert.ok(tempo.nextScore("festival", 126, 127, {progress: 0.4}) > tempo.nextScore("festival", 126, 125, {progress: 0.4}));
+});
+
+test("matched displays cannot hide native jumps, audible jumps or unknown readings", () => {
+    for (const [a, b, live, incoming] of [[140,70,140,140], [75,150,75,75], [100,94,95,95],
+        [100,106.1,105,105], [100,100,100,94], [100,100,100,106.1], [100,100,NaN,100], [100,100,100,null]]) {
+        for (const sync of [true, false]) {
+            const plan = tempo.syncPlan(a, b, { outLive: live, inLive: incoming, sync });
+            assert.equal(plan.ok, false);
+            assert.ok(plan.reason);
+        }
+        assert.equal(tempo.nextScore("festival", a, b, {live, inLive: incoming}), 0);
+    }
+    assert.equal(tempo.syncPlan(100, 106).ok, true);
+    assert.equal(tempo.syncPlan(100, 105, {style: "hypnotic"}).ok, false);
+    assert.equal(tempo.syncPlan(120, 120).mode, "none");
+});
+
+test("manual and linked plans meet within one nudge across the lane", () => {
+    for (let i = -59; i <= 60; ++i) {
+        const incoming = 130 * (1 + i / 1000);
+        for (const sync of [false, true]) {
+            const plan = tempo.syncPlan(130, incoming, { sync });
+            assert.ok(plan.ok);
+            for (const p of [plan.outPitch, plan.inPitch]) assert.ok(p > -0.06 && p <= 0.06);
+            assert.ok(Math.abs(130 * (1 + plan.outPitch) - incoming * (1 + plan.inPitch)) < 0.14);
+            assert.ok(plan.rideBeats % 4 === 0 && plan.rideBeats * 0.0025 >= Math.abs(plan.outPitch));
+        }
+    }
+    assert.equal(tempo.syncPlan(100, 105, {sync:false}).outPitch, 0.05);
+    assert.equal(tempo.syncPlan(100, 105).outPitch, 0.004);
+    assert.equal(tempo.syncPlan(100, 98, {sync:false}).inPitch, 0.02);
+});
+
+test("manual schedules budget the full ride, two checks and a planned glide", () => {
+    const steps = tempo.overlap({sync:false, change:0.06, matchBeats:8, glideBpm:131.6});
+    assert.deepEqual(steps.map(x => x.do), ["tempo.match","tempo.check","tempo.check","tempo.glide"]);
+    assert.equal(steps[0].arg.beats, 24);
+    assert.equal(steps[3].arg.bpm, 131.6);
+    assert.equal(tempo.unsync()[0].do, "tempo.unsync");
+    assert.equal(tempo.lock()[0].deck, "mix");
+    assert.throws(() => tempo.unsync({deck:"mix"}));
+    assert.throws(() => tempo.overlap({sync:false,matchBeats:7}));
+    assert.throws(() => tempo.glide({bpm:NaN}));
+});
+
+test("glide quantization respects audible limits even near the pitch stops", () => {
+    for (let i = -59; i <= 60; ++i) {
+        const live = 128 * (1 + i / 1000);
+        for (const planned of [90, 128, 170]) {
+            const pitch = tempo.glideTarget(128, live, {planned});
+            const ratio = 128 * (1 + pitch) / live;
+            assert.ok(ratio >= 0.99 - 1e-9 && ratio <= 1.04 + 1e-9);
+        }
+    }
+});

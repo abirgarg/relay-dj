@@ -44,4 +44,27 @@ Relay records manual pitch offsets and which locks it enabled. It refuses to cha
 
 ## Verification
 
-`node --test Tests/tempo.test.js` covers lane boundaries, gradual ranking and schedules. The paused `extrasTempo` checks exercise Key Lock, a paired meeting, SYNC, a three-nudge move and a return. Run them with two tracks inside the lane. Live verification is still needed for pre-roll timing, SYNC release with an offset, both deck directions, manual offsets, lock restoration and beat drift under load. The offline tests cannot establish audio alignment.
+`node --test Tests/tempo.test.js` covers lane boundaries, gradual ranking and schedules. The paused `extrasTempo` checks exercise Key Lock, manual matching, SYNC, a three-nudge move and a return. Run them with two tracks inside the lane. Live verification is still needed for pre-roll timing, SYNC release with an offset, both deck directions, manual offsets, lock restoration and beat drift under load. The offline tests cannot establish audio alignment.
+
+## Set planning and manual matching
+
+Use `styleLane(style)` and `pickOpener(bpms, style)` to choose an opener near the style's start. `rampTarget(progress, startBpm, peakBpm, style)` takes fractional set progress. It smooths the climb to the peak by 85% and then holds, even if the opener exceeds the planned peak. The defaults are 135–145 for hard techno, 122–126 for hypnotic, 126–132 for mainstage and 126–130 for festival. These are planning choices, independent of djay's grid.
+
+Call `auditionReasonV2(style, current, next, {live, inLive, progress, start, peak, requireKnown:true})` on loaded tracks. An empty result accepts the track. Rank with `nextScore` using the same arguments. The style window tightens the hard limit, especially for slower candidates. Compare native to native, live to native and live to live. Reject unknown readings after loading.
+
+```js
+const plan = tempo.syncPlan(128, 131, { outLive: 129, inLive: 131, sync: false, style: "mainstage" });
+if (!plan.ok) throw new Error(plan.reason);
+const steps = tempo.overlap({
+    at: -64, beats: 80, sync: false, matchBeats: plan.rideBeats,
+    glideBpm: tempo.rampTarget(0.6, 128, 132, "mainstage")
+});
+```
+
+`syncPlan` takes analysed BPMs. Omitted display readings default to native for offline estimates. Pass measured values when loaded. Without a style the plan applies the hard lane only. Modes are `refuse`, `none` (already close), `sync` and `match`. Pitch targets are fractions. `rideBeats` budgets a whole-bar ride at a nominal 0.25% per beat. The builder starts `tempo.match` on mix four beats before that budget begins. Supply 4–128 beats in whole bars. The paused incoming deck adjusts over four beats. The outgoing deck rises toward the incoming native BPM or holds while the slower song lifts. Near the upper pitch stop both decks can meet slightly lower. A manual match still needs independent phase alignment.
+
+`lock({at})` emits `tempo.lock` for both decks. `unsync({at,deck})` emits `tempo.unsync` for a Relay-owned link with both decks paused. Never unlink to prepare jog or manual matching. Check `tempoAllowsJog(d)` immediately before using the tempo nudge fallback. Keep pitch corrections out of linked layers, ramps and pending glides.
+
+`tempo.glide` accepts an optional planned `bpm`. The target favors ±4% of native and limits a single ride to −1% or +4% of the current speed. Near a slider stop, the live speed limit takes precedence. Only the post-handoff glide can nudge a playing follower free once its partner is confirmed paused. Session setup can temporarily unlink existing SYNC only with both decks paused and a recorded SYNC baseline. Cleanup defers relinking while music plays.
+
+The paused tempo check skips pre-existing SYNC links. It verifies Key Lock, ±0.5% rides, manual matching, link and release, a nudge release when the songs differ, glide and restoration. Each pitch tick rechecks both transports. Missing readback or a failed restore stops further checks. The Node suite also sweeps manual and linked plans, style ramps, hidden native changes and quantized glide limits. Actual AX timing and audio remain unverified.
