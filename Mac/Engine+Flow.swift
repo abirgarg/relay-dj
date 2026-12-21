@@ -788,10 +788,17 @@ extension Engine {
             // has runway, wait for the labels and map again (silent deck), so
             // the first move is planned from the incoming song's structure.
             let mapWait = ContinuousClock.now
+            var lastReport = -10.0
             while maps[deck].isEmpty, seconds(since: mapWait) < 25, preparationTimeAvailable() > 40 {
                 try await link.wait(2)
                 try await checkLive(live)
                 refresh()
+                let waited = seconds(since: mapWait)
+                if waited - lastReport >= 6 {
+                    lastReport = waited
+                    let d = decks[deck]
+                    note("Deck \(deck + 1) waiting for djay · BPM \(d.bpm == nil ? "no" : "yes") · label \(d.section.isEmpty ? "none" : d.section) \(d.sectionBars.map(String.init) ?? "–") · clock \(d.remaining == nil ? "no" : "yes") · at \(Int(d.elapsed ?? -1)) s")
+                }
                 if decks[deck].sectionBars != nil, !decks[deck].section.isEmpty {
                     // An early attempt may have left the silent deck past its start.
                     if let djay, (decks[deck].elapsed ?? 0) > 1, !decks[deck].playing {
