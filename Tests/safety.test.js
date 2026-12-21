@@ -97,11 +97,23 @@ test("log lines never carry song titles into reports", () => {
     }
 });
 
-test("Clear Cue Points (every cue of a song) is only sent by the pads aspect", () => {
-    for (const [name, text] of Object.entries(files)) {
-        if (name === path.join("Aspects", "Pads.swift") || name === "Shortcuts.swift") continue;
-        a.doesNotMatch(text, /\.clearCues\(/, name);
+test("blanket cue deletion is unreachable even inside the pad and shortcut adapters", () => {
+    for (const [name,text] of Object.entries(files)) {
+        const code = text.split("\n").map(l => l.split("//")[0]).join("\n");
+        a.doesNotMatch(code, /\bclearCues\b|\bclearCuePoints\b|Clear Cue Points|Delete All Cue Points/i, name);
     }
+});
+
+test("paused feature check has a per-input transport interlock and separate handoff proof", () => {
+    const checks = files["Engine+Checks.swift"];
+    const parked = checks.split("func runExtras()")[1];
+    a.match(parked, /sessionGate = \{[\s\S]*ownsPair\(\)[\s\S]*toggleState\("Play \/ Pause", \$0\) == false/);
+    a.match(files["DjayLink.swift"], /try sessionGate\?\(\)/);
+    a.doesNotMatch(parked, /try await (play|brake|handoff|pause)\(/);
+    a.match(parked, /confirmMotion\(live: nil\)[\s\S]*?finalPaused = true/);
+    a.match(checks, /checkedHandoff\("blend"[\s\S]*?loadNext\(on: 0[\s\S]*?checkedHandoff\("emergency"[\s\S]*?endCheckPlayback\(0\)/);
+    const cleanup = files["Engine+Cleanup.swift"].split("func cleanUp(after")[1];
+    a.match(cleanup, /guard flowState\.hasControl[\s\S]*recoverOverlap\(\)[\s\S]*guard flowState\.hasControl[\s\S]*cleanUpCrossfader\(\)/);
 });
 
 test("song-analysis edits and PRO pad modes are never pressed", () => {

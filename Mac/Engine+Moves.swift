@@ -27,8 +27,12 @@ extension Engine {
         // when the move restores the controls it touched.
         if !options.eq || caps["eqSweep"] == false || decks.contains(where: { $0.eq.contains(where: { ($0 ?? 0) <= 0.01 }) }) { available["eq"] = false }
         if decks.contains(where: { abs(($0.filter ?? 0) - 0.5) > 0.01 }) { available["filter"] = false }
-        if decks.contains(where: { $0.loopBeats == nil || $0.loopOn }) { available["loops"] = false }
-        if !options.loops { available["loops"] = false; available["rolls"] = false }
+        if !options.loops || available["quantize"] != true ||
+           decks.contains(where: { $0.loopBeats == nil || $0.loopOn }) ||
+           (0...1).contains(where: { djay?.toggleState("Loop", $0) != false }) {
+            available["loops"] = false
+            available["rolls"] = false
+        }
         if !options.fx { available["fx"] = false; available["brake"] = false }
         if available["fx"] == true && (1...2).contains(where: { djay?.menuChecked(["Deck \($0)", "FX", "FX 1 Enabled"]) != false }) {
             available["fx"] = false
@@ -237,6 +241,11 @@ extension Engine {
                 }
             }
             let holdLimit = n + 1 < ordered.count ? max(0, -seconds(since: due(ordered[n + 1].element)) - 0.05) : nil
+            try Task.checkCancellation()
+            guard flowState.hasControl, !link.cancelled, ownsPair() else {
+                flowState.hasControl = false
+                throw BridgeIssue("The loaded songs changed. Control released before the next step.")
+            }
             if step.action == "play" {
                 // One guarded press. No fader motion can precede its readback.
                 let deck = step.deck == "out" ? out : into
@@ -257,7 +266,7 @@ extension Engine {
                 pendingStart = (deck, at, key!.advanced(by: .seconds(step.beat * beatSeconds)))
                 continue
             }
-            if step.action == "fade" || step.action == "xfade" || step.action == "slam" || step.namespace == "xf" ||
+            if step.action == "fade" || step.action == "xfade" || step.action == "slam" || (step.namespace == "xf" && step.action != "xf.curve") ||
                (step.namespace == "lane" && ["xf", "crossfader"].contains(step.strings["lane"] ?? "")) {
                 try await confirmStart(wait: true)
                 guard playing(into) else { throw BridgeIssue("The incoming deck stopped before the layer.") }

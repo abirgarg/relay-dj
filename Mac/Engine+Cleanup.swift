@@ -69,10 +69,11 @@ extension Engine {
 
     func cleanUp(after failure: Bool) async {
         cancelRamps(on: nil)
-        await cleanUpCrossfader()
-        guard flowState.hasControl, let link, (try? link.ensureControl()) != nil else { return }
+        crossfaderState.pending = nil
+        guard flowState.hasControl, !Task.isCancelled, let link, !link.cancelled, (try? link.ensureControl()) != nil else { return }
         if failure { await recoverOverlap() }
-        guard flowState.hasControl, (try? link.ensureControl()) != nil else { return }
+        guard flowState.hasControl, !Task.isCancelled, !link.cancelled, (try? link.ensureControl()) != nil else { return }
+        await cleanUpCrossfader()
         await cleanUpEQ()
         await cleanUpLoops()
         await cleanUpKnobs()

@@ -17,6 +17,9 @@ final class DjayLink {
     private var deadline: ContinuousClock.Instant
     private(set) var windowRecoveries = 0
     var windowRebound: (() -> Void)?
+    // Installed after a successful ownership decision. During a parked
+    // feature check the same gate verifies transport before every input.
+    var sessionGate: (() throws -> Void)?
     var automationPulse: (() throws -> Void)?
     var automationActive: (() -> Bool)?
     private(set) var cancelled = false
@@ -169,6 +172,7 @@ final class DjayLink {
                 throw BridgeIssue("Control released. Close the menu or leave the djay search field.")
             }
         }
+        try sessionGate?()
     }
 
     /// One keystroke to djay's process only. Arrow keys keep the numeric-pad

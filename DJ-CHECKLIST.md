@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:26 IST. Integrated part 4 · transition filters and basic effects.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:31 IST. Tempo draft verified.
 
 ## App flow
 
@@ -25,9 +25,9 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B2 Low, mid and high EQ | Built | Round 2 EQ builder and validator tests passed in isolation. 5% increment measured 21 Dec. Full live exchanges pending. |
 | B3 Filter and FX | Built | Offline sweeps, breathing, throw and brake guards. All slot toggles skipped on saved empty assignment menus. |
 | B4 Beat grid and phrasing | Pending | Align both sides |
-| B5 Song maps and scrolling sections | In progress | Verified cues, caching and limited scan time |
-| B6 Loops and rolls | Pending | Phrase release and short fills |
-| B7 Tempo | In progress | Native and audible tempo must both fit |
+| B5 Song maps and scrolling sections | Built in isolation | Bounded map cache and timeline markers. Test seeks, redraw pacing and audio on djay. |
+| B6 Loops and rolls | Built in isolation | Paused extras for 16, 32 and 64 beats. Still need audible roll and release verification. |
+| B7 Tempo | Built in isolation | Both native and audible lanes, reversible Key Lock and guarded SYNC preparation. Test on hardware. |
 | B8 Temporary hot cues | Unavailable on measured layout | Individual delete and occupancy unconfirmed. Verified fallback logic offline. Actual jumps and short rolls need live confirmation. |
 | B9 Jog and pitch correction | Pending | Require drift evidence |
 | B10 Channel faders, gain and key | Pending | Measure and restore controls |
@@ -48,7 +48,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | Requirement | Status | Evidence or next check |
 |---|---|---|
 | D1 Offline checks | In progress | The previous handoff reports 102 tests. Rerun after integration. Seven curves × eight lanes × five readback delays simulated |
-| D2 Live feature check | Blocked | The current build session reports no Accessibility permission or visible djay instance |
+| D2 Live feature check | Pending | Paused checks now have an input interlock. No Phase 3 attempt has been made against the new build. |
 | D3 Ten starts and four hidden 12-minute sets | Pending | Mainstage, Techno, Hypnotic and Festival. Verify timing, transport, fader, reloads, sound and rule compliance |
 | D4 Listening session | Pending | Only measured runs and actual listener choices count |
 

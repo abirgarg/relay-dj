@@ -507,6 +507,12 @@ extension Engine {
     func verifyStart(allowAdoption: Bool) async throws -> Int? {
         guard let link, let djay else { throw CancellationError() }
         let before = refresh()
+        func takeControl() {
+            flowState.hasControl = true
+            link.sessionGate = { [weak self] in
+                guard self?.flowState.hasControl == true else { throw CancellationError() }
+            }
+        }
         let decision = FlowPolicy.start(playing: before.map { $0.playKnown ? $0.playing : nil },
                                         fader: djay.crossfader(), allowAdoption: allowAdoption)
         switch decision {
@@ -524,7 +530,7 @@ extension Engine {
                     throw BridgeIssue("A deck changed during startup. Nothing was changed.")
                 }
             }
-            flowState.hasControl = true
+            takeControl()
             flowState.loadedTitles = decks.map { normalized($0.title) }
             return nil
         case .adopt(let live):
@@ -534,7 +540,7 @@ extension Engine {
                 throw BridgeIssue("The live deck needs a readable tempo and clock, with its loop off and time for the next song.")
             }
             try await confirmAdoption(live, before: before)
-            flowState.hasControl = true
+            takeControl()
             flowState.live = live
             flowState.loadedTitles = decks.map { normalized($0.title) }
             followPartialMap(live)
@@ -688,6 +694,35 @@ extension Engine {
             guard let i = rank["index"] as? Int, pool.indices.contains(i) else { return nil }
             return pool[i]
         }
+    }
+
+    /// The only path that preloads before the first Play. Both players are
+    /// parked. A failed or slow masked load never becomes a guessed match.
+    func pausedCandidate(_ rows: [TrackRow], used: inout Set<Int>, limit: Int,
+                         deadline: ContinuousClock.Instant, progress: Double) async throws -> TrackRow? {
+        guard let link else { throw CancellationError() }
+        try requirePausedDecks()
+        for _ in 0..<limit {
+            guard deadline > .now, let candidate = try ranked(rows, against: 0, used: used, progress: progress).first else { break }
+            used.insert(candidate.index)
+            guard try await tryLoad(candidate, on: 1) else { continue }
+            try requirePausedDecks()
+            let analysis = min(deadline, .now.advanced(by: .seconds(7)))
+            while (decks[0].bpm == nil || decks[1].bpm == nil), ContinuousClock.now < analysis {
+                try await link.wait(0.15)
+                try requirePausedDecks()
+            }
+            guard ownsPair(), (faderToward(0) ?? 0) >= 0.995 else {
+                flowState.hasControl = false
+                throw BridgeIssue("The parked decks changed during analysis.")
+            }
+            let r = decks[1]
+            if let bpm = r.bpm { analysed[candidate.title] = (bpm, r.key) }
+            guard (r.remaining ?? 0) > 60, safePair(decks[0], r),
+                  Set(artistsOf(r.artist)).isDisjoint(with: artistsOf(decks[0].artist)) else { continue }
+            return candidate
+        }
+        return nil
     }
 
     func loadNext(on deck: Int, against live: Int, rows: [TrackRow], used: inout Set<Int>, progress: Double) async throws -> TrackRow? {

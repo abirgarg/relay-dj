@@ -1,7 +1,7 @@
 #!/bin/bash
 # Live check for Relay and djay. Options are passed to Relay:
 #   --autostart                  start without a click (keep djay in front, hands off)
-#   --extras                     feature check: sync, EQ, filter, loops, echo, jump, roll, brake
+#   --extras                     paused control check including Gate, Echo and Reverb where free
 #   --set "Playlist" --minutes N --style mainstage|auto|hypnotic|techno|latin|festival|edit|native|cut
 #   --set-current                use the playlist selected in djay
 #   --style fred|boris|charlotte|hugel also selects the corresponding inspired style

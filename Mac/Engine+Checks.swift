@@ -1,148 +1,172 @@
 import AppKit
-import JavaScriptCore
 
-// Live checks: the handoff check and the feature check (--extras).
+// The feature check stays parked. The separate handoff check owns its two
+// starts and both directions, and requires a real reload on the masked side.
 extension Engine {
-    func runCheck() async throws {
-        guard let link else { throw CancellationError() }
+    private func checkPair() async throws -> (TrackRow, TrackRow, [TrackRow], Set<Int>) {
         try requirePausedDecks()
-        let (name, rows) = try await readSource(nil)
+        let (name, all) = try await readSource(nil)
         selectedPlaylist = name
-        let ordered = try order(rows.filter { $0.seconds == 0 || $0.seconds > 75 }, count: 3, favorites: [])
-        guard ordered.count >= 3 else { throw BridgeIssue("The check needs three songs over 75 seconds.") }
-        evidence?.titles = 3
-        try await load(ordered[0], on: 0)
-        try await scanStructure(0)
-        try await load(ordered[1], on: 1)
-        try await scanStructure(1)
+        let rows = all.filter { $0.seconds == 0 || $0.seconds > 90 }
+        guard rows.count >= 2 else { throw BridgeIssue("Select two or more full-length songs in djay.") }
+        let ordered = try order(rows, count: min(24, rows.count), favorites: [])
+        var used = Set<Int>()
+        let first = try await loadOpening(ordered, used: &used)
+        flowState.playedTitles = [normalized(first.title)]
+        recentArtists = [artistsOf(first.artist)]
+        guard let second = try await pausedCandidate(rows, used: &used, limit: 8,
+            deadline: .now.advanced(by: .seconds(50)), progress: 0.3) else {
+            throw BridgeIssue("No paused pair with compatible native and audible tempos was found.")
+        }
+        try requirePausedDecks()
+        try await prepareTempoSession()
         await quantizeOn()
-        let opening = maps[0].firstIndex(where: { $0.name.lowercased() != "trim" && $0.bars > 0 })
-        if let opening { try await cueSection(0, opening) }
+        try requirePausedDecks()
         try await jump(to: 0)
+        try checkOwnership()
         evidence?.faderStart = djay?.crossfader()
+        evidence?.titles = 2
+        return (first, second, rows, used)
+    }
+
+    private func checkOwnership() throws {
+        try Task.checkCancellation()
+        guard let link, flowState.hasControl, !link.cancelled else { throw CancellationError() }
+        try link.ensureControl()
+        guard ownsPair(), djay?.sourceIsAppleMusic == true, djay?.selectedPlaylist() == selectedPlaylist,
+              (0...1).allSatisfy({ djay?.toggleState("Play / Pause", $0) == false }) else {
+            flowState.hasControl = false
+            throw BridgeIssue("The paused decks or their source changed during the check. Control released.")
+        }
+    }
+
+    private func checkedHandoff(_ id: String, out: Int, from: TrackRow, to: TrackRow, index: Int) async throws {
+        try await checkLive(out)
+        refresh()
+        let next = 1 - out
+        var move = try fixedPlan(id, out: out, outgoing: from, incoming: to, index: index)
+        guard !move.designedDrop, let entry = move.entry, maps[next].indices.contains(entry) else {
+            throw BridgeIssue("The check needs a mapped entry and a measured crossfader ride.")
+        }
+        try await cueSection(next, entry)
+        refresh()
+        try await checkLive(out)
+        guard let grid = grids[out], let earliest = move.steps.map(\.beat).min() else {
+            throw BridgeIssue("No outgoing beat grid for the handoff check.")
+        }
+        // Use a whole phrase with room for every negative-beat setup step.
+        // A section ending too soon must never cause a burst of late actions.
+        let now = ContinuousClock.now
+        let current = grid.bar(at: now) - flowState.observedBoundary[out]
+        let first = max(0, -earliest / 4)
+        let bars = ((current + first + 2) / 8).rounded(.up) * 8 - current
+        guard FlowPolicy.fits(left: bars, firstBeat: earliest, tail: move.tail, bar: grid.period, room: runway(out)) else {
+            throw BridgeIssue("There isn't time for a complete checked handoff.")
+        }
+        move.target = nil
+        flowState.emergencyKey = now.advanced(by: .seconds(bars * grid.period))
+        defer { flowState.emergencyKey = nil }
+        try await handoff(from: out, plan: move, index: index, cued: true)
+    }
+
+    func runCheck() async throws {
+        let (first, second, rows, alreadyUsed) = try await checkPair()
+        guard rows.count >= 3 else { throw BridgeIssue("The handoff check needs at least three songs.") }
+        var used = alreadyUsed
+        for d in 0...1 { try await mapForSet(d, budget: 5) }
+        guard let opening = maps[0].firstIndex(where: { normalized($0.name) != "trim" && $0.bars > 0 }),
+              !maps[1].isEmpty else { throw BridgeIssue("Both songs need a verified entry section.") }
+        try await cueSection(0, opening)
+        try checkOwnership()
+        try validateTempoLane(from: 0)
+        guard (faderToward(0) ?? 0) >= 0.995 else { throw BridgeIssue("The opening channel is masked.") }
         try await play(0)
-        if let opening { anchorGrid(0, at: opening) }
+        anchorGrid(0, at: opening)
         _ = try await confirmMotion(live: 0)
-        try await idle(5)
-        try await handoff(from: 0, plan: try fixedPlan("blend", out: 0, outgoing: ordered[0], incoming: ordered[1], index: 1), index: 1)
-        try await load(ordered[2], on: 0)
-        try await scanStructure(0)
+        try await checkedHandoff("blend", out: 0, from: first, to: second, index: 1)
+        flowState.playedTitles.insert(normalized(second.title))
+        recentArtists.append(artistsOf(second.artist))
+        guard let third = try await loadNext(on: 0, against: 1, rows: rows, used: &used, progress: 0.75) else {
+            try await endCheckPlayback(1)
+            throw BridgeIssue("No safe third song for the returning handoff.")
+        }
+        evidence?.titles = 3
         _ = try await confirmMotion(live: 1)
-        try await idle(4)
-        try await handoff(from: 1, plan: try fixedPlan("native", out: 1, outgoing: ordered[1], incoming: ordered[2], index: 2), index: 2)
-        try await idle(3)
-        // As at the end of a set: put SYNC back while the last song still plays.
-        await restoreSync()
-        try await pause(0)
-        _ = try await confirmMotion(live: nil)
+        try await checkedHandoff("emergency", out: 1, from: second, to: third, index: 2)
+        try await endCheckPlayback(0)
         await cleanUp(after: false)
-        evidence?.finalPaused = true
+        try checkOwnership()
         evidence?.completed = true
-        say("Check finished · 3 loads, 2 handoffs, both decks paused.")
-        _ = link
+        say("Both directions checked · outgoing deck reloaded · both clocks stopped.")
     }
 
     func runExtras() async throws {
-        guard let djay, let link else { throw CancellationError() }
-        try requirePausedDecks()
-        let (name, rows) = try await readSource(nil)
-        selectedPlaylist = name
-        let ordered = try order(rows.filter { $0.seconds == 0 || $0.seconds > 90 }, count: 2, favorites: [])
-        guard ordered.count >= 2 else { throw BridgeIssue("The feature check needs two songs.") }
-        try await load(ordered[0], on: 0)
-        try await load(ordered[1], on: 1)
-        try await jump(to: 0)
-        try await play(0)
-        _ = try await confirmMotion(live: 0)
-        // Each feature is independent, but losing control ends the whole check.
-        func attempt(_ label: String, _ body: () async throws -> Void) async throws {
-            do { try await body(); note("✓ " + label) }
-            catch {
-                if link.cancelled || error is CancellationError || (try? link.ensureControl()) == nil { throw error }
-                note("✗ " + label + " · " + error.localizedDescription); evidence?.feature(label, 0, "failed")
+        _ = try await checkPair()
+        link?.sessionGate = { [weak self] in
+            guard let self, self.flowState.hasControl else { throw CancellationError() }
+            guard self.ownsPair(), (0...1).allSatisfy({ self.djay?.toggleState("Play / Pause", $0) == false }) else {
+                self.flowState.hasControl = false
+                throw BridgeIssue("Transport changed during a parked feature check. Control released.")
             }
         }
-        try await attempt("sync") { try await sync(1); try await unsync(1) }
-        try await attempt("sections") {
-            let map = try await scanStructure(1)
-            guard map.count >= 3 else { throw BridgeIssue("djay showed no sections for deck 2.") }
+        var checks: [[String: Any]] = []
+        func record(_ label: String, _ result: String, _ detail: String = "") {
+            var entry: [String: Any] = ["label": label, "result": result, "seconds": seconds(since: started)]
+            if !detail.isEmpty { entry["detail"] = detail }
+            checks.append(entry)
+            evidence?.extra["checks"] = checks
+            note(result.capitalized + " · " + label + (detail.isEmpty ? "" : " · " + detail))
         }
-        try await attempt("bass kill") { try await eq(0, .low, true); try await idle(1.5); try await eq(0, .low, false) }
-        try await attempt("mid and high kills") {
-            try await eq(0, .mid, true); try await idle(1); try await eq(0, .mid, false)
-            try await eq(0, .high, true); try await idle(1); try await eq(0, .high, false)
+        func attempt(_ label: String, _ body: () async throws -> Void) async throws {
+            try checkOwnership()
+            let first = evidence?.features.count ?? 0
+            do {
+                try await body()
+                try checkOwnership()
+                let facts = evidence?.features.dropFirst(first).compactMap { $0["outcome"] as? String } ?? []
+                if let failure = facts.first(where: { $0.range(of: "fail|mismatch|unverified", options: [.regularExpression, .caseInsensitive]) != nil }) {
+                    record(label, "failed", failure)
+                } else if let missing = facts.first(where: { $0.hasPrefix("skipped") || $0.contains("unavailable") }) {
+                    record(label, "unavailable", missing)
+                } else {
+                    record(label, "verified")
+                }
+            } catch {
+                record(label, "failed", error.localizedDescription)
+                // A failed individual check can have its own restore after
+                // the closure. Never continue past a lost guard or takeover.
+                if error is CancellationError { throw error }
+                try checkOwnership()
+            }
         }
-        try await attempt("crossfader centre and back") { try await crossfade(0.5, toward: 1); try await idle(1); try await jump(to: 0) }
-        try await attempt("filter rise") {
-            for _ in 0..<6 { try await filterStep(0, 1); try await idle(0.25) }
-            try await filterReset(0)
+
+        try await extrasPhrase(attempt)
+        try await extrasPads(attempt)
+        for d in 0...1 {
+            try await attempt("Phrase mapping and return on deck \(d + 1)") {
+                let before = djay?.read(d)
+                let sections = try await scanStructure(d)
+                guard let start = before?.remaining, let after = djay?.read(d).remaining,
+                      abs(start - after) <= 1, sections.count >= 2, jumpSize(d)?.lowercased() == "phrase" else {
+                    throw BridgeIssue("Could not verify a section jump and the original clock.")
+                }
+                evidence?.feature("map", d, "verified \(sections.count) sections and return")
+            }
         }
-        try await attempt("tempo nudge and glide back") {
-            let before = djay.read(0).pitch ?? 0
-            for _ in 0..<3 { try link.press(.tempo(0, up: true)); try await idle(0.25) }
-            guard (djay.read(0).pitch ?? before) > before + 0.002 else { throw BridgeIssue("The tempo nudge didn't move deck 1.") }
-            glideDeck = 0
-            for _ in 0..<12 where glideDeck != nil { await glideStep(); try await idle(0.3) }
-            guard abs(djay.read(0).pitch ?? 1) < 0.0005 else { throw BridgeIssue("Deck 1 didn't glide back to its own tempo.") }
-            evidence?.feature("tempo", 0, "restored")
-        }
-        try await attempt("16-beat loop released on the bar") {
-            let bar = try await nextBar(0)
-            try await waitUntil(bar)
-            try await loopSet(0, beats: 16)
-            try await idle(60 / (decks[0].tempo ?? 120) * 20)
-            try await loopOff(0)
-            await restoreLoopLength(0)
-        }
-        try await attempt("filter sweep") {
-            let before = djay.read(0).filter ?? 0.5
-            try djay.step(djay.deckName("Filter", 0), up: true, times: 4); try await idle(1.2)
-            let mid = djay.read(0).filter ?? before
-            try djay.step(djay.deckName("Filter", 0), up: false, times: 4); try await idle(0.3)
-            guard mid > before + 0.15, abs((djay.read(0).filter ?? 0) - before) < 0.011 else { throw BridgeIssue("Filter didn't sweep and return.") }
-            evidence?.feature("filter", 0, "restored")
-        }
-        try await attempt("loop build 4 → 2 → 1") {
-            let bar = try await nextBar(0)
-            try await waitUntil(bar)
-            try await loopSet(0, beats: 4); try await idle(60 / ((decks[0].tempo ?? 120)) * 4)
-            try await loopHalf(0); try await idle(60 / ((decks[0].tempo ?? 120)) * 2)
-            try await loopHalf(0); try await idle(60 / ((decks[0].tempo ?? 120)) * 2)
-            try await loopOff(0)
-            await restoreLoopLength(0)
-            evidence?.feature("build", 0, "restored")
-        }
-        try await attempt("echo") { try await fx(0, true); try await idle(1.5); try await fx(0, false) }
-        try await attempt("beat jump") {
-            let before = djay.read(0).remaining ?? 0
-            try link.press(.beatJump(0, forward: true)); try await idle(0.6)
-            let after = djay.read(0).remaining ?? before
-            guard before - after > 4 else { throw BridgeIssue("Beat jump didn't move the playhead.") }
-            evidence?.feature("jump", 0, "seek")
-            try link.press(.beatJump(0, forward: false)); try await idle(0.4)
-        }
-        try await attempt("loop roll") { try await roll(0, size: 3, seconds: 60 / (decks[0].tempo ?? 120)) }
-        try await attempt("bass-swap blend") {
-            try await handoff(from: 0, plan: try fixedPlan("blend", out: 0, outgoing: ordered[0], incoming: ordered[1], index: 1), index: 1)
-        }
-        try await attempt("brake stop") { try await brake(1); try await idle(2.5) }
-        if playing(0) { try await pause(0) }
-        if playing(1) { try await pause(1) }
-        await cleanUp(after: false)
-        // Each aspect checks its own new controls (see docs/aspects/CONTRACT.md).
         try await extrasCrossfader(attempt)
         try await extrasEQ(attempt)
         try await extrasKnobs(attempt)
         try await extrasLoops(attempt)
         try await extrasTempo(attempt)
-        try await extrasPads(attempt)
         try await extrasJog(attempt)
         try await extrasFaders(attempt)
-        if playing(0) { try await pause(0) }
-        if playing(1) { try await pause(1) }
+        try checkOwnership()
         await cleanUp(after: false)
-        evidence?.finalPaused = !playing(0) && !playing(1)
+        try checkOwnership()
+        _ = try await confirmMotion(live: nil)
+        try checkOwnership()
+        evidence?.finalPaused = true
         evidence?.completed = true
-        say("Feature check finished.")
+        say("Feature check finished · both decks paused. See individual control results.")
     }
 }

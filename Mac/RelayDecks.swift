@@ -345,8 +345,8 @@ struct CheckView: View {
                      : "Pause both decks before starting. The last song keeps playing when the set ends.").font(.callout.bold())
             } else {
                 Label(extras ? "Relay feature check" : "Relay live check", systemImage: "checkmark.seal").font(.system(size: 28, weight: .bold)).foregroundStyle(relayLime)
-                Text(extras ? "Plays one song on deck 1 and tests Sync, bass kill, filter, a 4 → 2 → 1 loop build, echo, beat jump, roll, a bass-swap blend and a brake stop, reading each control back."
-                            : "Loads three songs from the playlist selected in djay, plays deck 1, blends to deck 2 with Relay's bass-swap fade, reloads deck 1, returns with djay's own transition, then pauses both decks. Every step is measured.")
+                Text(extras ? "Loads two compatible songs and checks available controls with both decks paused. The report separates verified changes from unavailable controls."
+                            : "Loads three songs from the playlist selected in djay, plays deck 1, blends to deck 2 with Relay's bass-swap fade, reloads deck 1, returns with an eight-bar blend, then pauses both decks. Every step is measured.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Text(CommandLine.arguments.contains("--background")
                      ? "Pause both decks before the check. Keep the volume comfortable and release control from the menu bar."
@@ -400,7 +400,7 @@ struct CheckView: View {
             engine.start(.set(playlist), o)
             return
         }
-        engine.start(extras ? .extras : .check, Engine.Options(minutes: 4, shape: "flow", style: "auto",
+        engine.start(extras ? .extras : .check, Engine.Options(minutes: 4, shape: "flow", style: "mainstage", pauseAtEnd: true,
                                                             background: CommandLine.arguments.contains("--background")))
     }
     private func autostart() async {
