@@ -489,7 +489,7 @@ function tempoSteps(m, play, end) {
     const glideBpm = validBpm(m.glideBpm) ? m.glideBpm : undefined;
     let steps;
     // SYNC whenever it is verified, also for songs already at the same tempo.
-    if (plan.mode === "sync" || (plan.mode === "none" && m.caps.sync === true)) steps = T.overlap({ at: play, beats: span, sync: true, glideBpm });
+    if (plan.mode === "sync" || (plan.mode === "none" && m.caps.sync === true)) steps = T.overlap({ at: play, beats: span, sync: true, change: plan.change || 0, glideBpm });
     else if (m.fixedMatch) {
         steps = [{ beat: play - 8, do: "tempo.match", deck: "mix", label: "Ride the tempo", arg: { beats: 4 } },
                  { beat: play - 1, do: "tempo.check", deck: "mix", label: "Check tempo", arg: { sync: 0 } },

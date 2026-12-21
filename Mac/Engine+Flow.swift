@@ -819,6 +819,12 @@ extension Engine {
             let liveTempo = decks[live].tempo ?? decks[live].bpm ?? 0
             let reason = try call("auditionReason", [options.style, liveTempo, got.bpm ?? 0, decks[live].key, got.key,
                                                      ["progress": progress, "start": flowState.setStartBpm ?? liveTempo]]).toString() ?? ""
+            // The owner's rule: never a slower, half-time or out-of-lane switch,
+            // even when few songs are left. Those are skipped, not settled for.
+            if ["Slower by", "Half-time", "Double-time", "Outside the tempo lane", "Tempo unknown"].contains(where: { reason.hasPrefix($0) }) {
+                note("Silent audition skipped · \(reason.lowercased())")
+                continue
+            }
             if !reason.isEmpty, choices.count > 1, attempted.count < 3, preparationTimeAvailable() > 45 {
                 note("Auditioning a closer match")
                 continue

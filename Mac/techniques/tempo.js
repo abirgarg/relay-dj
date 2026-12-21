@@ -215,7 +215,11 @@
         if (typeof sync !== "boolean" || !Number.isInteger(beats) || beats < 32 || beats % 4) throw new RangeError("Allow at least eight bars");
         const steps = [];
         if (sync) {
-            steps.push(step(at - 8, "prepare", "mix", "Meet the tempo", { beats: 5 }),
+            // The live deck rides at most 0.25 % per beat: give the meeting
+            // enough beats for the actual gap before SYNC links the decks.
+            const pb = Number.isFinite(change) ? rideBeats(change, 4) : 4;
+            if (pb > 64) throw new RangeError("Tempo meeting too long");
+            steps.push(step(at - pb - 4, "prepare", "mix", "Meet the tempo", { beats: pb }),
                        step(at - 2, "sync", "in", "Link beats", {}));
         } else {
             if (matchBeats !== undefined && (!Number.isInteger(matchBeats) || matchBeats < 4 || matchBeats % 4))
