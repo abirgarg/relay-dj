@@ -31,3 +31,9 @@ Builders live in `RelayTechniques.knobs`. Each returns steps for an existing phr
 `fx.on` and `fx.off` take one string, `echo`, `flanger` or `gate`, on `out`. Legacy `fxOn` and `fxOff` use Echo. Only Relay-owned switches are released. Missing readback after a write raises an error and retains ownership for guarded cleanup. If an assignment changes or the guard fails, Relay leaves that control alone. `fx.brake` and legacy `brake` require a playing outgoing deck, a fully crossed fader, an available Brake command and a playing incoming deck with time left and an open signal path. A skipped brake leaves normal handoff cleanup in charge. A sent brake must read back stopped with the incoming deck still playing.
 
 `extrasKnobs` checks both filter directions and eligible switches on both paused decks and restores them. It never starts playback or presses Brake. Verify Brake separately during a covered handoff. Inspect evidence for skipped or unavailable controls before claiming live coverage.
+
+## Additional moves
+
+Explicit `echoThrow({at, beats, caps})` schedules a timed switch and release. `gateBuild` and `flangerSweep` reserve slots 3 and 2 respectively. Capability data must affirm that a slot is safe. Never combine these menu accents with a Song FX tab move on the same deck. The measured snapshot only established a free Echo in slot 1, with no current assignment checkmark. With that snapshot, all three builders are skipped at runtime.
+
+`breathe({at, deck, depth: 0.1, every: 8, beats: 32})` eases back and forth from the original cutoff. Depth must be a nonzero 5% multiple through ±20%. Use whole cycles and keep the lane free until the return is confirmed. `lowpassIntro` opens in two stages. `filterRise` and `tensionBuild` fit the end of a phrase. Run `knobViolations(steps)` on the combined score for overlaps, abrupt audible changes, unpaired effects and residual filters.
