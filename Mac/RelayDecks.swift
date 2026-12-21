@@ -76,15 +76,15 @@ private struct StyleChoice: Identifiable {
     var inspiration: String? = nil
 }
 private let styles = [
-    StyleChoice(id: "mainstage", name: "Mainstage techno", detail: "Layer grooves over long phrases, build tension and switch drops on the downbeat."),
-    StyleChoice(id: "auto", name: "Auto", detail: "Chooses a move per pair from tempo, key and energy. Never three alike in a row."),
-    StyleChoice(id: "edit", name: "Live edits", detail: "Tease a hook twice, leave space between rolls, then let the full phrase play.", inspiration: "Fred again.."),
-    StyleChoice(id: "hypnotic", name: "Hypnotic", detail: "Weave a motif through the highs, trade mids and let the bass change on the downbeat.", inspiration: "Boris Brejcha"),
-    StyleChoice(id: "techno", name: "Driving techno", detail: "Layer percussion for up to 32 bars. Trade the kick, ride the old hats or build to a tight roll.", inspiration: "Charlotte de Witte"),
-    StyleChoice(id: "latin", name: "Latin groove", detail: "Eight bars of percussion, a quick offbeat answer and a clean bass swap.", inspiration: "HUGEL"),
-    StyleChoice(id: "festival", name: "Festival", detail: "Build toward the next drop with a phrase loop, echo and a bass swap.", inspiration: "Martin Garrix"),
-    StyleChoice(id: "native", name: "djay transition", detail: "djay's own automatic crossfade, finished by Relay if it runs long."),
-    StyleChoice(id: "cut", name: "Cut", detail: "Clean cuts on the phrase line.")
+    StyleChoice(id: "mainstage", name: "Mainstage techno", detail: "Drops, layered grooves and hypnotic weaves, chosen for each pair of sections."),
+    StyleChoice(id: "techno", name: "Hard techno", detail: "16–32-bar layers, bass swap on the one, high-pass sweeps and echo throws. A new song every one to two minutes.", inspiration: "Charlotte de Witte"),
+    StyleChoice(id: "hypnotic", name: "Hypnotic", detail: "32–64-bar weaves with channel-fader blends, filter breathing and a reverb wash.", inspiration: "Boris Brejcha"),
+    StyleChoice(id: "festival", name: "Festival", detail: "Drop swaps, double drops, cue drops and short tension builds.", inspiration: "Martin Garrix"),
+    StyleChoice(id: "auto", name: "Auto", detail: "Any move from the library, chosen for each pair of songs."),
+    StyleChoice(id: "edit", name: "Live edits", detail: "Short cuts and cue drops.", inspiration: "Fred again.."),
+    StyleChoice(id: "latin", name: "Latin groove", detail: "Percussion layers with a clean bass swap.", inspiration: "HUGEL"),
+    StyleChoice(id: "native", name: "djay transitions", detail: "djay's own transition."),
+    StyleChoice(id: "cut", name: "Cuts", detail: "An eight-bar tease, then a cut on the phrase line.")
 ]
 
 private func argument(_ name: String) -> String? {

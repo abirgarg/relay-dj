@@ -690,7 +690,8 @@ extension Engine {
         let current: [String: Any] = ["bpm": now ?? 0, "key": cur.key, "artist": cur.artist]
         let ranking = try call("rankNext", [["current": current, "candidates": candidates, "progress": progress, "shape": options.shape,
                                             "seed": Int.random(in: 1...2_000_000_000), "recentArtists": recentArtists,
-                                            "favoriteArtists": favoriteArtists, "style": options.style]]).toArray() as? [[String: Any]] ?? []
+                                            "favoriteArtists": favoriteArtists, "style": options.style,
+                                            "start": flowState.setStartBpm ?? now ?? 0]]).toArray() as? [[String: Any]] ?? []
         return ranking.compactMap { rank in
             guard let i = rank["index"] as? Int, pool.indices.contains(i) else { return nil }
             return pool[i]
@@ -755,8 +756,9 @@ extension Engine {
                 note("Silent audition skipped · tempo, artist or duration unsuitable")
                 continue
             }
-            let reason = try call("auditionReason", [options.style, decks[live].tempo ?? decks[live].bpm ?? 0, got.bpm ?? 0,
-                                                     decks[live].key, got.key]).toString() ?? ""
+            let liveTempo = decks[live].tempo ?? decks[live].bpm ?? 0
+            let reason = try call("auditionReason", [options.style, liveTempo, got.bpm ?? 0, decks[live].key, got.key,
+                                                     ["progress": progress, "start": flowState.setStartBpm ?? liveTempo]]).toString() ?? ""
             if !reason.isEmpty, choices.count > 1, attempted.count < 3, preparationTimeAvailable() > 45 {
                 note("Auditioning a closer match")
                 continue
@@ -872,6 +874,7 @@ extension Engine {
         link.extend(by: max(0, musicRemaining + 20 - link.remaining))
         until = Date().addingTimeInterval(max(0, musicRemaining))
         say(adoption == nil ? "Set started on deck \(live + 1)" : "Continuing the song on deck \(live + 1)")
+        flowState.setStartBpm = decks[live].tempo ?? decks[live].bpm
 
         var rows = preview
         var expanded = preview.count < 24
@@ -1148,6 +1151,8 @@ struct FlowState {
     var jumpSteps: [[(from: String, to: String, up: Bool)]] = [[], []]
     var jumpPrepared = Set<Int>()            // decks Relay moved to Phrase
     var jumpChanged = Set<Int>()             // decks not yet back at the owner's size
+    /// The live tempo when the set began: the tempo lane ramps up from here.
+    var setStartBpm: Double?
 }
 
 /// Pure decisions shared by the runner and its offline simulations.
