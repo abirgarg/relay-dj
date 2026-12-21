@@ -784,6 +784,19 @@ extension Engine {
             try await checkLive(live)
             refresh()
             try await mapForSet(deck, budget: min(35, preparationTimeAvailable()))
+            // djay labels sections a little after the BPM. While the live song
+            // has runway, wait for the labels and map again (silent deck), so
+            // the first move is planned from the incoming song's structure.
+            let mapWait = ContinuousClock.now
+            while maps[deck].isEmpty, seconds(since: mapWait) < 25, preparationTimeAvailable() > 40 {
+                try await link.wait(2)
+                try await checkLive(live)
+                refresh()
+                if decks[deck].sectionBars != nil, !decks[deck].section.isEmpty {
+                    try await mapForSet(deck, budget: min(35, preparationTimeAvailable() - 30))
+                }
+            }
+            if maps[deck].isEmpty { note("Deck \(deck + 1) has no section labels yet · the move falls back to the bar countdown") }
             used.insert(track.index)
             return track
         }
