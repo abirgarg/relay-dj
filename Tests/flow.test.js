@@ -314,3 +314,14 @@ test("passive mapping adopts without a seek and tracks a relative phrase origin"
     assert.match(observe, /grids\[deck\] == nil[\s\S]*BarGrid\(anchor: \.now/);
     assert.match(flow, /bar\(at: now\) - flowState\.observedBoundary\[live\]/);
 });
+
+test("Song FX discovery uses a measured paused pair once, before Play and never during adoption", () => {
+    const set = flow.split("func runSet(")[1].split("func endCheckPlayback(")[0];
+    const pre = set.split("try await play(live)")[0];
+    assert.match(pre, /if adoption == nil, seconds[\s\S]*?try await pausedCandidate\(/);
+    assert.match(pre, /if adoption == nil \{\s*if openingPair != nil, options.fx, ownsPair\(\)[\s\S]*?try requirePausedDecks\(\)\s*try await discoverSongFX\(budget: min\(0\.8,[^\n]+\n\s*try requirePausedDecks\(\)/);
+    assert.equal((set.match(/discoverSongFX\(/g) || []).length, 1);
+    assert.match(set, /preloaded: openingPair\)\s*openingPair = nil/);
+    assert.match(flow, /if queued != nil \{[\s\S]*?ownsPair\(\)[\s\S]*?CueProof.atStart\(decks\[deck\]\)/);
+    assert.doesNotMatch(flow, /analysed\[\w+\.title\]/);
+});

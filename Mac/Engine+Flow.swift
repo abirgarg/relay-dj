@@ -1,6 +1,10 @@
 import AppKit
 import JavaScriptCore
 
+private extension TrackRow {
+    var analysisID: String { AnalysisCache.id(title: title, artist: artist) }
+}
+
 // App flow: connecting to djay, reading the playlist, loading songs and the set runner.
 extension Engine {
     // MARK: connection
@@ -198,7 +202,8 @@ extension Engine {
         var stable = 0, autoPlayed = false
         var duration: Double?
         let began = ContinuousClock.now
-        let timeout = min(12, max(2, preparationTimeAvailable()))
+        let startupRoom = flowState.loadDeadline.map { max(0, -seconds(since: $0)) } ?? .infinity
+        let timeout = min(12, max(2, min(startupRoom, preparationTimeAvailable())))
         while seconds(since: began) < timeout {
             try await link.wait(0.12)
             let r = djay.read(deck)
@@ -476,9 +481,25 @@ extension Engine {
 
     /// Remembers djay's measured tempo and key for this set and for later sets.
     func learn(_ track: TrackRow, _ bpm: Double, _ key: String) {
-        analysed[track.title] = (bpm, key)
+        guard (40...250).contains(bpm), !track.title.isEmpty else { return }
+        let id = track.analysisID
+        if let known = analysed[id], known.bpm == bpm, known.key == key { return }
+        analysed[id] = (bpm, key)
         analysisCache.record(title: track.title, artist: track.artist, bpm: bpm, key: key)
         analysisCache.save()
+    }
+
+    func recallAnalysis(_ rows: [TrackRow]) {
+        if analysisCache.entries.isEmpty { analysisCache = AnalysisCache.load() }
+        var known = 0
+        for row in rows {
+            let id = row.analysisID
+            if analysed[id] == nil, let hit = analysisCache.entries[id] {
+                analysed[id] = (hit.bpm, hit.key)
+                known += 1
+            }
+        }
+        if known > 0 { note("Tempo and key already known for \(known) songs from earlier sets") }
     }
 
     func readSource(_ playlist: String?, limit: Int = 240) async throws -> (String, [TrackRow]) {
@@ -489,19 +510,14 @@ extension Engine {
         try djay.selectPlaylist(name)
         let rows = try await waitForTable(name, limit: limit)
         guard rows.count >= 2 else { throw BridgeIssue("“\(name)” needs at least two songs.") }
-        if analysisCache.entries.isEmpty { analysisCache = AnalysisCache.load() }
-        var known = 0
-        for row in rows where analysed[row.title] == nil {
-            if let hit = analysisCache.lookup(title: row.title, artist: row.artist) { analysed[row.title] = (hit.bpm, hit.key); known += 1 }
-        }
-        if known > 0 { note("Tempo and key already known for \(known) songs from earlier sets") }
+        recallAnalysis(rows)
         return (name, rows)
     }
 
     func order(_ rows: [TrackRow], count: Int, favorites: [[String: Any]]) throws -> [TrackRow] {
         let metadata = rows.map { row -> [String: Any] in
             var meta = row.metadata
-            if let known = analysed[row.title] { meta["bpm"] = known.bpm; meta["key"] = known.key }
+            if let known = analysed[row.analysisID] { meta["bpm"] = known.bpm; meta["key"] = known.key }
             return meta
         }
         let r = try call("planSet", [metadata, favorites, min(200, max(2, count)), options.shape, Int.random(in: 1...2_000_000_000), options.style]).toDictionary() ?? [:]
@@ -511,11 +527,12 @@ extension Engine {
         plan = ordered.enumerated().map { i, t in
             let n = notes.indices.contains(i) ? notes[i] : [:]
             let link = [n["harmony"] as? String ?? "", n["tempo"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-            return PlanStep(id: i, title: t.title, artist: t.artist, bpm: t.bpm, key: n["key"] as? String ?? t.key,
+            let hit = analysed[t.analysisID]
+            return PlanStep(id: i, title: t.title, artist: t.artist, bpm: hit?.bpm ?? t.bpm, key: n["key"] as? String ?? hit?.key ?? t.key,
                             energy: (n["energy"] as? Double) ?? 0.5, link: link)
         }
         let shape = ["flow": "Flow", "lift": "Rise", "arc": "Arc", "peak": "Peak"][options.shape] ?? "Flow"
-        planSummary = "\(shape) · \(rows.count) read · \(ordered.filter { $0.bpm > 0 }.count) with BPM · \(r["keys"] as? Int ?? 0) with key"
+        planSummary = "\(shape) · \(rows.count) read · \(plan.filter { $0.bpm > 0 }.count) with BPM · \(r["keys"] as? Int ?? 0) with key"
         return ordered
     }
 
@@ -608,18 +625,25 @@ extension Engine {
     func observeLiveSection(_ deck: Int, reading r: DeckReading) {
         guard deck == flowState.observeDeck, r.playKnown, r.playing, !r.loopOn,
               normalized(r.title) == flowState.loadedTitles[deck],
-              let left = r.sectionBars, left > 0, !r.section.isEmpty, normalized(r.section) != "trim" else { return }
+              let left = r.sectionBars, left > 0, normalized(r.section) != "trim" else { return }
+        let label = r.section.isEmpty ? "Phrase" : r.section
         if !maps[deck].indices.contains(flowState.observedIndex ?? -1) {
             flowState.observedIndex = locate(deck, r)
         }
         let previous = flowState.observedIndex
-        if previous.map({ maps[deck][$0].name != r.section }) ?? true || left > (flowState.lastBars ?? left) {
+        let reset = left > (flowState.lastBars ?? left)
+        // A label can arrive mid-phrase. Keep the measured boundary,
+        // even if djay briefly hides it again during analysis.
+        if let i = previous, !reset, maps[deck][i].name == "Phrase", !r.section.isEmpty {
+            maps[deck][i] = SongSection(name: label, bars: maps[deck][i].bars)
+        }
+        if previous.map({ !r.section.isEmpty && maps[deck][$0].name != label }) ?? true || reset {
             let next = previous.map { $0 + 1 } ?? maps[deck].count
             if next == maps[deck].count {
                 if maps[deck].isEmpty { flowState.observedBoundary[deck] = Double(left) }
-                maps[deck].append(SongSection(name: r.section, bars: left))
+                maps[deck].append(SongSection(name: label, bars: left))
                 flowState.observedIndex = next
-            } else if maps[deck][next].name == r.section {
+            } else if maps[deck][next].name == label || r.section.isEmpty {
                 flowState.observedIndex = next
             } else {
                 flowState.observedIndex = locate(deck, r)
@@ -696,13 +720,13 @@ extension Engine {
         let pool = rows.filter { t in
             guard !used.contains(t.index), !flowState.playedTitles.contains(normalized(t.title)),
                   t.seconds == 0 || t.seconds > 60, previous.isDisjoint(with: artistsOf(t.artist)) else { return false }
-            let bpm = analysed[t.title]?.bpm ?? t.bpm
+            let bpm = analysed[t.analysisID]?.bpm ?? t.bpm
             return bpm == 0 || now == nil || (sameLane(now, bpm) && sameLane(cur.bpm ?? now, bpm))
         }
         guard !pool.isEmpty else { return [] }
         let candidates: [[String: Any]] = pool.map { t in
             var meta = t.metadata
-            if let known = analysed[t.title] { meta["bpm"] = known.bpm; meta["key"] = known.key }
+            if let known = analysed[t.analysisID] { meta["bpm"] = known.bpm; meta["key"] = known.key }
             return meta
         }
         let current: [String: Any] = ["bpm": now ?? 0, "key": cur.key, "artist": cur.artist]
@@ -722,8 +746,10 @@ extension Engine {
                          deadline: ContinuousClock.Instant, progress: Double) async throws -> TrackRow? {
         guard let link else { throw CancellationError() }
         try requirePausedDecks()
+        flowState.loadDeadline = deadline
+        defer { flowState.loadDeadline = nil }
         for _ in 0..<limit {
-            guard deadline > .now, let candidate = try ranked(rows, against: 0, used: used, progress: progress).first else { break }
+            guard -seconds(since: deadline) > 2.1, let candidate = try ranked(rows, against: 0, used: used, progress: progress).first else { break }
             used.insert(candidate.index)
             guard try await tryLoad(candidate, on: 1) else { continue }
             try requirePausedDecks()
@@ -745,22 +771,35 @@ extension Engine {
         return nil
     }
 
-    func loadNext(on deck: Int, against live: Int, rows: [TrackRow], used: inout Set<Int>, progress: Double) async throws -> TrackRow? {
+    func loadNext(on deck: Int, against live: Int, rows: [TrackRow], used: inout Set<Int>, progress: Double,
+                  preloaded: TrackRow? = nil) async throws -> TrackRow? {
         guard let link else { throw CancellationError() }
         var attempted = Set<Int>()
+        var queued = preloaded
         while attempted.count < 12 {
             try await checkLive(live)
             refresh()
             let room = runway(live)
             guard room >= 14 * barPeriod(live) + 6 else { return nil }
             let choices = try ranked(rows, against: live, used: used.union(attempted), progress: progress)
-            guard let track = choices.first else { return nil }
+            guard let track = queued ?? choices.first else { return nil }
             attempted.insert(track.index)
-            guard try await tryLoad(track, on: deck) else { used.insert(track.index); continue }
+            if queued != nil {
+                queued = nil
+                guard ownsPair(), decks[deck].playKnown, !decks[deck].playing,
+                      normalized(decks[deck].title) == normalized(track.title),
+                      CueProof.atStart(decks[deck]), (faderToward(deck) ?? 1) <= 0.005 else {
+                    flowState.hasControl = false
+                    throw BridgeIssue("The prepared second song changed before playback. Control released.")
+                }
+            } else {
+                guard try await tryLoad(track, on: deck) else { used.insert(track.index); continue }
+            }
             let began = ContinuousClock.now
             while decks[deck].bpm == nil || (decks[live].tempo ?? decks[live].bpm) == nil {
                 guard seconds(since: began) < 14, preparationTimeAvailable() > 0.8 else { break }
                 try await link.wait(0.25)
+                try await checkLive(live)
                 refresh()
             }
             let got = decks[deck]
@@ -783,7 +822,12 @@ extension Engine {
             }
             try await checkLive(live)
             refresh()
-            try await mapForSet(deck, budget: min(35, preparationTimeAvailable()))
+            let initialBudget = 14.65 - seconds(since: started)
+            if evidence?.extra["bothDecksReadySeconds"] == nil, initialBudget > 0.8 {
+                try await mapForSet(deck, budget: min(initialBudget, preparationTimeAvailable()))
+            } else {
+                try await mapForSet(deck, budget: min(35, preparationTimeAvailable()))
+            }
             // djay labels sections a little after the BPM. While the live song
             // has runway, wait for the labels and map again (silent deck), so
             // the first move is planned from the incoming song's structure.
@@ -799,13 +843,7 @@ extension Engine {
                     let d = decks[deck]
                     note("Deck \(deck + 1) waiting for djay · BPM \(d.bpm == nil ? "no" : "yes") · label \(d.section.isEmpty ? "none" : d.section) \(d.sectionBars.map(String.init) ?? "–") · clock \(d.remaining == nil ? "no" : "yes") · at \(Int(d.elapsed ?? -1)) s")
                 }
-                if decks[deck].sectionBars != nil, !decks[deck].section.isEmpty {
-                    // An early attempt may have left the silent deck past its start.
-                    if let djay, (decks[deck].elapsed ?? 0) > 1, !decks[deck].playing {
-                        try djay.menu(["Deck \(deck + 1)", "Go to Beginning"])
-                        try await link.wait(0.4)
-                        refresh()
-                    }
+                if decks[deck].sectionBars != nil {
                     try await mapForSet(deck, budget: min(35, preparationTimeAvailable() - 30))
                 }
             }
@@ -819,13 +857,14 @@ extension Engine {
     func publishPlan(_ played: [TrackRow], upcoming: [TrackRow]) {
         let all = played + upcoming.filter { u in !played.contains { $0.index == u.index } }
         plan = all.enumerated().map { i, t in
-            let known = analysed[t.title]
+            let known = analysed[t.analysisID]
             let bpm = known?.bpm ?? t.bpm
             let key = known?.key ?? t.key
             var link = ""
             if i > 0 {
                 let prev = all[i - 1]
-                let pb = analysed[prev.title]?.bpm ?? prev.bpm, pk = analysed[prev.title]?.key ?? prev.key
+                let previous = analysed[prev.analysisID]
+                let pb = previous?.bpm ?? prev.bpm, pk = previous?.key ?? prev.key
                 let tempo = (try? call("tempoRelation", [pb, bpm]).toDictionary())?["label"] as? String ?? ""
                 let harmony = (try? call("keyRelation", [pk, key]).toDictionary())?["label"] as? String ?? ""
                 link = [harmony, tempo].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -883,12 +922,28 @@ extension Engine {
             guard ordered.count >= 2 else { throw BridgeIssue("Not enough distinct songs.") }
             first = try await loadOpening(ordered, used: &used)
         }
+        recentArtists = [artistsOf(first.artist)]
+        flowState.playedTitles = [normalized(first.title)]
+        var openingPair: TrackRow?
+        if adoption == nil, seconds(since: started) < 9.1 {
+            // One masked load only. Reuse the measured pair after Play. Do
+            // not open FX while joining a live set or waiting for a stream.
+            openingPair = try await pausedCandidate(eligible, used: &used, limit: 1,
+                deadline: started.advanced(by: .seconds(11.3)), progress: 1 / Double(estimate))
+        }
         try await prepareTempoSession()
         await quantizeOn()
         if adoption == nil {
+            if openingPair != nil, options.fx, ownsPair(), seconds(since: started) < 11.6 {
+                try requirePausedDecks()
+                try await discoverSongFX(budget: min(0.8, 12 - seconds(since: started)))
+                try requirePausedDecks()
+            } else if options.fx {
+                evidence?.feature("fxtab", 0, "skipped · no verified parked pair within startup budget")
+            }
             // Use a bounded prefix if analysis is ready. If it isn't, start
             // playback and map labels passively from the first downbeat.
-            if decks[live].bpm != nil {
+            if openingPair == nil, decks[live].bpm != nil {
                 try await mapForSet(live, budget: min(3.5, 11 - seconds(since: started)))
             }
             try await cueFirstBeat(live)
@@ -905,8 +960,6 @@ extension Engine {
         if adoption == nil, flowState.observedBoundary[live] == 0, let opening = maps[live].firstIndex(where: { normalized($0.name) != "trim" && $0.bars > 0 }) {
             anchorGrid(live, at: opening)
         }
-        recentArtists = [artistsOf(first.artist)]
-        flowState.playedTitles = [normalized(first.title)]
         var played = [first]
         var m = mix; m.nowIndex = 0; mix = m
         publishPlan(played, upcoming: ordered)
@@ -924,15 +977,19 @@ extension Engine {
         var expanded = preview.count < 24
         while options.startupTest || musicRemaining > 46 {
             let index = played.count
-            let progress = min(1, Double(index) / Double(estimate))
+            let progress = min(1, max(1 / Double(estimate), 1 - musicRemaining / total))
             refresh()
             if !expanded, index > 1, preparationTimeAvailable() > 45 {
                 rows = try await waitForTable(name)
+                recallAnalysis(rows)
                 expanded = true
             }
-            var next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
+            var next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used,
+                                          progress: progress, preloaded: openingPair)
+            openingPair = nil
             if next == nil, !expanded, preparationTimeAvailable() > 35 {
                 rows = try await waitForTable(name)
+                recallAnalysis(rows)
                 expanded = true
                 next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
             }
@@ -1002,10 +1059,10 @@ extension Engine {
             if glideDeck != nil { await glideStep() }
             try await idle(min(0.9, max(0, musicRemaining)))
         }
+        _ = try await confirmMotion(live: live)
         if options.pauseAtEnd {
             try await endCheckPlayback(live)
         } else {
-            _ = try await confirmMotion(live: live)
             evidence?.extra["musicEndSeconds"] = seconds(since: started)
         }
         await cleanUp(after: false)
@@ -1220,6 +1277,7 @@ struct FlowState {
     var playedTitles = Set<String>()
     var musicDeadline: ContinuousClock.Instant?
     var preparationDeadline: ContinuousClock.Instant?
+    var loadDeadline: ContinuousClock.Instant?
     var emergencyKey: ContinuousClock.Instant?
     var loadSkips = 0
     var runwayMoves = 0

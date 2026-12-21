@@ -4,6 +4,17 @@
 
 The saved djay 6.0.2 inspection shows an `FX, Deck N` button with help text “Shows options”, a separate toolbar `FX Bar` toggle at 0, and three deck FX Enabled and Assignment menu paths. The saved assignment submenus were empty. The deck button had no selected-state proof. No free effect, beat slider or wet/dry increment was verified on that surface. The 5% measurements for the mixer do not establish the FX increments.
 
+The saved paused check `837E06A7` opened and restored the shared toolbar twice in 0.820 s of discovery. On both decks Relay found `FX 1 Parameter` and `FX 3 Parameter` by description. That report did not distinguish absent controls from duplicates or establish slider roles. It could not verify any assignment, wet/dry, beat setting, switch or reversible deck tab. **Gate, Echo and Reverb remain unavailable on that evidence.** No safe writable aliases have been established.
+
+## Paused discovery and reporting
+
+- A regular set may call `try await discoverSongFX(budget: 0.8)` once before Play when Relay owns both loaded songs, both decks are paused, FX is enabled and startup has time left. Skip a live adoption. Pass a smaller budget when necessary. The final 0.25 s is reserved for reversal and rescanning. Budgets at or below that reserve skip discovery. The limit is soft because a dispatched AX operation and verified restoration may take longer.
+- The shared toolbar is checked once for both decks, using independent deck and slot descriptions. Each deck tab still needs a separate selector. Before every discovery input Relay checks both owned titles, Apple Music, both paused transports and the guarded link. A takeover stops even restoration. The prior view must be confirmed before an accent can be planned.
+- Only `--extras` records `songFXInventory.before` and, when accessible, `songFXInventory.tab.1`, `songFXInventory.tab.2` and `songFXInventory.bar`. Each contains `controls` and `truncated`. The bounded scan skips library tables and menus, reports visible AX roles, allowlisted control labels, lock indicators and on/off/unknown switch readings. Unrecognized sliders use a fixed placeholder. It never emits raw titles, help, identifiers or free-form values. The label vocabulary includes possible alternate spellings for diagnosis only. A false lock flag confers no entitlement.
+- `songFX.<deck>.<view>.<slot>` separates missing, hidden, ambiguous, locked and identified controls. Compare the panel `switch` with `menuSwitch` during extras. A disagreement, missing assignment or absent explicit free marker blocks all slot writes.
+
+## Requirements for a usable slot
+
 The implementation treats the following as a **runtime acceptance contract**, pending a paused check. A layout that fails a check leaves the musical transition intact without the accent.
 
 - The deck tab must have explicit selection state. To switch away from a prior view, Relay needs one selected, safe, directly pressable tab and a way to confirm both selections. It skips unknown prior views and pop-ups. A separately identified toolbar FX Bar can be opened when its other three toggles are off. Both views require the same deck-specific slot proof.
@@ -33,6 +44,6 @@ All steps use `deck: "out"` and `arg.effect` equal to `gate`, `echo` or `reverb`
 1. `fxtab.prepare` takes `rate` 0.5 for Gate or 1 for Echo. Omit it for Reverb. Resolve the verified slot, save its exact current state, select the division while disabled, then ease wet/dry to 10% and parameter to 25% over three beats.
 2. `fxtab.on` verifies arrival, coverage and the switch. If preparation was unavailable or the activation conditions do not hold, skip the accent.
 3. `fxtab.ramp` takes `parameter` (`wetDry` or `parameter`), `to`, `beats` (0.5–16) and `curve`. The two slider lanes run concurrently. The parameter is capped at 50%. A second target on one lane requires confirmed arrival.
-4. `fxtab.off` checks dry arrival and verifies bypass. `fxtab.restore` starts returning the disabled sliders. Tidy after handoff and guarded cleanup cancel only the owned FX lanes, finish the exact return and confirm the original view. A lost guard stops further input and an unverifiable return is reported as a failure.
+4. `fxtab.off` checks dry arrival and verifies bypass. `fxtab.restore` starts returning the disabled sliders. Tidy after handoff and guarded cleanup cancel only the owned FX lanes, finish the exact return and confirm the original view. Every slider step checks the expected level and beat setting. A manual change prevents a queued step or cleanup from overwriting that setting. A lost guard stops further input and an unverifiable return is reported as a failure.
 
-`Tests/songfx.test.js` checks the builders, envelope timing, capability gates, interruption recovery and both directions offline. These simulations do not establish entitlement, audibility or live AX behavior.
+`Tests/songfx.test.js` checks the builders, envelope timing, capability gates, interrupted readbacks and both deck directions offline. Synthetic toolbar fixtures cover the incomplete slot pattern above, hidden and duplicate controls, redaction, a bar already open, operator takeover and exact restoration. These simulations do not establish entitlement, audibility or live AX behavior.

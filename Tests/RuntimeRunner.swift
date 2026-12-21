@@ -82,6 +82,30 @@ enum RuntimeRunner {
         let js = try engine.loadPlanner()
         engine.js = js
         precondition(engine.link == nil && engine.djay == nil)
+        let same = AnalysisCache.id(title: "Home", artist: "A")
+        precondition(same == AnalysisCache.id(title: " HOME ", artist: "a"))
+        precondition(same != AnalysisCache.id(title: "Home", artist: "B"))
+        engine.flowState.observeDeck = 0
+        engine.flowState.loadedTitles[0] = "test"
+        var r = DeckReading(title: "Test", bpm: 128, sectionBars: 8, playing: true, playKnown: true)
+        engine.observeLiveSection(0, reading: r)
+        precondition(engine.maps[0] == [SongSection(name: "Phrase", bars: 8)])
+        precondition(engine.grids[0]?.provisional == true)
+        r.sectionBars = 7
+        r.section = "Intro"
+        engine.observeLiveSection(0, reading: r)
+        precondition(engine.maps[0] == [SongSection(name: "Intro", bars: 8)])
+        r.section = ""
+        r.sectionBars = 6
+        engine.observeLiveSection(0, reading: r)
+        precondition(engine.maps[0].count == 1)
+        r.sectionBars = 16
+        engine.observeLiveSection(0, reading: r)
+        precondition(engine.maps[0].count == 2 && engine.maps[0].last?.bars == 16)
+        engine.options.minutes = 12
+        engine.flowState.musicDeadline = .now.advanced(by: .seconds(540))
+        let quarter = engine.setProgress(1)["progress"] as? Double ?? -1
+        precondition((0.249...0.251).contains(quarter))
         let names = js.evaluateScript("Object.keys(globalThis.RelayTechniques)")?.toArray() as? [String] ?? []
         for module in ["tempo", "structure", "eq", "crossfader", "evidence"] {
             precondition(names.contains(module), "Missing \(module) from \(names)")

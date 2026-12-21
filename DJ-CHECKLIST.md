@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 22:16 IST. Verified silent cue recovery offline.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 22:19 IST. Connected Song FX discovery to set startup.
 
 ## App flow
 
@@ -31,7 +31,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
 | B9 Jog and pitch correction | Built | Reversible ±0.1% jog under proven drift only. Simulated timing and readbacks passed. Dedicated Pitch Bend and real response unverified. |
 | B10 Channel faders, gain and key | Built, key unavailable | 837E06A7 restored channel volumes and gain. No reversible key proof. |
-| B11 Song FX tab, part 14 | Integrated, unavailable on measured layout | 837E06A7 opened and restored the FX Bar. Only Parameter 1 and 3 were identifiable. No positive free assignments for Gate, Echo or Reverb. No slot pressed. |
+| B11 Song FX tab, part 14 | Integrated, live FX unavailable | 837E06A7 exposed only Parameter 1 and 3. The expanded diagnostic reports missing, hidden, locked or ambiguous controls. All Gate, Echo and Reverb writes remain gated on measured free assignment and reversal. |
 
 ## Mixing
 

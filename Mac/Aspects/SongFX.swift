@@ -23,7 +23,7 @@ private func fxVisible(_ e: AXUIElement) -> Bool {
 private func fxLocked(_ e: AXUIElement) -> Bool {
     let words = ["AXTitle", "AXDescription", "AXHelp", "AXValue", "AXValueDescription", "AXIdentifier"]
         .map { axText(e, $0) }.joined(separator: " ").lowercased()
-    return words.range(of: #"\bpro\b|premium|lock|paid|not free|subscription|subscribe|purchase|upgrade|trial|unavailable|disabled|restricted|🔒"#,
+    return words.range(of: #"\bpro\b|premium|lock|paid|not free|subscription|subscribe|purchase|upgrade|trial|unavailable|disabled|restricted|sampler|neural\s*mix|looper|presets|hardware pads|crossfader fx|🔒"#,
                        options: .regularExpression) != nil
 }
 
@@ -53,18 +53,69 @@ private struct FXPanel {
     // For the toolbar, pressing the same toggle again hides the bar.
     let prior: AXUIElement?
     let wasOpen: Bool
+    var otherToggles: [AXUIElement] = []
 
     func shows(_ open: Bool) -> Bool {
         guard fxSwitch(selector) == open, fxVisible(selector), !fxLocked(selector) else { return false }
         if view == .tab {
             guard axText(selector, "AXDescription") == "FX, Deck \(deck + 1)" else { return false }
-            if let prior { return fxSwitch(prior) == !open }
-        } else if axText(selector, "AXHelp") != "FX Bar" { return false }
+            if let prior { return fxVisible(prior) && !fxLocked(prior) && fxSwitch(prior) == !open }
+        } else if axText(selector, "AXHelp") != "FX Bar" ||
+                    !otherToggles.allSatisfy({ fxSwitch($0) == false }) { return false }
         return true
     }
 }
 
+// Diagnostic vocabulary only. Never use a partial label, title or help
+// string for targeting. Unknown names may contain library or track data.
+private let fxDiagnosticLabels: Set<String> = {
+    let fields = ["Assignment", "Enabled", "On", "On/Off", "Effect", "Parameter", "Parameter 1", "Parameter 2",
+                  "Wet/Dry", "Dry/Wet", "Wet / Dry", "Dry / Wet", "Mix", "Amount", "Depth", "Intensity",
+                  "Beats", "Beat", "Rate", "Time", "Feedback", "Frequency", "Resonance", "Decay", "Size",
+                  "Gate", "Echo", "Reverb", "Flanger", "Delay"]
+    var names = fields + ["FX", "FX Bar", "Looping", "Loop Roll", "Cue Points", "Instant FX Hold",
+                          "Main Instant FX 1", "Main Instant FX 2", "FX 1", "FX 2", "FX 3"]
+    for prefix in ["FX", "FX 1", "FX 2", "FX 3"] {
+        names += fields.map { prefix + " " + $0 }
+    }
+    names += ["Crossfader", "Filter", "Gain", "Line volume", "Low EQ", "Mid EQ", "High EQ", "Tempo"]
+    return Set(names.flatMap { [$0, $0 + ", Deck 1", $0 + ", Deck 2"] })
+}()
+
+private func fxStateName(_ state: Bool?) -> String {
+    state.map { $0 ? "on" : "off" } ?? "unknown"
+}
+
 private extension DjayControls {
+    // Only the paused feature check walks beyond the existing index. Some
+    // sliders have a title or help label and no AXDescription to index.
+    func fxInventory(timeLeft: () -> Bool) -> [String: Any] {
+        var rows = [[String: Any]](), visited = 0, truncated = false
+        func visit(_ node: AXUIElement, depth: Int) {
+            guard depth < 40, visited < 2200, rows.count < 96, timeLeft() else { truncated = true; return }
+            visited += 1
+            let role = axText(node, "AXRole")
+            guard !["AXTable", "AXOutline", "AXRow", "AXCell", "AXMenu"].contains(role) else { return }
+            if ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXSlider", "AXStaticText"].contains(role) {
+                let label = ["AXDescription", "AXTitle", "AXHelp"].lazy.map { axText(node, $0) }
+                    .first { fxDiagnosticLabels.contains($0) }
+                if (label != nil || role == "AXSlider"), fxVisible(node) {
+                    var row: [String: Any] = ["role": role, "label": label ?? "unrecognized", "locked": fxLocked(node)]
+                    if ["AXButton", "AXCheckBox", "AXRadioButton"].contains(role) {
+                        row["switch"] = fxStateName(fxSwitch(node))
+                    }
+                    rows.append(row)
+                }
+            }
+            for child in elements(node, "AXChildren") {
+                if truncated { break }
+                visit(child, depth: depth + 1)
+            }
+        }
+        visit(link.window, depth: 0)
+        return ["controls": rows, "truncated": truncated]
+    }
+
     func fxUnique(_ base: String, _ deck: Int) -> AXUIElement? {
         let name = deckName(base, deck)
         let matches = (indexedElements()[name] ?? []).filter(fxVisible)
@@ -100,7 +151,8 @@ private extension DjayControls {
                   let bar = items.first(where: { axText($0, "AXHelp") == "FX Bar" }),
                   items.filter({ !CFEqual($0, bar) }).allSatisfy({ axText($0, "AXHelp") != "FX Bar" && fxSwitch($0) == false }),
                   fxVisible(bar), !fxLocked(bar), fxActions(bar, "AXPress"), let open = fxSwitch(bar) else { return nil }
-            return FXPanel(deck: deck, view: view, selector: bar, prior: nil, wasOpen: open)
+            return FXPanel(deck: deck, view: view, selector: bar, prior: nil, wasOpen: open,
+                           otherToggles: items.filter { !CFEqual($0, bar) })
         }
     }
 }
@@ -183,6 +235,12 @@ private final class FXUse {
     var switchedOn = false
     var skipped = false
     var target = [SongFXParameter: Double]()
+    // A queued ramp does not own a slider the operator moved. Match the
+    // last verified command before each step, including cleanup.
+    var commanded = [SongFXParameter: Double]()
+    func owns(_ p: SongFXParameter, reading: Double) -> Bool {
+        sameFX(reading, commanded[p] ?? original[p])
+    }
     var rateChanged = false
     var probe: (parameter: SongFXParameter, up: Bool, returning: Bool)?
     var measured = Set<SongFXParameter>()
@@ -190,6 +248,7 @@ private final class FXUse {
 }
 
 struct SongFXState {
+    fileprivate var discovering = false
     fileprivate var panel: FXPanel?
     fileprivate var use: FXUse?
     fileprivate var candidates = [Int: [SongEffect: FXCandidate]]()
@@ -198,16 +257,40 @@ struct SongFXState {
 extension Engine {
     // MARK: Discovery and calibration
 
+    // Regular sets also discover while parked. Revalidate before every
+    // dispatch, including an inverse step or a return to the previous view.
+    private func checkSongFXOwnership() throws {
+        guard ownsPair(), djay?.sourceIsAppleMusic == true,
+              !songFXState.discovering || (0...1).allSatisfy({ djay?.toggleState("Play / Pause", $0) == false }) else {
+            flowState.hasControl = false
+            throw BridgeIssue("Song FX lost the original decks, source or paused transport. Control released.")
+        }
+    }
+
     private func inspectSongFX(_ deck: Int, slot: Int, report: Bool) -> FXSlot? {
         guard let djay, let view = songFXState.panel?.view else { return nil }
         let prefix = "FX \(slot) "
-        func field(_ name: String) -> AXUIElement? { djay.fxUnique(prefix + name, deck) }
-        let assignment = field("Assignment"), enabled = field("Enabled")
-        let wet = field("Wet/Dry"), parameter = field("Parameter"), beats = field("Beats")
         var info = [String: String]()
-        for (key, node) in [("assignment", assignment), ("enabled", enabled), ("wetDry", wet),
-                            ("parameter", parameter), ("beats", beats)] {
-            info[key] = node.map { fxLocked($0) ? "locked" : "identified" } ?? "missing or ambiguous"
+        func field(_ name: String, _ key: String) -> AXUIElement? {
+            let base = prefix + name
+            let node = djay.fxUnique(base, deck)
+            if report {
+                if let node { info[key] = fxLocked(node) ? "locked" : "identified" }
+                else {
+                    let nodes = djay.indexedElements()[djay.deckName(base, deck)] ?? []
+                    let visible = nodes.filter(fxVisible).count
+                    info[key] = nodes.isEmpty ? "missing" : visible == 0 ? "hidden" : "ambiguous (\(visible))"
+                }
+            }
+            return node
+        }
+        let assignment = field("Assignment", "assignment"), enabled = field("Enabled", "enabled")
+        let wet = field("Wet/Dry", "wetDry"), parameter = field("Parameter", "parameter"), beats = field("Beats", "beats")
+        if report {
+            info["switch"] = fxStateName(enabled.flatMap(fxSwitch))
+            if songFXState.discovering, evidence?.kind == "extras" {
+                info["menuSwitch"] = fxStateName(djay.menuChecked(["Deck \(deck + 1)", "FX", prefix + "Enabled"]))
+            }
         }
         var reason = "skipped · no verified free assignment"
         defer {
@@ -224,6 +307,7 @@ extension Engine {
         }) else { return nil }
         info["effect"] = effect.rawValue
         let menuProof = !name.hasSuffix(" (Free)") && axText(assignment, "AXHelp") != "Free"
+        reason = "skipped · no checked free menu match"
         let path = ["Deck \(deck + 1)", "FX", "FX \(slot) Assignment", effect.rawValue.capitalized]
         guard let leaf = djay.menuNode(path), !fxLocked(leaf), djay.menuChecked(path) == true,
               !menuProof || axText(leaf, "AXHelp") == "Free" else { return nil }
@@ -261,6 +345,7 @@ extension Engine {
         guard let link, let djay, songFXState.panel == nil, panel.shows(panel.wasOpen) else {
             throw BridgeIssue("The FX view changed before selection.")
         }
+        try checkSongFXOwnership()
         songFXState.panel = panel
         if !panel.wasOpen {
             try link.perform(panel.selector, "AXPress")
@@ -273,6 +358,7 @@ extension Engine {
     private func closeSongFX() async throws {
         guard let panel = songFXState.panel else { return }
         guard let djay, let link, songFXState.use == nil else { throw BridgeIssue("Song FX still owns a slot.") }
+        try checkSongFXOwnership()
         if !panel.wasOpen && !panel.shows(false) {
             let back = panel.prior ?? panel.selector
             let allowed = ["Looping", "Loop Roll", "Cue Points"].map { djay.deckName($0, panel.deck) }
@@ -292,16 +378,19 @@ extension Engine {
     // Each slider is measured independently while disabled on the actual
     // source. One inward step avoids clipping. Reverse exactly that step
     // before accepting the measurement, even for unexpected increments.
-    private func calibrateSongFX(_ use: FXUse) async throws -> Bool {
+    private func calibrateSongFX(_ use: FXUse, timeLeft: () -> Bool) async throws -> Bool {
         guard let djay, let link else { throw CancellationError() }
         let slot = use.slot
         for p in fxParameters {
             try requirePausedDecks()
-            guard djay.sourceIsAppleMusic, slot.status(in: djay) == false, slot.position() == use.original else {
+            guard djay.sourceIsAppleMusic, songFXState.panel?.shows(true) == true,
+                  slot.status(in: djay) == false, slot.position() == use.original else {
                 throw BridgeIssue("Song FX changed before calibration.")
             }
             let start = use.original[p], up = start <= 0.5
             let slider = slot.slider(p)
+            try checkSongFXOwnership()
+            guard timeLeft() else { return false }
             use.probe = (p, up, false)
             try link.perform(slider, up ? "AXIncrement" : "AXDecrement")
             try await awaitSongFX { slot.reading(p).map { $0 != start } == true }
@@ -328,13 +417,15 @@ extension Engine {
         guard let probe = use.probe else { return }
         let slot = use.slot
         try requirePausedDecks()
-        guard let link, let djay, djay.sourceIsAppleMusic, slot.status(in: djay) == false,
+        guard let link, let djay, djay.sourceIsAppleMusic, songFXState.panel?.shows(true) == true,
+              slot.status(in: djay) == false,
               let current = slot.reading(probe.parameter) else {
             throw BridgeIssue("Song FX calibration could not verify the original control.")
         }
         let delta = current - use.original[probe.parameter]
         if delta != 0 && !probe.returning {
             guard (delta > 0) == probe.up else { throw BridgeIssue("Unexpected Song FX slider direction.") }
+            try checkSongFXOwnership()
             use.probe = (probe.parameter, probe.up, true)
             try link.perform(slot.slider(probe.parameter), probe.up ? "AXDecrement" : "AXIncrement")
         }
@@ -348,11 +439,13 @@ extension Engine {
         let slot = use.slot
         guard let goal = restoring ? use.original.rate : slot.effect.rate else { return }
         guard let djay, let link, let beats = slot.beats, slot.status(in: djay) == false,
-              let now = slot.position()?.rate else { throw BridgeIssue("Cannot verify the FX beat setting.") }
+              songFXState.panel?.shows(true) == true, let now = slot.position()?.rate,
+              restoring || now == use.original.rate else { throw BridgeIssue("Cannot verify the FX beat setting.") }
         if now != goal {
-            guard restoring || now == goal * 2 || goal == now * 2 else {
+            guard restoring ? now == slot.effect.rate : (now == goal * 2 || goal == now * 2) else {
                 throw BridgeIssue("The requested FX division is outside the measured range.")
             }
+            try checkSongFXOwnership()
             use.rateChanged = true
             try link.perform(beats, goal > now ? "AXIncrement" : "AXDecrement")
             try await awaitSongFX { slot.position()?.rate == goal }
@@ -362,37 +455,53 @@ extension Engine {
     }
 
     func discoverSongFX(budget: Double = 20) async throws {
-        guard options.fx, let djay, let link, songFXState.panel == nil else { return }
+        guard options.fx, let djay, let link, songFXState.panel == nil, !songFXState.discovering else { return }
         let began = ContinuousClock.now
-        func timeLeft() -> Bool { budget.isFinite && seconds(since: began) < budget }
+        let diagnostics = evidence?.kind == "extras"
+        let limit = budget.isFinite ? max(0, budget) : 0
+        // Reserve time for reversing a probe and rescanning the original
+        // panel. Restoration still takes priority over this soft deadline.
+        func timeLeft() -> Bool { seconds(since: began) < limit - 0.25 }
+        songFXState.candidates.removeAll()
+        var finished = false
+        songFXState.discovering = true
         defer {
+            if songFXState.panel == nil { songFXState.discovering = false }
+            if !finished { songFXState.candidates.removeAll() }
             evidence?.extra["songFXDiscoverySeconds"] = seconds(since: began)
-            evidence?.extra["songFXDiscoveryBudget"] = budget.isFinite ? budget : 0
+            evidence?.extra["songFXDiscoveryBudget"] = limit
             evidence?.extra["songFXCapabilities"] = [songFXCapabilities(0), songFXCapabilities(1)]
         }
+        guard timeLeft() else { evidence?.feature("fxtab", 0, "skipped · discovery budget"); return }
         try requirePausedDecks()
         try link.ensureControl()
-        songFXState.candidates.removeAll()
         guard djay.sourceIsAppleMusic, ownsPair() else {
             for d in 0...1 { evidence?.feature("fxtab", d, "skipped · source or loaded decks unknown") }
             return
         }
-        for d in 0...1 {
-            for view in [FXView.tab, .bar] {
-                let control = "fxtab." + view.rawValue
-                guard timeLeft() else {
-                    evidence?.feature(control, d, "skipped · discovery budget")
-                    continue
+        if diagnostics { evidence?.extra["songFXInventory.before"] = djay.fxInventory(timeLeft: timeLeft) }
+
+        // One toolbar opens both decks. Only the two deck-local selectors
+        // need separate switches. Never assign a shared slider to a deck.
+        for (view, decks) in [(FXView.tab, [0]), (.tab, [1]), (.bar, [0, 1])] {
+            let control = "fxtab." + view.rawValue
+            let owner = decks[0]
+            guard timeLeft() else { evidence?.feature(control, owner, "skipped · discovery budget"); continue }
+            guard let panel = djay.fxPanel(view, owner) else {
+                let locked = view == .tab && djay.fxUnique("FX", owner).map(fxLocked) == true
+                evidence?.feature(control, owner, locked ? "skipped · locked" : "skipped · no reversible selector")
+                continue
+            }
+            try checkSongFXOwnership()
+            guard timeLeft() else { evidence?.feature(control, owner, "skipped · discovery budget"); continue }
+            do {
+                try await openSongFX(panel)
+                if diagnostics {
+                    try checkSongFXOwnership()
+                    let key = view == .bar ? "bar" : "tab.\(owner + 1)"
+                    evidence?.extra["songFXInventory." + key] = djay.fxInventory(timeLeft: timeLeft)
                 }
-                guard let panel = djay.fxPanel(view, d) else {
-                    let locked = view == .tab && djay.fxUnique("FX", d).map(fxLocked) == true
-                    evidence?.feature(control, d, locked ? "skipped · locked" : "skipped · no reversible selector")
-                    continue
-                }
-                try requirePausedDecks()
-                guard timeLeft() else { evidence?.feature(control, d, "skipped · discovery budget"); continue }
-                do {
-                    try await openSongFX(panel)
+                for d in decks where !ownedFX.contains(d) {
                     for index in 1...3 {
                         guard timeLeft() else { evidence?.feature(control, d, "skipped · discovery budget"); break }
                         guard let slot = inspectSongFX(d, slot: index, report: true),
@@ -403,9 +512,9 @@ extension Engine {
                         guard timeLeft() else { evidence?.feature(control, d, "skipped · discovery budget"); break }
                         let use = FXUse(slot, pos)
                         songFXState.use = use
-                        let valid = try await calibrateSongFX(use)
+                        let valid = try await calibrateSongFX(use, timeLeft: timeLeft) && timeLeft()
                         if valid {
-                            try requirePausedDecks()
+                            try checkSongFXOwnership()
                             try await setSongFXRate(use, restoring: false)
                         }
                         try await restoreSongFXSlot()
@@ -413,13 +522,22 @@ extension Engine {
                             songFXState.candidates[d, default: [:]][slot.effect] = FXCandidate(view: view, slot: index)
                         }
                     }
-                } catch {
-                    try link.ensureControl()
-                    evidence?.feature(control, d, "failed · control readback")
-                    try await restoreSongFXSlot()
                 }
-                try await closeSongFX()
+            } catch {
+                evidence?.feature(control, owner, "failed · control readback")
+                try link.ensureControl()
+                try checkSongFXOwnership()
+                try await restoreSongFXSlot()
             }
+            do { try await closeSongFX() }
+            catch {
+                evidence?.feature(control, owner, "failed · prior view unconfirmed")
+                throw error
+            }
+        }
+        try checkSongFXOwnership()
+        finished = true
+        for d in 0...1 {
             for effect in SongEffect.allCases {
                 let candidate = songFXState.candidates[d]?[effect]
                 evidence?.feature("fxtab.\(effect.rawValue)", d, candidate.map {
@@ -456,17 +574,22 @@ extension Engine {
     func stepSongFX(_ deck: Int, slot: Int, parameter: SongFXParameter, up: Bool) throws {
         guard let djay, let link, let use = songFXState.use, use.slot.deck == deck, use.slot.number == slot,
               use.measured.contains(parameter), let target = use.target[parameter],
-              let value = use.slot.reading(parameter), up ? target > value : target < value,
+              let position = use.slot.position(), position.rate == (use.rateChanged ? use.slot.effect.rate : use.original.rate),
+              use.owns(parameter, reading: position[parameter]),
+              up ? target > position[parameter] : target < position[parameter],
               use.slot.assigned(in: djay, confirmMenu: false), fxSwitch(use.slot.enabled) == use.switchedOn,
               songFXState.panel?.shows(true) == true else {
             throw BridgeIssue("Song FX lost its verified slot or slider.")
         }
+        try checkSongFXOwnership()
+        use.commanded[parameter] = position[parameter] + (up ? 0.05 : -0.05)
         try link.perform(use.slot.slider(parameter), up ? "AXIncrement" : "AXDecrement")
     }
 
     private func startSongFXRamp(_ use: FXUse, _ p: SongFXParameter, to: Double, seconds: Double, curve: Curve) throws {
         let lane = use.slot.lane(p)
-        guard use.measured.contains(p), let now = laneValue(lane), sameFX((to - now) * 20, ((to - now) * 20).rounded()),
+        guard use.measured.contains(p), let now = laneValue(lane), use.owns(p, reading: now),
+              sameFX((to - now) * 20, ((to - now) * 20).rounded()),
               (0...1).contains(to), seconds.isFinite, seconds >= 0 else {
             throw BridgeIssue("Song FX cannot reach that position exactly.")
         }
@@ -479,7 +602,7 @@ extension Engine {
     private func songFXArrived(_ use: FXUse) -> Bool {
         guard let pos = use.slot.position(), pos.rate == (use.slot.effect.rate ?? use.original.rate) else { return false }
         return fxParameters.allSatisfy { p in
-            !rampActive(use.slot.lane(p)) && pos[p] == (use.target[p] ?? use.original[p])
+            !rampActive(use.slot.lane(p)) && use.owns(p, reading: pos[p]) && pos[p] == (use.target[p] ?? use.original[p])
         }
     }
 
@@ -512,6 +635,7 @@ extension Engine {
             throw BridgeIssue("Cannot verify the FX assignment or switch.")
         }
         if actual != on {
+            try checkSongFXOwnership()
             if on { use.switchedOn = true }
             try link.perform(slot.enabled, "AXPress")
             try await awaitSongFX { fxSwitch(slot.enabled) == on }
