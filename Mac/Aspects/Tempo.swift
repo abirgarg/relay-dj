@@ -336,7 +336,8 @@ extension Engine {
             // it one 0.1 % step. Either is a smooth release, never a jump.
             let expected = pitch + (up ? 0.001 : -0.001)
             var released = false
-            for _ in 0..<25 {
+            // djay redraws the SYNC button and tempo readout about once a second.
+            for _ in 0..<75 {
                 try await link.wait(0.02)
                 try automationTick()
                 if try !tempoButton("Sync", d), let actual = laneValue(.tempo(d)),
@@ -510,7 +511,7 @@ extension Engine {
         } catch {
             automation.ramps[.tempo(d)] = nil
             evidence?.feature("glide", d, "failed")
-            note("Deck \(d + 1) glide couldn't be verified")
+            note("Deck \(d + 1) glide couldn't be verified · \(error.localizedDescription)")
         }
         glideDeck = nil
         tempoState.gliding = nil
@@ -586,7 +587,7 @@ extension Engine {
             evidence?.feature("tempo", d, "restored")
         } catch {
             evidence?.feature("tempo", d, "restore failed")
-            note("Check tempo on deck \(d + 1) · restore failed")
+            note("Check tempo on deck \(d + 1) · restore failed · \(error.localizedDescription)")
         }
     }
 
