@@ -2,14 +2,14 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:35 IST. Integrated part 11 · channel faders, gain and key guards.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 22:10 IST. Reconciled repository and live evidence.
 
 ## App flow
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| A1 Both decks prepared and sound within 15 seconds | Built | Startup clock and both-decks-ready timings recorded. Test 10 launches under 15 seconds. |
-| A2 Background mixing and tick p99 below 15 ms | Built | Tick and wake histograms, deferred HUD updates. Measure p99 live. |
+| A1 Both decks prepared and sound within 15 seconds | Live retest required | EFC384D4 on e879b9cc reached music at 9.34 s and both maps at 13.95 s. One launch only. 44753B50 took 53.5 s for both. |
+| A2 Background mixing and tick p99 below 15 ms | Failed on prior check | 837E06A7 measured 32.8 ms tick p99 and 28.1 ms wake p99. Target below 15 ms. |
 | A3 Wait for redraws and stop on genuine dialogs | Built | Same-window redraw guard and strict menu allowlist. Verify real redraw and dialog behavior. |
 | A4 Closing the board leaves the set running | Built | Window close keeps session, menu bar Release remains. Live interaction pending. |
 | A5 Adopt one live deck only from the UI | Built | Automatic runs require pause. Adoption is reserved for the UI. |
@@ -21,17 +21,17 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| B1 Crossfader | Built | Round 2 passed 13 focused tests. Verify live step travel, stabs, cuts and curve restoration. |
-| B2 Low, mid and high EQ | Built | Round 2 EQ builder and validator tests passed in isolation. 5% increment measured 21 Dec. Full live exchanges pending. |
-| B3 Filter and FX | Built | Offline sweeps, breathing, throw and brake guards. All slot toggles skipped on saved empty assignment menus. |
+| B1 Crossfader | Built | 837E06A7 recorded curve restoration, crossfader travel, stabs, cut and slam on paused decks. Handoff still needs proof. |
+| B2 Low, mid and high EQ | Built | 837E06A7 exercised all three bands and the bass exchange with parked decks. |
+| B3 Filter and FX | Built, FX unavailable | 837E06A7 exercised filter sweeps. Empty assignments disable slot effects. |
 | B4 Beat grid and phrasing | Built | Observed-grid and quantize checks tested in simulation. Measure both live phases and actual drift. |
-| B5 Song maps and scrolling sections | Built | Section map budget and cache tested offline. Verify actual seek latency and board refresh. |
-| B6 Loops and rolls | Built | Loop extension, one-beat shortening floor and short fills. Need real timing and restoration evidence. |
-| B7 Tempo | Built | Native and audible tempo checks with paused SYNC guards. Pending live readback. |
+| B5 Song maps and scrolling sections | Failed in set | FD0FF2FD loaded two three-section prefixes. Deck 2 failed cue verification before the first handoff. |
+| B6 Loops and rolls | Built | 837E06A7 exercised 4, 8 and 16 bar loops. Shortening, fills and release timing need live playback evidence. |
+| B7 Tempo | Built, retest required | 837E06A7 preserved the owner's existing SYNC. Tempo changes skipped. |
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
 | B9 Jog and pitch correction | Built | Reversible ±0.1% jog under proven drift only. Simulated timing and readbacks passed. Dedicated Pitch Bend and real response unverified. |
-| B10 Channel faders, gain and key | Built | Verified in Swift simulation. Channel overlays and gain trim need live evidence. Key writes remain unavailable. |
-| B11 Song FX tab, part 14 | Built in isolation | Paused discovery and verified restoration for Gate, Echo and Reverb. Slots need explicit free labels and assignment checks. No current live evidence. |
+| B10 Channel faders, gain and key | Built, key unavailable | 837E06A7 restored channel volumes and gain. No reversible key proof. |
+| B11 Song FX tab, part 14 | Integrated, unavailable on measured layout | 837E06A7 opened and restored the FX Bar. Only Parameter 1 and 3 were identifiable. No positive free assignments for Gate, Echo or Reverb. No slot pressed. |
 
 ## Mixing
 
@@ -47,9 +47,9 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| D1 Offline checks | In progress | The previous handoff reports 102 tests. Rerun after integration. Seven curves × eight lanes × five readback delays simulated |
-| D2 Live feature check | Pending | Paused checks now have an input interlock. No Phase 3 attempt has been made against the new build. |
-| D3 Ten starts and four hidden 12-minute sets | Pending | Mainstage, Techno, Hypnotic and Festival. Verify timing, transport, fader, reloads, sound and rule compliance |
+| D1 Offline checks | Retest required | Prior handoff logged 200 tests. Repeat the full suite after cue and transport fixes. |
+| D2 Live feature check | Inconclusive | 837E06A7 before mapping fixes had 15 verified items, three unavailable and two failures. New signed check required. |
+| D3 Ten starts and four hidden 12-minute sets | Failed on prior build | FD0FF2FD mainstage ended at 95.45 s. No outgoing pause, handoff, reload or final park proof. Restart ten launches and four sets after fixes. |
 | D4 Listening session | Pending | Only measured runs and actual listener choices count |
 
 The prior recording and reports provide comparison material. No earlier success is carried forward to this build.
