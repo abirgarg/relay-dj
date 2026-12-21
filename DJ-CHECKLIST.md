@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). As of 21 Dec 15:10 IST, first-round code is integrated and second-round drafts are under review. No live test is running.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:14 IST. Song FX shared interface prepared.
 
 ## App flow
 
@@ -32,7 +32,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B9 Jog and pitch correction | Pending | Require drift evidence |
 | B10 Channel faders, gain and key | Pending | Measure and restore controls |
 
-| B11 Song FX tab, part 14 | In progress | Gate chops, Echo tails, Reverb washes, beat settings, wet/dry and parameter lanes. Free control identity, 5% travel on the tab, and exact restoration need verification. |
+| B11 Song FX tab, part 14 | In progress | Separate tab discovery and fxtab handlers in isolation. Wet/dry and parameter lanes scoped to deck and slot. No verified free slot or slider yet. |
 
 ## Mixing
 

@@ -87,7 +87,7 @@ Status key:
 | Cue Points ▸ Set Start CUE | ⌥Q [⌥P] | |
 | Cue Points ▸ **Set Cue Point 1–4** | ⌥W ⌥E ⌥R ⌥T [⌥O ⌥I ⌥U ⌥Y] | sets a hot cue at the playhead (**probe**) |
 | Cue Points ▸ Clear Start CUE | — | |
-| Cue Points ▸ **Clear Cue Points** | ⌥⇧Q [⌥⇧P] | clears **all** cues of the song: only allowed when every cue on it was placed by Relay |
+| Cue Points ▸ **Clear Cue Points** | ⌥⇧Q [⌥⇧P] | forbidden in every case. Only individually owned cues may be removed, one pad at a time |
 | Looping ▸ Auto Loop / Loop Half / Loop Double | A, ⌥S, ⌥D [L, ⌥J, ⌥K] | verified |
 | Looping ▸ Loop In / Loop Out | S, D [J, K] | manual loop points |
 | Looping ▸ Activate Loops on Entry | — | |
@@ -110,7 +110,7 @@ At 23:45 both decks were playing:
 - deck 2 at 130 BPM, muted by the crossfader at 0 %;
 - gain 43 % / 42 %, line volume 100 %, Quantize on, Key Lock on, crossfade curve Default.
 
-The active probe waits until both decks are paused.
+The saved scan above describes an earlier session. See the subsequent paused probe below.
 
 ## Probe results, 21 Dec 2026 12:35 (`Tools/probe/probe active`, deck 2, both decks paused)
 

@@ -1,6 +1,6 @@
 # Relay DJ overhaul: the contract every part follows
 
-Read with `DJ-OVERHAUL-PLAN.md` (goals, checklist) and `docs/djay-controls.md` (what djay exposes).
+Read with `plan_overhaul.md` (goals, checklist) and `docs/djay-controls.md` (what djay exposes).
 
 ## 1. Architecture after Phase 0
 
@@ -50,7 +50,8 @@ A move is a list of steps produced by `Planner.js`:
 |---|---|---|
 | `xf.*` | `performCrossfader` | part 2 |
 | `eq.*` | `performEQ` | part 3 |
-| `knob.*`, `fx.*` | `performKnobs` | part 4 |
+| `knob.*`, `fx.*` | `performKnobs` for filters, transition effects and brake | part 4 |
+| `fxtab.*` | `performSongFX` for the separate per-deck song FX panel | part 14 |
 | `phrase.*` | `performPhrase` | part 5 |
 | `struct.*` | `performStructure` | part 6 |
 | `loop.*` | `performLoops` | part 7 |
@@ -103,13 +104,14 @@ laneValue(.tempo(deck))                        // current reading
 - `.volume(deck)` (line volume, 1 = full);
 - `.gain(deck)` (0.5 unity);
 - `.tempo(deck)` (pitch offset fraction).
+- `.songFX(deck, slot, .wetDry)` / `.songFX(deck, slot, .parameter)` are private to `fxtab.*`. Key the increment by deck, slot and parameter, then verify each endpoint. No direct `lane.ramp` entry.
 
 **Curves:** `linear`, `easeIn`, `easeOut`, `sCurve`, `exp`, `log`.
 
 **How it steps:**
 - One tick, run every ~8 ms from every wait loop (move runner, ride loop, idle, waitUntil, fades), sends the steps due on every lane.
 - The crossfader steps 2 % per key press; tempo 0.1 % per nudge key.
-- AX sliders step by an increment learned on the first press: the filter is 5 %; EQ, gain and volume are expected 5 %, to be confirmed by the probe.
+- The paused 21 Dec probe measured 5% steps for line volume, gain, EQ and filter. Measure FX tab controls separately.
 - Values are re-read four times a second.
 - The report gets `tickJitterMs` (p50/p90/p99/max) and lane counts.
 
@@ -120,6 +122,15 @@ From the planner, the generic step is:
 ```
 
 Aspect verbs (`eq.ramp`, `knob.filter`, `fader.ramp`, `xf.ramp`, …) should build on `ramp` and add the musical meaning: originals for restore, kill semantics, evidence.
+
+### 3.1 Song FX tab
+
+part 14 owns `Mac/Aspects/SongFX.swift`, `Mac/techniques/songfx.js`, `Tests/songfx.test.js` and `docs/aspects/songfx.md`. The lead owns routing in `MoveRunner` via `Engine.performExtended`, state, lane execution, cleanup and extras hooks.
+
+1. Discover the FX tab only with both decks stopped, snapshot the prior view, and rescan after any verified switch. A generic FX bar or a slot number cannot identify a free effect.
+2. `fxtab.prepare` checks the exact deck, slot, free assignment, original switch and parameters. `fxtab.on`, `fxtab.ramp`, `fxtab.off`, `fxtab.restore` must share the same ownership. The ramp carries `arg.parameter` of `wetDry` or `parameter`, plus `to`, `beats` and `curve`. Never expose a paid, unknown or user-enabled slot to writes.
+3. The designer can add `songfx.gateChop`, `echoTail` or `reverbWash` only on a verified capable deck. Keep pads and transition FX clear on that side. The base move must remain viable when every optional overlay is absent.
+4. Return the mix to dry and restore the exact original readings, assignment and view. A loss of control or operator takeover ends input. Mark unconfirmed restoration in the report.
 
 ## 4. Technique modules (`Mac/techniques/<aspect>.js`)
 
@@ -159,7 +170,7 @@ These are pure functions, with no djay access. Each module registers itself:
 - **Trigger pads:**
   - Relay may place **temporary** hot cues (drop, build, hook) on empty pads only. The owner's own cues are never touched.
   - It deletes only the cues it placed, at set end. After a crash, they are deleted when that song next loads.
-  - `Clear Cue Points` clears **every** cue of a song. Only `Aspects/Pads.swift` may send it, and only when every cue on that song was placed by Relay.
+  - `Clear Cue Points` is **never permitted**. Place a temporary cue only when an individual delete operation and ownership are both verifiable.
 
 ## 6. Safety invariants (`Tests/safety.test.js` enforces them)
 
@@ -172,10 +183,11 @@ These are pure functions, with no djay access. Each module registers itself:
   - Shift Downbeat, Reset Sections, Toggle Section Editing, BPM Half / Double (these edit djay's analysis).
 - No network, no screen or audio capture, no subprocesses inside Relay.
 
-## 7. What is verified live vs not (probe pending)
+## 7. Live evidence and unknowns
 
 - **Verified earlier:** transport, crossfader keys (2 % steps, jumps), EQ kills, filter 5 % steps, loops 4→64, loop half/double, rolls (⌃1…5), FX 1 echo, brake, sync, tempo nudge 0.1 %, phrase beat jump, Quantize menu.
-- **Not yet measured:** the pending probe (waiting for djay to be idle) will measure these; the lead forwards results. Until then:
+- **21 Dec probe** measured 5% slider increments and a reversible beat jump length change. Treat the original jump mode as an owner setting. Flow owns Phrase mode and restoration. A hidden pad view can hide cue controls.
+- **Still unmeasured**
   - cue pad state readout;
   - Set Cue Point via ⌥W;
   - pressing an empty pad;
@@ -183,8 +195,7 @@ These are pure functions, with no djay access. Each module registers itself:
   - Magic Cue Points;
   - Pitch Bend button effect;
   - Raise/Lower/Match Key;
-  - Line volume / Gain / EQ AX step sizes;
-  - Beat Jump length change;
+  - Free FX tab slots and identities, wet/dry and parameter travel, beat selectors and prior-view restoration.
   - Instant Double;
   - FX 2/3.
 - **Code defensively:** detect at runtime, read back, and degrade gracefully (e.g. pads → beat jump + loop roll fallback), with a capability flag in `caps`.
