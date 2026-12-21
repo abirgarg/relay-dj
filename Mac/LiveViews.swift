@@ -15,6 +15,14 @@ struct DeckReadout: Equatable {
     var elapsed: Double?
     var remaining: Double?
     var state = "Idle"          // Idle, Loading, Loaded, Starting, Playing, Pausing, Paused
+    var playKnown = false
+    var volume: Double?
+    var transport: String {
+        if !playKnown && (state == "Playing" || state == "Paused" || !title.isEmpty && state == "Idle") {
+            return "Unknown"
+        }
+        return state
+    }
     var sync = false
     var loop = ""
     var eq: [Double?] = [nil, nil, nil]   // low, mid, high: 0 … 1 of the knob range
@@ -57,27 +65,62 @@ struct LiveMix: Equatable {
     var handoffs = 0
     var nowIndex = -1
     var next = ""               // the planned move and where it lands
+    var moveFinished: Bool { !technique.isEmpty && stepIndex >= steps.count }
+    var moveTitle: String {
+        if moveFinished { return "Last mix · " + technique }
+        if !technique.isEmpty { return technique }
+        return next.isEmpty ? "" : "Next · " + next
+    }
+    var timing: String? {
+        guard !moveFinished else { return nil }
+        if let k = toKey, k >= 0 { return k == 0 ? "Key moment now" : "Key moment in \(k) bar\(k == 1 ? "" : "s")" }
+        return countdown.map { "Next move in \($0)s" }
+    }
     var toKey: Int?              // bars to the planned move's key moment
 }
 
 func clock(_ seconds: Double?) -> String {
-    guard let s = seconds, s.isFinite else { return "–:––" }
+    guard let s = seconds, s.isFinite, abs(s) < Double(Int32.max) else { return "–:––" }
     let t = Int(abs(s).rounded(.down))
+    if t >= 3600 { return String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) }
     return String(format: "%d:%02d", t / 60, t % 60)
 }
 
+func controlPercent(_ position: Double?) -> String {
+    guard let position, (0...1).contains(position) else { return "—" }
+    return "\(Int((position * 100).rounded()))%"
+}
+
+/// Use the runner's monotonic music deadline. The connection allowance
+/// and any time spent parking the decks are outside the requested set.
+struct SetClock: View {
+    let deadline: ContinuousClock.Instant
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            let delta = (deadline - ContinuousClock.now).components
+            let remaining = max(0, ceil(Double(delta.seconds) + Double(delta.attoseconds) / 1e18))
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(clock(remaining)).font(.title2.monospacedDigit().bold())
+                Text("SET LEFT").font(.caption2.bold()).foregroundStyle(.secondary)
+            }.fixedSize()
+        }
+    }
+}
+
 struct DeckCard: View {
+    var active: Bool
+    private var playing: Bool { active && deck.transport == "Playing" }
     let deck: DeckReadout
     let index: Int
     var move = ""
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(index == 0 ? "DECK 1" : "DECK 2").font(.caption.monospaced().bold()).foregroundStyle(.secondary)
                 Spacer()
                 if deck.sync { badge("SYNC") }
                 if !deck.loop.isEmpty { badge("LOOP " + deck.loop) }
-                badge(deck.state.uppercased(), strong: deck.state == "Playing")
+                badge(deck.transport.uppercased(), strong: playing)
             }
             Text(deck.title.isEmpty ? "No track" : deck.title)
                 .font(.system(size: 17, weight: .semibold)).lineLimit(1)
@@ -89,32 +132,36 @@ struct DeckCard: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(clock(deck.elapsed)).font(.system(size: 15, weight: .medium, design: .monospaced))
-                    Text("−" + clock(deck.remaining)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(deck.remaining == nil ? "–:––" : "−" + clock(deck.remaining)).font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.08))
-                    Capsule().fill(deck.state == "Playing" ? relayLime : Color.white.opacity(0.35))
+                    Capsule().fill(playing ? relayLime : Color.white.opacity(0.35))
                         .frame(width: g.size.width * CGFloat(deck.progress ?? 0))
                         .animation(.linear(duration: 0.25), value: deck.progress)
                 }
             }.frame(height: 5)
-            if !deck.sections.isEmpty || !deck.sectionName.isEmpty {
+            if active || !deck.sections.isEmpty || !deck.sectionName.isEmpty {
                 SectionStrip(sections: deck.sections, current: deck.section, left: deck.barsLeft,
                              label: deck.sectionName, grid: deck.grid,
                              overlay: move.isEmpty ? nil : MoveOverlay(key: deck.moveBar, entry: deck.entryBar, steps: deck.stepMarks),
-                             move: move, playing: deck.state == "Playing", complete: deck.mapComplete).equatable()
+                             move: move, playing: playing, complete: deck.mapComplete).equatable()
             }
             HStack(spacing: 10) {
                 ForEach(0..<3, id: \.self) { band in
                     EQBar(label: ["LOW", "MID", "HIGH"][band], value: deck.eq[band])
                 }
+                EQBar(label: "FILTER", value: deck.filter)
+                EQBar(label: "LINE", value: deck.volume)
             }
+            .help("Control positions in djay. LINE shows the channel fader. A dash means the control was unreadable.")
         }
-        .padding(16)
+        .padding(12)
+        .frame(maxWidth: .infinity)
         .background(relaySurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(deck.live ? relayLime.opacity(0.75) : Color.white.opacity(0.06), lineWidth: deck.live ? 1.5 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(playing ? relayLime.opacity(0.75) : Color.white.opacity(0.06), lineWidth: playing ? 1.5 : 1))
         .animation(.easeOut(duration: 0.2), value: deck.live)
         .accessibilityElement(children: .combine)
     }
@@ -277,7 +324,7 @@ struct SectionStrip: View, Equatable {
         let overlay = overlay
         let mapEnd = complete ? nil : spans.last?.end
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running || reduceMotion)) { _ in
-            let position = running ? grid?.position(at: .now) : (fallback ?? grid?.bar)
+            let position = spans.isEmpty ? nil : (running ? grid?.position(at: .now) : (fallback ?? grid?.bar))
             let here = position.flatMap { bar in spans.first { $0.start <= bar && bar < $0.end } }
             let name = here?.name ?? label
             let countdown = here.map { Int(ceil($0.end - (position ?? 0))) } ?? left
@@ -285,7 +332,7 @@ struct SectionStrip: View, Equatable {
                 HStack(spacing: 5) {
                     Text(name.isEmpty ? "SECTIONS" : name.uppercased())
                         .foregroundStyle(here?.color ?? .secondary)
-                    if here?.vocal == true { Text("VOX").foregroundStyle(Self.vocalColor) }
+                    if here?.vocal == true { Text("VOX?").foregroundStyle(Self.vocalColor) }
                     if let countdown {
                         Text("\(countdown) BAR\(countdown == 1 ? "" : "S")").foregroundStyle(.secondary)
                     }
@@ -303,7 +350,7 @@ struct SectionStrip: View, Equatable {
                 .lineLimit(1)
                 Canvas(rendersAsynchronously: false) { context, size in
                     guard let position else {
-                        let placeholder = Text("No section map").font(.caption).foregroundColor(.secondary)
+                        let placeholder = Text(sections.isEmpty ? "No section map" : "Waiting for position").font(.caption).foregroundColor(.secondary)
                         context.draw(placeholder, at: CGPoint(x: size.width / 2, y: size.height / 2))
                         return
                     }
@@ -314,7 +361,7 @@ struct SectionStrip: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 5))
             }
         }
-        .help(sections.map { "\($0.name) \($0.bars)" }.joined(separator: " · ") + (complete ? "" : " · …"))
+        .help("Section estimates from djay labels. Pink marks possible vocals. Hatching marks unmapped bars.\n" + sections.map { "\($0.name) \($0.bars)" }.joined(separator: " · ") + (complete ? "" : " · …"))
     }
 
     static let vocalColor = Color(red: 1, green: 0.42, blue: 0.75)
@@ -435,44 +482,45 @@ struct EQBar: View {
     let label: String
     let value: Double?
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
+            Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
             GeometryReader { g in
-                ZStack(alignment: .bottom) {
-                    RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.07))
-                    if let v = value {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(v < 0.2 ? Color.orange : relayLime.opacity(0.85))
-                            .frame(height: max(2, g.size.height * CGFloat(max(0, min(1, v)))))
-                            .animation(.easeOut(duration: 0.2), value: v)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    if let value, (0...1).contains(value) {
+                        Capsule().fill(value < 0.2 ? Color.orange : relayLime.opacity(0.85))
+                            .frame(width: g.size.width * value)
                     }
-                    Rectangle().fill(Color.white.opacity(0.25)).frame(height: 1).offset(y: -g.size.height / 2)
+                    Rectangle().fill(Color.black.opacity(0.7)).frame(width: 1).offset(x: g.size.width / 2)
                 }
-            }.frame(height: 26)
-            Text(label).font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity)
+            }.frame(height: 5)
+            Text(controlPercent(value)).font(.caption.monospacedDigit())
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct CrossfaderStrip: View {
     let position: Double?
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 1) {
             HStack {
-                Text("1").font(.caption.bold())
+                Text("Deck 1").font(.caption.bold())
                 Spacer()
-                Text(position.map { "CROSSFADER  \(Int(($0 * 100).rounded()))%" } ?? "CROSSFADER  —")
+                Text("CROSSFADER  " + controlPercent(position))
                     .font(.caption.monospaced()).foregroundStyle(.secondary)
                 Spacer()
-                Text("2").font(.caption.bold())
+                Text("Deck 2").font(.caption.bold())
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.1)).frame(height: 4)
-                    if let p = position {
+                    if let p = position, (0...1).contains(p) {
                         RoundedRectangle(cornerRadius: 4).fill(relayLime)
                             .frame(width: 26, height: 18)
                             .offset(x: (g.size.width - 26) * CGFloat(max(0, min(1, p))))
-                            .animation(.linear(duration: 0.2), value: p)
+                            .animation(.linear(duration: 0.1), value: p)
                     }
                 }.frame(maxHeight: .infinity)
             }.frame(height: 20)
@@ -481,23 +529,24 @@ struct CrossfaderStrip: View {
 }
 
 struct TechniquePanel: View {
+    let active: Bool
     let mix: LiveMix
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(mix.technique.isEmpty ? (mix.next.isEmpty ? "Waiting" : "Next: " + mix.next) : mix.technique)
-                    .font(.headline).foregroundStyle(relayLime).lineLimit(1)
-                Spacer()
-                if let k = mix.toKey, k >= 0 {
-                    Text(k == 0 ? "key moment now" : "key moment in \(k) bar\(k == 1 ? "" : "s")")
-                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                } else if let c = mix.countdown {
-                    Text("next move in \(c)s").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                Text(!active ? (mix == LiveMix() ? "Mixer" : "Last reading") : mix.moveTitle.isEmpty ? "Waiting for a mix plan" : mix.moveTitle)
+                    .font(.headline).foregroundStyle(active ? relayLime : .secondary).lineLimit(1)
+                    .help(mix.moveTitle)
+                Spacer(minLength: 4)
+                if active, let timing = mix.timing {
+                    Text(timing).font(.callout.monospacedDigit()).fixedSize()
                 }
-                Text("\(mix.handoffs) handoffs").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text("\(mix.handoffs) handoff\(mix.handoffs == 1 ? "" : "s")").font(.caption.monospaced()).foregroundStyle(.secondary)
             }
-            if !mix.detail.isEmpty { Text(mix.detail).font(.callout).foregroundStyle(.secondary) }
-            if !mix.steps.isEmpty {
+            if active && !mix.moveFinished && !mix.detail.isEmpty {
+                Text(mix.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).help(mix.detail)
+            }
+            if active && !mix.moveFinished && !mix.steps.isEmpty {
                 ScrollViewReader { scroll in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -518,21 +567,22 @@ struct TechniquePanel: View {
             }
             CrossfaderStrip(position: mix.crossfader)
         }
-        .padding(16).background(relaySurface, in: RoundedRectangle(cornerRadius: 16))
+        .padding(12).background(relaySurface, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
 struct LiveBoard: View {
     let mix: LiveMix
+    var active = true
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 let planned = mix.technique.isEmpty ? mix.next.components(separatedBy: " · ").first ?? "" : mix.technique
-                let move = !mix.steps.isEmpty && mix.stepIndex >= mix.steps.count ? "" : planned
-                DeckCard(deck: mix.decks[0], index: 0, move: move)
-                DeckCard(deck: mix.decks[1], index: 1, move: move)
+                let move = !active || mix.moveFinished ? "" : planned
+                DeckCard(active: active, deck: mix.decks[0], index: 0, move: move)
+                DeckCard(active: active, deck: mix.decks[1], index: 1, move: move)
             }
-            TechniquePanel(mix: mix)
+            TechniquePanel(active: active, mix: mix)
         }
     }
 }

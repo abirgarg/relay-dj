@@ -133,10 +133,10 @@ struct Home: View {
             ScrollView { sidebar.padding(22) }
                 .frame(width: 300)
                 .background(relaySurface)
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 header
                 if !trusted { permissionBanner }
-                LiveBoard(mix: engine.displayMix)
+                LiveBoard(mix: engine.displayMix, active: engine.busy)
                 Picker("", selection: $tab) {
                     Text("Playlists").tag(0)
                     Text("Set plan").tag(1)
@@ -150,7 +150,7 @@ struct Home: View {
                     }
                 }.frame(maxHeight: .infinity, alignment: .top)
             }
-            .padding(24)
+            .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background(relayInk)
@@ -247,14 +247,28 @@ struct Home: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
+        let isSet = engine.evidence?.kind == "set"
+        let id = engine.busy ? engine.options.style : style
+        let styleName = styles.first { $0.id == id }?.name ?? id
+        let mode = (engine.busy ? engine.options.background : background) ? "Background" : "djay in front"
+        let failed = !engine.busy && engine.result == "FAILED"
+        let failure = failed ? engine.evidence?.failure : nil
+        let status = failure == "released" ? "Control released. Check playback in djay." : failure ?? engine.status
+        return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(engine.busy ? "Live" : "Your set").font(.system(size: 30, weight: .bold))
-                Text(engine.status).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(engine.busy ? (isSet ? (engine.flowState.musicDeadline == nil ? "Preparing" : "Live") : "Reading djay") : "Your set")
+                        .font(.title.bold())
+                    Text(styleName + " · " + mode).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                }.lineLimit(1)
+                Text(status).foregroundStyle(failed ? Color.orange : .secondary).lineLimit(2)
+                    .textSelection(.enabled).help(status)
             }
-            Spacer()
+            Spacer(minLength: 0)
             if engine.busy {
-                if let until = engine.until { Text(until, style: .timer).font(.title3.monospacedDigit()).foregroundStyle(.secondary) }
+                if isSet, let deadline = engine.flowState.musicDeadline {
+                    SetClock(deadline: deadline)
+                }
                 Button(role: .destructive) { engine.stop() } label: { Label("Release control", systemImage: "hand.raised.fill") }
                     .keyboardShortcut(.cancelAction).controlSize(.large)
             } else {
@@ -358,7 +372,7 @@ struct CheckView: View {
                      ? "Pause both decks before the check. Keep the volume comfortable and release control from the menu bar."
                      : "Keep djay in front and the volume comfortable. Switching apps stops the check.").font(.callout.bold())
             }
-            LiveBoard(mix: engine.displayMix)
+            LiveBoard(mix: engine.displayMix, active: engine.busy)
             Text(ran ? engine.status : "Ready.").font(.headline).textSelection(.enabled)
             HStack {
                 if !trusted && !AXIsProcessTrusted() {

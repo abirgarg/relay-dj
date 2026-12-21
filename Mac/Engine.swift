@@ -324,6 +324,8 @@ final class Engine: ObservableObject, DeckOps {
             view.sectionName = d.section
             view.barsLeft = d.sectionBars
             view.filter = d.filter
+            view.playKnown = d.playKnown
+            view.volume = d.volume
             if let x = m.crossfader { view.live = i == 0 ? x < 0.5 : x >= 0.5 }
             view.updateGrid(gridSnapshot(i))
             m.decks[i] = view

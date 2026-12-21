@@ -7,31 +7,32 @@ import SwiftUI
 struct HUDView: View {
     let mix: LiveMix
     let message: String
+    let finished: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text("RELAY").font(.system(size: 12, weight: .black)).italic().foregroundStyle(relayLime)
-                Text(mix.technique.isEmpty ? "djay only" : mix.technique).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text(finished ? "Last reading" : mix.moveTitle.isEmpty ? "djay only" : mix.moveTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Spacer()
-                if let c = mix.countdown { Text("\(c)s").font(.system(size: 12, weight: .semibold).monospacedDigit()) }
+                if !finished, let timing = mix.timing { Text(timing).font(.caption.monospacedDigit()) }
                 Text("Waveform menu · Release").font(.system(size: 10)).foregroundStyle(.secondary)
             }
-            Text(message).font(.system(size: 13, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Text(message).foregroundStyle(message.hasPrefix("FAILED") ? Color.orange : .primary).font(.system(size: 13, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 ForEach(0..<2, id: \.self) { i in
                     let d = mix.decks[i]
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(i + 1) · \(d.state)").font(.system(size: 10, weight: .bold)).foregroundStyle(d.live ? relayLime : .secondary)
+                        Text("\(i + 1) · \(d.transport) · Line \(controlPercent(d.volume))").font(.system(size: 10, weight: .bold)).foregroundStyle(!finished && d.transport == "Playing" ? relayLime : .secondary)
                         Text(d.title.isEmpty ? "—" : d.title).font(.system(size: 11)).lineLimit(1)
-                        Text("\(clock(d.elapsed)) · \(d.bpm.map { String(format: "%.1f", $0) } ?? "—") BPM \(d.key)")
-                            .font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
+                        Text("\(clock(d.elapsed))  −\(clock(d.remaining)) · \(d.bpm.map { String(format: "%.1f", $0) } ?? "—") BPM \(d.key)")
+                            .lineLimit(1).minimumScaleFactor(0.9).font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             CrossfaderStrip(position: mix.crossfader)
         }
-        .padding(14)
-        .frame(width: 400)
+        .padding(12)
+        .frame(width: 400, height: 170)
         .background(Color(white: 0.065, opacity: 0.96), in: RoundedRectangle(cornerRadius: 14))
         .environment(\.colorScheme, .dark)
     }
@@ -44,6 +45,7 @@ final class StatusPanel {
     private var monitor: Task<Void, Never>?
     private var expire: Task<Void, Never>?
     private var owner: pid_t?
+    private var finished = false
     private var mix = LiveMix()
     private var message = ""
     // The HUD floats over djay. Redraw it at most four times a second and
@@ -55,6 +57,7 @@ final class StatusPanel {
 
     func begin(_ pid: pid_t) {
         hide()
+        finished = false
         owner = pid
         renders = 0
         mix = LiveMix()
@@ -69,7 +72,7 @@ final class StatusPanel {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
-        let view = NSHostingView(rootView: HUDView(mix: mix, message: message))
+        let view = NSHostingView(rootView: HUDView(mix: mix, message: message, finished: finished))
         view.frame = frame
         p.contentView = view
         host = view
@@ -97,7 +100,7 @@ final class StatusPanel {
         pending?.cancel(); pending = nil
         lastRender = .now
         renders += 1
-        host?.rootView = HUDView(mix: mix, message: message)
+        host?.rootView = HUDView(mix: mix, message: message, finished: finished)
     }
     /// Coalesce bursts of messages and readings into one trailing redraw.
     private func scheduleRender() {
@@ -116,6 +119,7 @@ final class StatusPanel {
     func update(_ reading: LiveMix) { if mix != reading { mix = reading; scheduleRender() } }
     func finish(_ text: String) {
         guard panel != nil else { return }
+        finished = true
         message = text
         render()
         expire?.cancel()
