@@ -89,8 +89,11 @@ enum SectionRole: String, CaseIterable {
 
 private extension DeckReading {
     var mappedSection: SongSection? {
-        guard !section.isEmpty, let count = sectionBars, (1...4096).contains(count) ||
-                (count == 0 && section.lowercased() == "trim") else { return nil }
+        guard let count = sectionBars else { return nil }
+        // Songs djay hasn't labelled show only a bar countdown: map them as
+        // plain phrases (role unknown), so their boundaries still time moves.
+        if section.isEmpty { return (1...4096).contains(count) ? SongSection(name: "Phrase", bars: count) : nil }
+        guard (1...4096).contains(count) || (count == 0 && section.lowercased() == "trim") else { return nil }
         return SongSection(name: section, bars: count)
     }
 }
@@ -185,7 +188,7 @@ extension Engine {
         structureState.completedMaps[deck] = nil
         guard canPrepareSection else { return [] }
         let began = ContinuousClock.now
-        structureState.deadline = began.advanced(by: .seconds(3.5))
+        structureState.deadline = began.advanced(by: .seconds(8))
         defer { structureState.deadline = nil }
         if let elapsed = initial.elapsed, elapsed > 1 {
             guard let track = StructureState.Track(initial) else { return [] }
@@ -263,7 +266,7 @@ extension Engine {
         guard let track = StructureState.Track(before), before.remaining == left,
               let current = before.mappedSection, phraseReady(deck), canPrepareSection else { return nil }
         try link.press(.beatJump(deck, forward: true))
-        guard let r = try await stableSection(deck, track: track, from: left, timeout: 0.65),
+        guard let r = try await stableSection(deck, track: track, from: left, timeout: 1.3),
               let remaining = r.remaining else { return nil }
         // A phrase jump should cover the previous countdown. Trim can be
         // shorter than a bar and AX clocks are rounded to whole seconds.
@@ -278,7 +281,7 @@ extension Engine {
 
     func settleJump(_ deck: Int, from left: Double?) async throws -> DeckReading? {
         guard let left else { return nil }
-        return try await stableSection(deck, track: nil, from: left, timeout: 0.65)
+        return try await stableSection(deck, track: nil, from: left, timeout: 1.3)
     }
 
     /// Cue preparation happens before the runner. The exact path is checked,
