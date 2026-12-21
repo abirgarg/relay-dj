@@ -16,6 +16,10 @@ struct BarGrid {
     private(set) var period: Double
     private(set) var corrections = 0
     private(set) var moved = 0.0
+    // A track joined mid-bar has no known Play instant. A circular fit alone
+    // cannot distinguish the correct bar from a neighbouring one.
+    private(set) var provisional: Bool
+    private var bounds = [(low: Double, high: Double)]()
 
     // The clock and bar count may repaint in different frames. Snapshot the
     // phase at the clock edge, then settle its count before comparing edges.
@@ -36,7 +40,8 @@ struct BarGrid {
     private var uncertainty = 0.0 // bars
     var observations: Int { seen.count }
 
-    init(anchor: ContinuousClock.Instant, bar: Double, period: Double) {
+    init(anchor: ContinuousClock.Instant, bar: Double, period: Double, provisional: Bool = false) {
+        self.provisional = provisional
         self.anchor = anchor
         self.bar = bar.isFinite ? bar : 0
         self.period = period.isFinite && period >= 0.5 ? period : 2
@@ -75,6 +80,7 @@ struct BarGrid {
 
     private mutating func clearFit() {
         seen.removeAll(keepingCapacity: true)
+        bounds.removeAll(keepingCapacity: true)
         centering = false
         quality = 0
         lastFit = nil
@@ -82,21 +88,47 @@ struct BarGrid {
         previous = nil
     }
 
+    // At an edge whose settled count is C, the playhead was somewhere in
+    // [end - C, end - C + 1). Intersect these absolute constraints before
+    // using periodic refinements. A single stale label must not pick a bar.
+    private mutating func acquire(_ edge: Edge, end: Double?) -> Double {
+        guard let end, end.isFinite, end.rounded() == end,
+              let count = edge.count, count > 0 else { return 0 }
+        let high = edge.phase - (end - Double(count))
+        bounds.append((high - 1, high))
+        if bounds.count > 48 { bounds.removeFirst() }
+        guard bounds.count >= 8, let low = bounds.map(\.low).max(),
+              let high = bounds.map(\.high).min() else { return 0 }
+        // Confirm that the interval remains narrow without either extreme
+        // reading. A seek or a mismatched section needs new observations.
+        let lower = bounds.map(\.low).sorted(by: >)[1]
+        let upper = bounds.map(\.high).sorted()[1]
+        guard low < high, upper - lower < 0.16,
+              max(abs(lower), abs(upper)) < 1.25 else { return 0 }
+        let shift = (low + high) / 2
+        bar -= shift
+        moved += shift * period
+        corrections += 1
+        provisional = false
+        clearFit()
+        return shift * period
+    }
+
     /// Returns the wall-clock correction in seconds, positive for later.
+    /// Initial acquisition can replace a midpoint guess. Once acquired,
+    /// corrections are limited to 25 ms per new observation.
     /// Missing labels never count as evidence that a second held no bar.
     @discardableResult
-    mutating func sample(clock: String, count: Int?, at t: ContinuousClock.Instant) -> Double {
+    mutating func sample(clock: String, count: Int?, at t: ContinuousClock.Instant, sectionEnd: Double? = nil) -> Double {
         if let lastPoll, t <= lastPoll { return 0 }
         let gap = lastPoll.map { Self.span($0, t) } ?? 0
         lastPoll = t
         if gap > 2 || lastFit.map({ Self.span($0, t) > 6 }) == true { clearFit() }
         let parsed = lastClock == clock ? clockValue : Self.seconds(clock)
         lastClock = clock
-        guard let second = parsed else {
+        guard let second = parsed, let count, (0...10000).contains(count) else {
             clockValue = nil
-            pending = nil
-            previous = nil
-            quality = 0
+            clearFit()
             return 0
         }
         defer { clockValue = second }
@@ -119,19 +151,18 @@ struct BarGrid {
         }
         // A mid-second count repaint means it was unsafe to pair that
         // label with this edge. Allow a frame or two before the next tick.
-        if pending == nil, let previous, let count, count != previous.count,
+        if pending == nil, let previous, count != previous.count,
            Self.span(previous.time, t) < 0.65 {
             clearFit()
             return 0
         }
         guard var edge = pending, Self.span(edge.time, t) >= 0.25 else { return 0 }
         pending = nil
-        guard let count, (0...10000).contains(count) else {
-            previous = nil
-            quality = 0
-            return 0
-        }
         edge.count = count
+        if provisional {
+            previous = edge
+            return acquire(edge, end: sectionEnd)
+        }
         defer { previous = edge }
         guard let start = previous, let before = start.count,
               (0.7...1.35).contains(Self.span(start.time, edge.time)),
@@ -210,11 +241,17 @@ struct BarGrid {
         return quality
     }
 
+    /// Signed nearest-bar offset. Keeping whole beats visible prevents
+    /// treating a one-beat slip as a tiny nudge. Call only on fresh fits.
+    func phaseOffset(to incoming: BarGrid, at t: ContinuousClock.Instant) -> Double? {
+        guard confidence(at: t) > 0, incoming.confidence(at: t) > 0 else { return nil }
+        let delta = bar(at: t) - incoming.bar(at: t)
+        return (delta - delta.rounded()) * period * 1000
+    }
+
     func drift(to incoming: BarGrid, at t: ContinuousClock.Instant) -> PhraseDrift? {
         let score = min(confidence(at: t), incoming.confidence(at: t))
-        guard score > 0 else { return nil }
-        let delta = bar(at: t) - incoming.bar(at: t)
-        let ms = (delta - delta.rounded()) * period * 1000
+        guard let ms = phaseOffset(to: incoming, at: t) else { return nil }
         let rate = (1 - period / incoming.period) * 1000
         let error = (uncertainty + incoming.uncertainty) * period * 1000
         // Never wrap an entire beat slip into a seemingly small correction.
