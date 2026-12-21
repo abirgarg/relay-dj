@@ -1,8 +1,15 @@
+import CryptoKit
 import Foundation
 
 /// Session only. Metadata never leaves memory. A prefix can be used immediately
 /// but only a scan that reached the end can replace a later scan.
 struct StructureState {
+    /// A cached map. The cache is keyed by a SHA-256 digest of the song's
+    /// metadata, so no title or artist is kept as a key or logged.
+    struct Entry {
+        var sections: [SongSection]
+        var complete: Bool
+    }
     struct Track: Hashable {
         let title: String
         let artist: String
@@ -17,11 +24,67 @@ struct StructureState {
             duration = seconds
             bpm = tempo
         }
+
+        var key: String {
+            let text = [title, artist, String(format: "%.0f", duration), String(format: "%.2f", bpm)]
+                .joined(separator: "\u{1f}")
+            return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
     }
 
-    var cache = [Track: [SongSection]]()
+    var cache = [String: Entry]()
     var loaded = [Int: Track]()
+    var completedMaps = [Int: [SongSection]]()
     var deadline: ContinuousClock.Instant?
+}
+
+/// Role of a djay section label. Mirrors `roles` in techniques/structure.js
+/// (same order, same energies; Tests/structure.test.js compares them).
+enum SectionRole: String, CaseIterable {
+    case trim, build, `break`, drop, intro, outro, hook, verse, groove, unknown
+
+    private static let patterns: [(SectionRole, NSRegularExpression)] = ([
+        (.trim, #"\btrim\b"#),
+        (.build, #"\b(build(?:up)?|pre ?chorus|rise|riser)\b"#),
+        (.break, #"\b(break(?:down)?|bridge|interlude)\b"#),
+        (.drop, #"\b(drop|climax)\b"#),
+        (.intro, #"\b(intro|opening)\b"#),
+        (.outro, #"\b(outro|ending)\b"#),
+        (.hook, #"\b(chorus|hook|refrain)\b"#),
+        (.verse, #"\b(verse|rap|vocals?)\b"#),
+        (.groove, #"\b(groove|instrumental|main|drums?)\b"#)
+    ] as [(SectionRole, String)]).map { ($0.0, try! NSRegularExpression(pattern: $0.1)) }
+
+    init(_ name: String) {
+        let n = name.lowercased().replacingOccurrences(of: #"[-_]+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        let range = NSRange(n.startIndex..., in: n)
+        self = Self.patterns.first { $0.1.firstMatch(in: n, range: range) != nil }?.0 ?? .unknown
+    }
+
+    /// Role estimate, not a measured level. nil for unknown labels.
+    var energy: Double? {
+        switch self {
+        case .trim: return 0
+        case .build: return 0.68
+        case .break: return 0.28
+        case .drop: return 1
+        case .intro: return 0.38
+        case .outro: return 0.3
+        case .hook: return 0.85
+        case .verse: return 0.56
+        case .groove: return 0.76
+        case .unknown: return nil
+        }
+    }
+
+    /// Same rule as `vocalRisk` in JS: labelled or possible vocals.
+    static func likelyVocal(_ name: String) -> Bool {
+        let n = name.lowercased().replacingOccurrences(of: #"[-_]+"#, with: " ", options: .regularExpression)
+        func has(_ p: String) -> Bool { n.range(of: p, options: .regularExpression) != nil }
+        if has(#"\b(instrumental|no vocals?|non ?vocal|trim)\b"#) { return false }
+        return has(#"\b(vocals?|rap|acapella|a cappella|verse|chorus|hook|refrain|prechorus|postchorus)\b"#)
+    }
 }
 
 private extension DeckReading {
@@ -84,6 +147,7 @@ extension Engine {
             try await link.wait(0.055)
             guard canPrepareSection else { break }
             let r = try pausedReading(deck, track: track)
+            guard canPrepareSection, seconds(since: began) < timeout else { break }
             guard let now = r.remaining, now.isFinite, let elapsed = r.elapsed,
                   left.map({ now < $0 - 0.5 }) ?? (elapsed <= 1),
                   StructureState.Track(r) != nil, let section = r.mappedSection else {
@@ -97,6 +161,20 @@ extension Engine {
         return nil
     }
 
+    /// Flow owns the setting. Never seek if the operator changed it.
+    private func phraseReady(_ deck: Int) -> Bool {
+        guard let djay else { return false }
+        return djay.value(djay.deckName("Beat Jump Forward", deck))?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "phrase"
+    }
+
+    func mapIsComplete(_ deck: Int) -> Bool {
+        guard maps.indices.contains(deck), !maps[deck].isEmpty,
+              let track = structureState.loaded[deck],
+              StructureState.Track(decks[deck]) == track else { return false }
+        return structureState.completedMaps[deck] == maps[deck]
+    }
+
     @discardableResult
     func scanStructure(_ deck: Int) async throws -> [SongSection] {
         guard maps.indices.contains(deck), let djay, link != nil else { return [] }
@@ -104,31 +182,36 @@ extension Engine {
         guard initial.playKnown, !initial.playing else { return [] }
         maps[deck] = []
         structureState.loaded[deck] = nil
+        structureState.completedMaps[deck] = nil
         guard canPrepareSection else { return [] }
         let began = ContinuousClock.now
         structureState.deadline = began.advanced(by: .seconds(3.5))
         defer { structureState.deadline = nil }
-        if (initial.elapsed ?? .infinity) > 1 {
-            try await rewindSections(deck, track: StructureState.Track(initial))
+        if let elapsed = initial.elapsed, elapsed > 1 {
+            guard let track = StructureState.Track(initial) else { return [] }
+            try await rewindSections(deck, track: track)
         }
         guard let first = try await stableSection(deck, track: StructureState.Track(initial), from: nil, timeout: 1.1),
               let track = StructureState.Track(first), let opening = first.mappedSection else { return [] }
 
         var sections = [opening]
-        let cached = structureState.cache[track]
-        let hit = cached?.first == opening
+        let key = track.key
+        let cached = structureState.cache[key].flatMap { $0.sections.first == opening ? $0 : nil }
+        if cached == nil { structureState.cache[key] = nil }
+        let hit = cached?.complete == true
         var complete = hit
+        var usedPrefix = false
         if hit, let cached {
-            sections = cached
-        } else if canPrepareSection {
-            structureState.cache[track] = nil
+            sections = cached.sections
+        } else if canPrepareSection, phraseReady(deck) {
             var r = first
             do {
                 for _ in 0..<32 {
                     guard canPrepareSection, let after = try await jumpSection(deck, from: r.remaining, expected: r),
                           let next = after.mappedSection else { break }
                     if next.name.lowercased() == "trim" {
-                        complete = (after.remaining ?? .infinity) <= 6
+                        complete = sections.contains { $0.name.lowercased() != "trim" } && (after.remaining ?? .infinity) <= 6
+                        if complete { sections.append(next) }
                         break
                     }
                     sections.append(next)
@@ -144,11 +227,21 @@ extension Engine {
             }
             try await rewindSections(deck, track: track)
         }
+        // A longer prefix from an earlier, verified scan of the same song
+        // beats a shorter one cut off by this scan's budget.
+        if !complete, let cached, cached.sections.count > sections.count,
+           Array(cached.sections.prefix(sections.count)) == sections {
+            sections = cached.sections
+            usedPrefix = true
+        }
         guard sections.contains(where: { $0.name.lowercased() != "trim" }) else { return [] }
-        if complete, !hit { structureState.cache[track] = sections }
+        if !hit, !usedPrefix {
+            structureState.cache[key] = StructureState.Entry(sections: sections, complete: complete)
+        }
         structureState.loaded[deck] = track
+        if complete { structureState.completedMaps[deck] = sections }
         maps[deck] = sections
-        let source = hit ? "cached" : (complete ? "mapped" : "prefix")
+        let source = hit ? "cached" : usedPrefix ? "cached prefix" : (complete ? "mapped" : "prefix")
         let ms = Int(seconds(since: began) * 1000)
         note("Deck \(deck + 1) · \(sections.count) sections · \(source) in \(ms) ms")
         evidence?.feature("sections", deck, "\(source) \(sections.count) in \(ms) ms")
@@ -163,19 +256,20 @@ extension Engine {
     }
 
     private func jumpSection(_ deck: Int, from left: Double?, expected: DeckReading?) async throws -> DeckReading? {
-        guard let djay, let link else { throw CancellationError() }
-        guard canPrepareSection, let left, left > 0,
-              djay.value(djay.deckName("Beat Jump Forward", deck))?.lowercased() == "phrase" else { return nil }
+        guard let link else { throw CancellationError() }
+        guard canPrepareSection, let left, left > 0 else { return nil }
         let before = try pausedReading(deck, track: expected.flatMap(StructureState.Track.init))
         if let expected, before.mappedSection != expected.mappedSection { return nil }
         guard let track = StructureState.Track(before), before.remaining == left,
-              let current = before.mappedSection, canPrepareSection else { return nil }
+              let current = before.mappedSection, phraseReady(deck), canPrepareSection else { return nil }
         try link.press(.beatJump(deck, forward: true))
         guard let r = try await stableSection(deck, track: track, from: left, timeout: 0.65),
               let remaining = r.remaining else { return nil }
         // A phrase jump should cover the previous countdown. Trim can be
         // shorter than a bar and AX clocks are rounded to whole seconds.
-        if current.name.lowercased() != "trim" {
+        if current.name.lowercased() == "trim" {
+            guard left - remaining <= max(6, Double(current.bars) * 240 / track.bpm + 1.5) else { return nil }
+        } else {
             let expected = Double(current.bars) * 240 / track.bpm
             guard abs(left - remaining - expected) <= max(1.5, expected * 0.025) else { return nil }
         }
@@ -191,6 +285,7 @@ extension Engine {
     /// so a second occurrence of an identically named section is unambiguous.
     func cueSection(_ deck: Int, _ index: Int) async throws {
         guard maps.indices.contains(deck), maps[deck].indices.contains(index),
+              maps[deck][index].name.lowercased() != "trim",
               let track = structureState.loaded[deck], canPrepareSection else {
             throw BridgeIssue("The requested section isn't available for cueing.")
         }
@@ -198,11 +293,16 @@ extension Engine {
         let before = try pausedReading(deck, track: track)
         structureState.deadline = .now.advanced(by: .seconds(4))
         defer { structureState.deadline = nil }
+        if index > 0, !phraseReady(deck) {
+            throw BridgeIssue("Deck \(deck + 1)'s Beat Jump length isn't Phrase.")
+        }
         if (before.elapsed ?? .infinity) > 1 || before.mappedSection != map.first {
             try await rewindSections(deck, track: track)
         }
         guard var current = try await stableSection(deck, track: track, from: nil, timeout: 0.5),
               current.mappedSection == map.first else {
+            structureState.cache[track.key] = nil
+            structureState.completedMaps[deck] = nil
             throw BridgeIssue("Couldn't verify the opening section on deck \(deck + 1).")
         }
         do {
@@ -214,7 +314,8 @@ extension Engine {
                 current = r
             }
         } catch {
-            structureState.cache[track] = nil
+            structureState.cache[track.key] = nil
+            structureState.completedMaps[deck] = nil
             try? await rewindSections(deck, track: track)
             throw error
         }
@@ -226,7 +327,7 @@ extension Engine {
         guard canPrepareSection else { return }
         let r = try pausedReading(deck)
         guard r.section.lowercased() == "trim", (r.elapsed ?? .infinity) <= 1,
-              let track = StructureState.Track(r) else { return }
+              let track = StructureState.Track(r), phraseReady(deck) else { return }
         do {
             if let after = try await jumpSection(deck, from: r.remaining, expected: r),
                (after.elapsed ?? .infinity) <= 6, after.section.lowercased() != "trim" {
@@ -246,12 +347,17 @@ extension Engine {
     func locate(_ deck: Int, _ r: DeckReading) -> Int? {
         let map = maps[deck]
         guard !map.isEmpty, let left = r.sectionBars else { return nil }
+        // Adopted songs start at the first observed countdown, which may
+        // be minutes into playback. Their absolute elapsed clock is unrelated.
+        if flowState.observeDeck == deck, let i = flowState.observedIndex,
+           map.indices.contains(i), map[i].name == r.section, left <= map[i].bars,
+           left <= (flowState.lastBars ?? left) { return i }
         let native = r.bpm ?? ((r.tempo ?? 0) / (1 + (r.pitch ?? 0)))
         let bar = native > 40 ? 240 / native : 0
         var start = 0
         var best: (index: Int, error: Double)?
         for (i, s) in map.enumerated() {
-            defer { start += s.bars }
+            defer { if s.name.lowercased() != "trim" { start += s.bars } }
             guard s.bars >= left else { continue }
             if !r.section.isEmpty && s.name != r.section { continue }
             let at = Double(start + s.bars - left)
@@ -276,6 +382,7 @@ extension Engine {
             let b = g.bar(at: .now)
             var end = 0.0
             for i in first..<map.count {
+                if map[i].name.lowercased() == "trim" { break }
                 end += Double(map[i].bars)
                 if b < end { return (i, end - b) }
             }
@@ -303,9 +410,30 @@ extension Engine {
     /// crossing the fader midpoint cannot move the target to the other deck.
     func markMove(_ plan: HandoffPlan, from out: Int, in mix: inout LiveMix) {
         let incoming = 1 - out
-        mix.decks[out].moveBar = (plan.target ?? position(out)?.index).flatMap { startBar(out, $0 + 1) }
-        mix.decks[incoming].moveBar = plan.entry.flatMap { startBar(incoming, $0) }.map {
-            $0 + Double(plan.keyOffset)
+        let firstIn = maps[incoming].firstIndex { $0.name.lowercased() != "trim" && $0.bars > 0 }
+        let keyOut: Double?
+        if let due = flowState.emergencyKey {
+            keyOut = grids[out]?.bar(at: due)
+        } else {
+            keyOut = (plan.target ?? position(out)?.index).flatMap { startBar(out, $0 + 1) }
+        }
+        let entry = (plan.entry ?? firstIn).flatMap { startBar(incoming, $0) }
+        let keyIn = entry.map { $0 + Double(plan.keyOffset) }
+        mix.decks[out].moveBar = keyOut
+        mix.decks[out].entryBar = nil
+        mix.decks[incoming].moveBar = keyIn
+        mix.decks[incoming].entryBar = entry
+        // Step beats count from the key moment; four beats to the bar.
+        var marks: [[StepMark]] = [[], []]
+        for step in plan.steps {
+            let kind = StepMark.Kind(action: step.action)
+            for (deck, key) in [(out, keyOut), (incoming, keyIn)] {
+                guard let key, step.deck == "mix" || step.deck == (deck == out ? "out" : "in") else { continue }
+                marks[deck].append(StepMark(bar: key + step.beat / 4, kind: kind))
+            }
+        }
+        for deck in 0...1 {
+            mix.decks[deck].stepMarks = Array(Set(marks[deck])).sorted { ($0.bar, $0.kind.rawValue) < ($1.bar, $1.kind.rawValue) }
         }
     }
 }

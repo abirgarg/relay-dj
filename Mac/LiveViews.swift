@@ -25,7 +25,10 @@ struct DeckReadout: Equatable {
     var barsLeft: Int?
     var filter: Double?
     var grid: SectionGrid?
-    var moveBar: Double?
+    var moveBar: Double?                // key moment, in song bars (bar 0 = first downbeat after Trim)
+    var entryBar: Double?               // incoming deck's cue point for the planned move
+    var stepMarks = [StepMark]()        // the planned move's steps on this deck, in song bars
+    var mapComplete = false              // false while `sections` is a verified prefix
 
     var progress: Double? {
         guard let e = elapsed, let r = remaining, e + r > 1 else { return nil }
@@ -99,8 +102,9 @@ struct DeckCard: View {
             }.frame(height: 5)
             if !deck.sections.isEmpty || !deck.sectionName.isEmpty {
                 SectionStrip(sections: deck.sections, current: deck.section, left: deck.barsLeft,
-                             label: deck.sectionName, grid: deck.grid, target: move.isEmpty ? nil : deck.moveBar,
-                             move: move, playing: deck.state == "Playing")
+                             label: deck.sectionName, grid: deck.grid,
+                             overlay: move.isEmpty ? nil : MoveOverlay(key: deck.moveBar, entry: deck.entryBar, steps: deck.stepMarks),
+                             move: move, playing: deck.state == "Playing", complete: deck.mapComplete).equatable()
             }
             HStack(spacing: 10) {
                 ForEach(0..<3, id: \.self) { band in
@@ -128,12 +132,60 @@ struct DeckCard: View {
     }
 }
 
+/// One planned step drawn on a deck's strip.
+struct StepMark: Hashable {
+    enum Kind: String {
+        case play, fader, eq, filter, loop, pad, tempo, other
+
+        init(action: String) {
+            let ns = action.split(separator: ".").first.map(String.init) ?? action
+            switch ns {
+            case "play", "cutTo", "transition": self = .play
+            case "xf", "slam", "xfade", "fade", "fader", "pause": self = .fader
+            case "eq", "eqKill", "eqRestore", "lowKill", "lowRestore": self = .eq
+            case "knob", "fx", "fxtab", "filterStep", "fxOn", "fxOff", "brake": self = .filter
+            case "loop", "loopSet", "loopHalf", "loopOff", "roll": self = .loop
+            case "pad": self = .pad
+            case "tempo", "sync", "jog": self = .tempo
+            default: self = .other
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .play: return relayLime
+            case .fader: return .white
+            case .eq: return .orange
+            case .filter: return Color(red: 0.76, green: 0.59, blue: 1)
+            case .loop: return Color(red: 0.33, green: 0.83, blue: 0.86)
+            case .pad: return Color(red: 1, green: 0.42, blue: 0.75)
+            case .tempo: return Color(red: 0.45, green: 0.6, blue: 1)
+            case .other: return .gray
+            }
+        }
+    }
+    var bar: Double
+    var kind: Kind
+}
+
+/// The planned move as it lands on one deck, in that deck's song bars.
+struct MoveOverlay: Equatable {
+    var key: Double?
+    var entry: Double?
+    var steps: [StepMark]
+}
+
 /// A grid sample is immutable between engine refreshes. Sampling it from a
 /// TimelineView doesn't invalidate the playlist, log, HUD or engine.
+/// `carry` is the gap between the previous sample's extrapolation and this
+/// reading; it decays over 250 ms so the playhead glides instead of hopping.
 struct SectionGrid: Equatable {
     let anchor: ContinuousClock.Instant
     let bar: Double
     let period: Double
+    var carry = 0.0
+
+    static let glide = 0.25
 
     func age(at time: ContinuousClock.Instant) -> Double {
         let elapsed = (time - anchor).components
@@ -141,7 +193,8 @@ struct SectionGrid: Equatable {
     }
 
     func position(at time: ContinuousClock.Instant) -> Double {
-        bar + min(5, age(at: time)) / period
+        let a = age(at: time)
+        return bar + min(5, a) / period + carry * max(0, 1 - a / Self.glide)
     }
 }
 
@@ -155,45 +208,58 @@ extension DeckReadout {
         // Preserve the same value across redundant refreshes. A new timestamp
         // alone must not publish a new mix on every tick.
         if let grid, grid.age(at: now) < 1, grid.period == sample.period,
-           abs(grid.position(at: now) - sample.bar) < 0.01 { return }
-        grid = SectionGrid(anchor: now, bar: sample.bar, period: sample.period)
+           abs(grid.bar + grid.age(at: now) / grid.period - sample.bar) < 0.01 { return }
+        // Small corrections glide; a seek or a reload (a bar or more) snaps.
+        let drift = grid.map { $0.position(at: now) - sample.bar } ?? 0
+        grid = SectionGrid(anchor: now, bar: sample.bar, period: sample.period,
+                           carry: abs(drift) < 1 ? drift : 0)
     }
 }
 
-/// An abstract section map. Height encodes the role of a phrase, never
-/// measured amplitude. One column per beat, a taller tick every four bars.
-struct SectionStrip: View {
+/// A waveform-style section map. djay exposes no samples, so height is the
+/// role's energy estimate (SectionRole), never measured amplitude. One
+/// column per beat, taller on the downbeat. Colour is the role.
+struct SectionStrip: View, Equatable {
     let sections: [SongSection]
     let current: Int?
     var left: Int?
     var label = ""
     var grid: SectionGrid?
-    var target: Double?
+    var overlay: MoveOverlay?
     var move = ""
     var playing = false
+    var complete = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.sections == b.sections && a.current == b.current && a.left == b.left &&
+        a.label == b.label && a.grid == b.grid && a.overlay == b.overlay &&
+        a.move == b.move && a.playing == b.playing && a.complete == b.complete
+    }
 
     private struct Span {
         var start: Double
         var end: Double
         var name: String
+        var role: SectionRole
         var color: Color
-        var height: Double
-        var build: Bool
+        var energyIn: Double
+        var energyOut: Double
+        var known: Bool
+        var vocal: Bool
     }
 
     private var spans: [Span] {
         var bar = 0.0
         return sections.compactMap { section in
-            let n = section.name.lowercased()
-            guard n != "trim", section.bars > 0 else { return nil }
+            let role = SectionRole(section.name)
+            guard role != .trim, section.bars > 0 else { return nil }
             let end = bar + Double(section.bars)
             defer { bar = end }
-            let build = n.contains("build") || n.hasPrefix("pre") || n.contains("rise")
-            let peak = ["drop", "climax", "chorus", "hook"].contains(where: n.contains)
-            let quiet = ["intro", "outro", "break", "bridge"].contains(where: n.contains)
-            return Span(start: bar, end: end, name: section.name, color: Self.color(n),
-                        height: peak ? 1 : (quiet ? 0.42 : 0.72), build: build)
+            let energy = role.energy ?? 0.5
+            return Span(start: bar, end: end, name: section.name, role: role, color: Self.color(role),
+                        energyIn: role == .build ? 0.4 : energy, energyOut: role == .build ? 1 : energy,
+                        known: role.energy != nil, vocal: SectionRole.likelyVocal(section.name))
         }
     }
 
@@ -208,8 +274,10 @@ struct SectionStrip: View {
         let spans = spans
         let fallback = measuredBar
         let running = playing && grid != nil
+        let overlay = overlay
+        let mapEnd = complete ? nil : spans.last?.end
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running || reduceMotion)) { _ in
-            let position = running ? grid?.position(at: .now) : fallback
+            let position = running ? grid?.position(at: .now) : (fallback ?? grid?.bar)
             let here = position.flatMap { bar in spans.first { $0.start <= bar && bar < $0.end } }
             let name = here?.name ?? label
             let countdown = here.map { Int(ceil($0.end - (position ?? 0))) } ?? left
@@ -217,11 +285,12 @@ struct SectionStrip: View {
                 HStack(spacing: 5) {
                     Text(name.isEmpty ? "SECTIONS" : name.uppercased())
                         .foregroundStyle(here?.color ?? .secondary)
+                    if here?.vocal == true { Text("VOX").foregroundStyle(Self.vocalColor) }
                     if let countdown {
                         Text("\(countdown) BAR\(countdown == 1 ? "" : "S")").foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 2)
-                    if !move.isEmpty, let target, let position {
+                    if !move.isEmpty, let target = overlay?.key, let position {
                         let bars = Int(ceil(target - position))
                         if bars >= 0 {
                             Text(move).lineLimit(1).truncationMode(.tail)
@@ -232,40 +301,54 @@ struct SectionStrip: View {
                 }
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .lineLimit(1)
-                Canvas { context, size in
+                Canvas(rendersAsynchronously: false) { context, size in
                     guard let position else {
                         let placeholder = Text("No section map").font(.caption).foregroundColor(.secondary)
                         context.draw(placeholder, at: CGPoint(x: size.width / 2, y: size.height / 2))
                         return
                     }
-                    Self.draw(&context, size: size, spans: spans, bar: position, target: target)
+                    Self.draw(&context, size: size, spans: spans, bar: position, overlay: overlay, mapEnd: mapEnd)
                 }
-                .frame(height: 42)
+                .frame(height: 46)
                 .background(relayInk, in: RoundedRectangle(cornerRadius: 5))
                 .clipShape(RoundedRectangle(cornerRadius: 5))
             }
         }
-        .help(sections.map { "\($0.name) \($0.bars)" }.joined(separator: " · "))
+        .help(sections.map { "\($0.name) \($0.bars)" }.joined(separator: " · ") + (complete ? "" : " · …"))
     }
 
+    static let vocalColor = Color(red: 1, green: 0.42, blue: 0.75)
+    static let viewBars = 16.0
+    static let behindBars = 4.0
+
     private static func draw(_ context: inout GraphicsContext, size: CGSize, spans: [Span],
-                             bar: Double, target: Double?) {
-        let unit = size.width / 16
-        let head = 4 * unit
-        let center = size.height * 0.6
+                             bar: Double, overlay: MoveOverlay?, mapEnd: Double?) {
+        let unit = size.width / viewBars
+        let head = behindBars * unit
+        let center = size.height * 0.55
+        let reach = (size.height * 0.5) - 6
+        let first = bar - behindBars, last = bar + viewBars - behindBars
         func x(_ b: Double) -> CGFloat { head + (b - bar) * unit }
-        func line(_ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ height: CGFloat, _ color: Color) {
+        func rect(_ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ height: CGFloat, _ color: Color) {
             context.fill(Path(CGRect(x: x, y: top, width: width, height: height)), with: .color(color))
         }
-        for i in 0...16 {
-            let b = floor(bar) + Double(i - 4)
-            let strong = b.truncatingRemainder(dividingBy: 4) == 0
-            line(x(b), 0, 1, strong ? size.height : 4, .white.opacity(strong ? 0.15 : 0.24))
+        // Bar ticks, taller every four bars (one phrase every eight).
+        var ticks = Path(), strong = Path()
+        for i in 0...Int(viewBars) {
+            let b = floor(first) + Double(i)
+            if b.truncatingRemainder(dividingBy: 4) == 0 {
+                strong.addRect(CGRect(x: x(b), y: 0, width: 1, height: size.height))
+            } else {
+                ticks.addRect(CGRect(x: x(b), y: 0, width: 1, height: 4))
+            }
         }
-        for span in spans where span.end > bar - 4 && span.start < bar + 12 {
+        context.fill(strong, with: .color(.white.opacity(0.13)))
+        context.fill(ticks, with: .color(.white.opacity(0.22)))
+        let column = max(1, unit / 4 - 1)
+        for span in spans where span.end > first && span.start < last {
             let start = max(0, x(span.start))
             let end = min(size.width, x(span.end))
-            line(start, 0, end - start, size.height, span.color.opacity(0.07))
+            rect(start, 0, end - start, size.height, span.color.opacity(0.07))
             if end - start > 42 {
                 let label = Text(span.name.uppercased()).font(.system(size: 8, weight: .bold, design: .monospaced))
                     .foregroundColor(span.color)
@@ -274,39 +357,78 @@ struct SectionStrip: View {
                     context.draw(resolved, at: CGPoint(x: start + 4, y: 6), anchor: .leading)
                 }
             }
-            let from = max(span.start, floor(bar) - 4)
-            let to = min(span.end, ceil(bar) + 12)
+            // One mirrored column per beat; the envelope is the role's energy.
             var comb = Path()
-            for beat in stride(from: from, to: to, by: 0.25) {
-                let phase = (beat - span.start) / (span.end - span.start)
-                let level = span.build ? 0.4 + 0.6 * phase : span.height
-                let h = (beat == floor(beat) ? 13 : 9) * level
-                comb.addRect(CGRect(x: x(beat) + 0.5, y: center - h, width: max(1, unit / 4 - 1), height: h * 2))
+            let length = span.end - span.start
+            for beat in stride(from: max(span.start, floor(first * 4) / 4), to: min(span.end, last), by: 0.25) {
+                let level = span.energyIn + (span.energyOut - span.energyIn) * (beat - span.start) / length
+                let h = reach * (0.15 + 0.85 * level) * (beat == floor(beat) ? 1 : 0.7)
+                comb.addRect(CGRect(x: x(beat) + 0.5, y: center - h, width: column, height: h * 1.6))
             }
-            context.fill(comb, with: .color(span.color))
+            context.fill(comb, with: .color(span.color.opacity(span.known ? 1 : 0.55)))
+            if span.vocal {
+                rect(start, size.height - 3, end - start, 2, vocalColor.opacity(0.85))
+            }
         }
-        line(0, 0, head, size.height, .black.opacity(0.46))
-        line(head - 0.75, 0, 1.5, size.height, .white)
-        if let target, x(target) < size.width, x(target) >= 0 {
-            let marker = x(target)
-            line(marker - 1, 0, 2, size.height, .white)
-            var flag = Path()
-            flag.move(to: CGPoint(x: marker - 5, y: 0))
-            flag.addLine(to: CGPoint(x: marker + 5, y: 0))
-            flag.addLine(to: CGPoint(x: marker, y: 7))
-            flag.closeSubpath()
-            context.fill(flag, with: .color(.white))
+        // Past a verified prefix nothing is known: hatch it.
+        if let mapEnd, x(mapEnd) < size.width {
+            let from = max(0, x(mapEnd))
+            var hatch = Path()
+            var hx = from - size.height
+            while hx < size.width {
+                hatch.move(to: CGPoint(x: hx, y: size.height))
+                hatch.addLine(to: CGPoint(x: hx + size.height, y: 0))
+                hx += 7
+            }
+            var clip = context
+            clip.clip(to: Path(CGRect(x: from, y: 0, width: size.width - from, height: size.height)))
+            clip.stroke(hatch, with: .color(.white.opacity(0.08)), lineWidth: 1)
+            rect(from, 0, 1, size.height, .white.opacity(0.35))
+        }
+        rect(0, 0, head, size.height, .black.opacity(0.46))
+        if let overlay {
+            // Steps: small ticks along the floor, dimmed once passed.
+            for mark in overlay.steps where mark.bar >= first && mark.bar < last {
+                let mx = x(mark.bar)
+                var tri = Path()
+                tri.move(to: CGPoint(x: mx - 3, y: size.height))
+                tri.addLine(to: CGPoint(x: mx + 3, y: size.height))
+                tri.addLine(to: CGPoint(x: mx, y: size.height - 6))
+                tri.closeSubpath()
+                context.fill(tri, with: .color(mark.kind.color.opacity(mark.bar < bar ? 0.35 : 1)))
+            }
+            if let entry = overlay.entry, entry >= first, entry < last {
+                let ex = x(entry)
+                rect(ex - 0.75, 0, 1.5, size.height, relayLime.opacity(0.9))
+                let tag = context.resolve(Text("IN").font(.system(size: 8, weight: .heavy, design: .monospaced))
+                    .foregroundColor(relayLime))
+                context.draw(tag, at: CGPoint(x: ex + 3, y: size.height - 10), anchor: .leading)
+            }
+            if let key = overlay.key, key >= first, key < last {
+                let marker = x(key)
+                rect(marker - 1, 0, 2, size.height, .white)
+                var flag = Path()
+                flag.move(to: CGPoint(x: marker - 5, y: 0))
+                flag.addLine(to: CGPoint(x: marker + 5, y: 0))
+                flag.addLine(to: CGPoint(x: marker, y: 7))
+                flag.closeSubpath()
+                context.fill(flag, with: .color(.white))
+            }
+        }
+        rect(head - 0.75, 0, 1.5, size.height, .white)
+    }
+
+    static func color(_ role: SectionRole) -> Color {
+        switch role {
+        case .build: return .orange
+        case .drop, .hook, .groove: return relayLime
+        case .break: return Color(red: 0.76, green: 0.59, blue: 1)
+        case .intro, .outro: return Color(red: 0.33, green: 0.83, blue: 0.86)
+        case .trim: return .gray
+        case .verse, .unknown: return Color(red: 0.45, green: 0.6, blue: 1)
         }
     }
-    static func color(_ name: String) -> Color {
-        let n = name.lowercased()
-        if ["build", "pre", "rise"].contains(where: n.contains) { return .orange }
-        if ["drop", "chorus", "groove", "hook", "instrumental"].contains(where: n.contains) { return relayLime }
-        if ["break", "bridge"].contains(where: n.contains) { return Color(red: 0.76, green: 0.59, blue: 1) }
-        if ["intro", "outro"].contains(where: n.contains) { return Color(red: 0.33, green: 0.83, blue: 0.86) }
-        if n.contains("trim") { return .gray }
-        return Color(red: 0.45, green: 0.6, blue: 1)
-    }
+    static func color(_ name: String) -> Color { color(SectionRole(name)) }
 }
 
 struct EQBar: View {
