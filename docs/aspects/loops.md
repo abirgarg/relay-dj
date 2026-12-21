@@ -48,7 +48,9 @@ Call `try await prepareLoops(p.steps, from: out)` once before computing the move
 
 The release model assumes disabling a loop lets the playhead continue through the remainder of the pass. A four-bar loop played from −32 wraps at −16. Sending Loop off at −4 lets the second pass finish at zero. A press exactly at the wrap risks an extra repetition.
 
-The [control inventory](../djay-controls.md) identifies the Loop button's title as the length and its Active value as the switch state. The handler checks both, polls delayed readback without repeating a press, and records verified loop sizes and release. A changed or unreadable preset blocks further edits. Cleanup releases only confirmed Relay loops and restores the saved inactive length, including fractional presets. A failed restore keeps the saved value for a retry. A roll uses the guarded momentary shortcut and confirms that the loop is inactive and the preset unchanged afterward.
+The [control inventory](../djay-controls.md) identifies the Loop button's title as the length and its Active value as the switch state. The handler checks both, polls delayed readback without repeating a press, and records verified loop sizes and release. Before each press Relay verifies the loaded pair, the original deck title, the active switch and the expected length. A changed loop invalidates ownership. An unreadable state blocks writes.
+
+Relay waits up to 30 eight-millisecond intervals for readback. An unconfirmed engage leaves the loop unowned and blocks further presses. Cleanup can release a confirmed Relay loop at its last verified length. Only an outstanding Half press also permits exactly half that length. A release timeout permits further readback only. After confirming release, cleanup restores the saved inactive preset, including fractional lengths. If a resize times out, cleanup waits for that specific new length before continuing. A command that never appears can require manual inspection in djay. A roll uses the guarded momentary shortcut and confirms that the loop is inactive and the preset unchanged afterward.
 
 ## Verification
 

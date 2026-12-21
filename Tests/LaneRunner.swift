@@ -100,6 +100,41 @@ struct LaneRunner {
             do { try sim.tick(808); fatalError("Manual reversal accepted") }
             catch is CrossfaderTakeover { precondition(sim.sends == count) }
         }
+        // A delayed key can arrive well after 250 ms. Retrying it would
+        // overshoot this interior target even if the first reading passes.
+        for target in [0.48, 0.52] {
+            var sim = Sim(.crossfader, start, 0.5, target, 0, 0.02, .linear)
+            for ms in stride(from: 0, through: 480, by: 8) { try sim.tick(ms, delay: 320) }
+            precondition(sim.completed && sim.sends == 1 && sim.deliveries.isEmpty)
+        }
+        var missing = Sim(.crossfader, start, 0.5, 0.52, 0, 0.02, .linear)
+        do {
+            for ms in stride(from: 0, through: 1000, by: 8) { try missing.tick(ms, frozen: true) }
+            fatalError("Missing dispatch accepted")
+        } catch is BridgeIssue { precondition(missing.sends == 1 && !missing.completed) }
+
+        func instant(_ ms: Int) -> ContinuousClock.Instant { start.advanced(by: .milliseconds(ms)) }
+        var slow = Ramp(lane: .tempo(0), from: 0, to: 0.006, start: start, seconds: 0,
+                        curve: .linear, sent: 0, lastRead: start)
+        var sent = 0
+        for ms in [0, 64, 96] {
+            _ = try slow.advance(at: instant(ms), quantum: 0.001, learn: false, gap: 0.04,
+                                 sentAt: { instant(ms + 56) }, read: { nil }, send: { _ in sent += 1 })
+            precondition(sent == (ms < 96 ? 2 : 4), "gap started before the slow dispatch")
+        }
+
+        var pulses = PulseSchedule()
+        func wake(_ ms: Int) -> ContinuousClock.Instant {
+            pulses.wake(at: instant(ms), active: true, interval: .milliseconds(8))
+        }
+        precondition(wake(0) == instant(8) && !pulses.take(at: instant(3)))
+        precondition(wake(4) == instant(8) && pulses.take(at: instant(9)))
+        precondition(wake(12) == instant(16) && pulses.take(at: instant(46)))
+        precondition(!pulses.take(at: instant(47)) && wake(48) == instant(54))
+        _ = pulses.wake(at: instant(49), active: false, interval: .milliseconds(50))
+        precondition(wake(100) == instant(108))
+        precondition(pulses.take(at: instant(115)) && wake(116) == instant(123))
+        print("PASS · delayed input, missing input, dispatch gap and pulse cadence")
         var hist = TickHistogram()
         for _ in 0..<20000 { hist.insert(milliseconds: 8) }
         for _ in 0..<300 { hist.insert(milliseconds: 22) }

@@ -242,6 +242,14 @@ extension Engine {
         return locate(deck, r) == index
     }
 
+    /// A beat-one cut has no spare second for the display clock to change.
+    /// Recheck the actual parked drop, even if an earlier cue check passed.
+    func verifiedDropEntry(_ deck: Int, entry: Int) -> Bool {
+        guard let r = djay?.read(deck), padMasked(deck, r), PadRole.drop.matches(r.section),
+              (r.volume ?? 0) > 0, (r.remaining ?? 0) > 0 else { return false }
+        return atPadEntry(deck, entry, r)
+    }
+
     // A consistency check for ordinary transport only. These fields never
     // establish cue identity or authorize any cue operation.
     private func samePadSource(_ a: DeckReading, _ b: DeckReading) -> Bool {

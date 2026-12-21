@@ -32,6 +32,20 @@ final class DjayLink {
     /// How late every wait wakes up, for the whole session. App Nap or a
     /// busy main thread shows here first, while the owner works elsewhere.
     private(set) var lateness = TickHistogram()
+    private(set) var activeLateness = TickHistogram()
+    private(set) var idleLateness = TickHistogram()
+    private var pulses = PulseSchedule()
+
+    private func sleepSlice(until goal: ContinuousClock.Instant, active: Bool, interval: Duration) async throws {
+        let due = pulses.wake(at: .now, active: active, interval: interval)
+        let wake = min(goal, due)
+        try await ContinuousClock().sleep(until: wake, tolerance: .zero)
+        let late = (ContinuousClock.now - wake).components
+        let ms = Double(late.seconds) * 1000 + Double(late.attoseconds) / 1e15
+        lateness.insert(milliseconds: ms)
+        if active { activeLateness.insert(milliseconds: ms) }
+        else { idleLateness.insert(milliseconds: ms) }
+    }
 
     private init(app: NSRunningApplication, root: AXUIElement, window: AXUIElement, seconds: Double, background: Bool) {
         self.app = app; pid = app.processIdentifier; self.root = root; self.window = window; self.background = background
@@ -213,10 +227,10 @@ final class DjayLink {
         let end = ContinuousClock.now.advanced(by: .seconds(max(0.05, seconds)))
         while ContinuousClock.now < end {
             let active = automationActive?() == true
-            try await ContinuousClock().sleep(until: min(end, .now.advanced(by: .milliseconds(active ? 8 : 20))))
+            try await sleepSlice(until: end, active: active, interval: .milliseconds(active ? 8 : 20))
             guard ContinuousClock.now < end else { break }
             try ensureControl()
-            if active { try automationPulse?() }
+            if active, pulses.take(at: .now) { try automationPulse?() }
         }
     }
 
@@ -259,13 +273,10 @@ final class DjayLink {
             if cancelled { throw BridgeIssue("Control released. Music may still be playing in djay.") }
             if remaining <= 0 { throw BridgeIssue("Time is up. Control released. The current deck may keep playing.") }
             let active = automationActive?() == true
-            let wake = min(goal, ContinuousClock.now.advanced(by: .milliseconds(active ? 8 : 50)))
-            try await ContinuousClock().sleep(until: wake)
-            let late = (ContinuousClock.now - wake).components
-            lateness.insert(milliseconds: Double(late.seconds) * 1000 + Double(late.attoseconds) / 1e15)
+            try await sleepSlice(until: goal, active: active, interval: .milliseconds(active ? 8 : 50))
             if active {
                 try await recoveringWindow {}
-                try automationPulse?()
+                if pulses.take(at: .now) { try automationPulse?() }
                 if ContinuousClock.now >= goal { return }
             }
         }

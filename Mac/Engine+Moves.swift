@@ -272,43 +272,61 @@ extension Engine {
         while key == nil {
             try await link.wait(0.008)
             try poll()
-            try automationTick()
             if seconds(since: origin) > 6 { throw BridgeIssue("djay's bar countdown isn't moving on deck \(out + 1).") }
         }
         let ordered = p.steps.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }
         var slamMs: Int?
-        defer { releaseUI() }
+        var skippedLoops = Set<Int>()
+        var dropVerified = false
+        defer { movesState.dispatchDeadline = nil; releaseUI() }
         for (n, item) in ordered.enumerated() {
             let (offset, step) = item
             func due(_ s: MoveStep) -> ContinuousClock.Instant { key!.advanced(by: .seconds(s.beat * beatSeconds - s.lead(beatSeconds))) }
+            movesState.dispatchDeadline = nil
             while ContinuousClock.now < due(step) {
                 let wait = -seconds(since: due(step))
                 if wait > 1.2 { if holdUI { releaseUI() } } else { holdUI = true }
                 try await link.wait(min(0.008, max(0, wait)))
                 try poll()
-                try automationTick()
                 if wait > 0.12 { try await confirmStart(wait: false) }
-                if wait > 1.5, seconds(since: lastRefresh) > 0.5 { refresh(); lastRefresh = .now; try poll() }
+                if wait > 1.5, !rampsActive, crossfaderState.pending == nil,
+                   seconds(since: lastRefresh) > 0.5 { refresh(); lastRefresh = .now; try poll() }
             }
-            let late = seconds(since: due(step))
-            movesState.maxLateMs = max(movesState.maxLateMs, max(0, late) * 1000)
-            if late > 0.5 * beatSeconds {
-                if ["roll", "loopHalf", "loop.roll", "loop.fill", "pad.stab", "pad.juggle", "eq.stab", "xf.stab",
-                    "jog.check", "jog.align", "jog.watch", "jog.bend", "phrase.check"].contains(step.action) {
-                    note("Skipped a late \(step.label.lowercased())")
-                    movesState.skipped += 1
-                    continue
-                }
-                if ["play", "xf.slam", "slam"].contains(step.action) {
-                    throw BridgeIssue("The entry beat passed during a redraw. Relay held the live deck.")
-                }
-            }
-            let holdLimit = n + 1 < ordered.count ? max(0, -seconds(since: due(ordered[n + 1].element)) - 0.05) : nil
             try Task.checkCancellation()
             guard flowState.hasControl, !link.cancelled, ownsPair() else {
                 flowState.hasControl = false
                 throw BridgeIssue("The loaded songs changed. Control released before the next step.")
             }
+            let timedHit = ["play", "transition", "xf.slam", "xf.cut", "slam", "xfade"].contains(step.action)
+            func lateNow() -> Bool {
+                let at = due(step)
+                let late = seconds(since: at)
+                movesState.maxLateMs = max(movesState.maxLateMs, max(0, late) * 1000)
+                if timedHit { movesState.dispatchDeadline = at.advanced(by: .seconds(0.5 * beatSeconds)) }
+                return late > 0.5 * beatSeconds
+            }
+            let late = lateNow()
+            let loopDeck = step.deck == "out" ? out : into
+            let loopStart = ["loop.build", "loop.hold", "loop.extend", "loopSet", "loop"].contains(step.action)
+            let loopChange = ["loopHalf", "loop.halve", "loop.release", "loopOff"].contains(step.action)
+            if loopStart { skippedLoops.remove(loopDeck) }
+            if (late && (loopStart || loopChange)) || (loopChange && skippedLoops.contains(loopDeck)) {
+                // An intro extension changes the planned landing. Don't play
+                // a different phrase when that essential preparation missed.
+                if loopStart && loopDeck == into { throw BridgeIssue("The incoming loop setup missed its beat. Play withheld.") }
+                skippedLoops.insert(loopDeck)
+                if ownedLoop.contains(loopDeck) { try await loopOff(loopDeck) }
+                movesState.skipped += 1
+                note("Skipped late loop change · kept the track running")
+                continue
+            }
+            if late && ["roll", "loop.roll", "loop.fill", "pad.stab", "pad.juggle", "eq.stab", "xf.stab",
+                        "jog.check", "jog.align", "jog.watch", "jog.bend", "phrase.check"].contains(step.action) {
+                note("Skipped a late \(step.label.lowercased())")
+                movesState.skipped += 1
+                continue
+            }
+            try checkDispatchDeadline()
             if step.action == "play" {
                 // One guarded press. No fader motion can precede its readback.
                 let deck = step.deck == "out" ? out : into
@@ -321,8 +339,17 @@ extension Engine {
                     flowState.hasControl = false
                     throw BridgeIssue("Deck or transport changed before the start. Control released.")
                 }
+                if p.designedDrop {
+                    guard p.id == "switchUp", step.beat == 0, p.lead == 0, p.keyOffset == 0,
+                          byGrid, p.target != nil, p.caps["quantize"] == true, let entry = p.entry,
+                          verifiedDropEntry(deck, entry: entry) else {
+                        throw BridgeIssue("The mapped drop could not be verified. Play withheld.")
+                    }
+                    dropVerified = true
+                }
                 try beginIncomingClock(deck)
                 setDeckState(deck, "Starting")
+                try checkDispatchDeadline()
                 let at = ContinuousClock.now
                 lastPress[deck] = at
                 try djay.press(djay.deckName("Play / Pause", deck))
@@ -333,16 +360,20 @@ extension Engine {
             if step.action == "fade" || step.action == "xfade" || step.action == "slam" || (step.namespace == "xf" && step.action != "xf.curve") ||
                (step.namespace == "lane" && ["xf", "crossfader"].contains(step.strings["lane"] ?? "")) {
                 try await confirmStart(wait: true)
-                guard playing(into) else { throw BridgeIssue("The incoming deck stopped before the layer.") }
+                guard djay.toggleState("Play / Pause", into) == true else { throw BridgeIssue("The incoming deck stopped before the layer.") }
                 if step.action == "fade" { releaseUI() }
                 // Lane-aware: let the previous crossfader move land (it keeps
                 // ticking with every other lane) instead of colliding with it.
                 try await settleCrossfaderLane(limit: 1.5 * beatSeconds) { try poll() }
                 try sampleIncomingClock(into, force: true)
-                if ["xf.cut", "xf.slam", "slam"].contains(step.action) {
-                    guard flowState.progress[into].recentlyMoving(at: seconds(since: started)) else {
+                if ["xf.cut", "xf.slam", "slam", "xfade"].contains(step.action) {
+                    let onOne = dropVerified && step.action == "xf.slam" && step.beat == 0 &&
+                        movesState.incomingStartSeconds != nil && (faderToward(out) ?? 0) >= 0.995 &&
+                        (laneValue(.volume(into)) ?? 0) > 0 && (laneValue(.volume(out)) ?? 0) > 0
+                    guard onOne || flowState.progress[into].recentlyMoving(at: seconds(since: started)) else {
                         throw BridgeIssue("The incoming clock did not advance. Cut withheld.")
                     }
+                    dropVerified = false
                 }
             }
             if step.action == "pause" {
@@ -350,6 +381,11 @@ extension Engine {
                 try await confirmStart(wait: true)
                 try await verifyArrival(into)
             }
+            // Both the entry confirmation and the previous fader can take
+            // time. Price this step against the current grid after those waits.
+            if lateNow(), step.action == "xf.stab" { movesState.skipped += 1; continue }
+            try checkDispatchDeadline()
+            let holdLimit = n + 1 < ordered.count ? max(0, -seconds(since: due(ordered[n + 1].element)) - 0.05) : nil
             let runner = MoveRunner(ops: self, from: out, beat: beatSeconds)
             try await runner.perform(step, index: offset, holdLimit: holdLimit)
             if step.action == "tempo.check" {
@@ -390,8 +426,13 @@ extension Engine {
         while crossfaderState.pending != nil, ContinuousClock.now < until {
             try await link.wait(0.008)
             try poll()
-            try automationTick()
-            try verifyCrossfader()
+        }
+        guard crossfaderState.pending == nil else { throw BridgeIssue("The previous fader move is still pending.") }
+    }
+
+    func checkDispatchDeadline() throws {
+        if let end = movesState.dispatchDeadline, ContinuousClock.now > end {
+            throw BridgeIssue("The entry or cut beat passed during a redraw. No late command was sent.")
         }
     }
 
@@ -602,6 +643,7 @@ extension Engine {
 /// Ownership and measured timing for an in-flight handoff.
 struct MovesState {
     var out: Int?
+    var dispatchDeadline: ContinuousClock.Instant?
     var running = false
     var startedIncoming = false
     var incomingStartSeconds: Double?

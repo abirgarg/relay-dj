@@ -135,11 +135,16 @@ struct Deck { var playing = false, playKnown = true; var remaining: Double? = 10
 enum Key { case loopRoll(Int, Int) }
 final class Controls {
     var delayed = false, pending: String?
+    var delayedWaits = 0
+    var afterToggleRead: (() -> Void)?
     var active = [false, false], sizes = [0.25, 8.0], decks = [Deck(), Deck()]
     var presses = [String](), holds = [Double](), unknown = false, stuck = false
     func deckName(_ name: String, _ d: Int) -> String { name + String(d) }
     func title(_ name: String) -> String? { String(sizes[Int(String(name.last!))!]) }
-    func toggleState(_ name: String, _ d: Int) -> Bool? { unknown ? nil : active[d] }
+    func toggleState(_ name: String, _ d: Int) -> Bool? {
+        defer { afterToggleRead?(); afterToggleRead = nil }
+        return unknown ? nil : active[d]
+    }
     func read(_ d: Int) -> Deck { decks[d] }
     func press(_ name: String) throws {
         presses.append(name)
@@ -160,6 +165,7 @@ final class Controls {
     }
     func hold(_ key: Key, seconds: Double) async throws { holds.append(seconds) }
     func wait(_ seconds: Double) async throws {
+        if delayedWaits > 0 { delayedWaits -= 1; return }
         if let name = pending { apply(name); pending = nil }
     }
     func feature(_ control: String, _ d: Int, _ outcome: String) {}
@@ -167,6 +173,9 @@ final class Controls {
 @MainActor final class Engine {
     let c = Controls()
     var link: Controls? { c }; var djay: Controls? { c }; var evidence: Controls? { c }
+    struct Flow { var loadedTitles: [String?] = ["left", "right"] }
+    var flowState = Flow(), owns = true
+    func ownsPair() -> Bool { owns }
     var loopsState = LoopsState(), ownedLoop = Set<Int>()
     var loopLength: [Double?] = [nil,nil]
     func requirePausedDecks() throws {
@@ -243,23 +252,89 @@ final class Controls {
         interrupted.c.decks[1].playing = true
         interrupted.c.stuck = true
         await refused { try await interrupted.loopHalf(1) }
+        await refused { try await interrupted.loopHalf(1) }
         await interrupted.cleanUpLoops()
         precondition(interrupted.loopLength[1] == 8 && interrupted.ownedLoop.contains(1))
         interrupted.c.stuck = false
         await interrupted.cleanUpLoops()
+        precondition(interrupted.c.presses == ["Loop Half1", "Loop1", "Loop Half1", "Loop1"])
+        // The release finally appears. Never retry the toggle.
+        interrupted.c.active[1] = false
+        await interrupted.cleanUpLoops()
         precondition(interrupted.loopLength[1] == nil && interrupted.c.sizes[1] == 8 && !interrupted.c.active[1])
+
+        for deck in 0...1 {
+            func armed() async throws -> Engine {
+                let e = Engine()
+                e.c.decks[deck].playing = true
+                try await e.loopSize(deck, 4)
+                try await e.loopSet(deck, beats: 4)
+                e.c.presses = []
+                return e
+            }
+            for changed in [2.0, 1, 16] {
+                let e = try await armed()
+                e.c.sizes[deck] = changed
+                await refused { try await e.loopOff(deck) }
+                e.c.sizes[deck] = 4
+                await e.cleanUpLoops()
+                precondition(e.c.active[deck] && e.c.presses.isEmpty && !e.ownedLoop.contains(deck))
+            }
+            let late = try await armed()
+            late.c.delayed = true
+            late.c.delayedWaits = 34
+            await refused { try await late.loopHalf(deck) }
+            await refused { try await late.loopHalf(deck) }
+            await late.cleanUpLoops()
+            precondition(!late.c.active[deck] && late.c.sizes == [0.25, 8])
+            precondition(late.c.presses.prefix(2) == ["Loop Half\(deck)", "Loop\(deck)"])
+
+            let wrong = try await armed()
+            wrong.c.stuck = true
+            await refused { try await wrong.loopHalf(deck) }
+            wrong.c.sizes[deck] = 1
+            await wrong.cleanUpLoops()
+            precondition(wrong.c.presses.count == 1 && wrong.c.active[deck])
+
+            let release = try await armed()
+            release.c.delayed = true
+            release.c.delayedWaits = 34
+            await refused { try await release.loopOff(deck) }
+            await release.cleanUpLoops()
+            precondition(release.c.presses.filter { $0 == "Loop\(deck)" }.count == 1)
+            precondition(release.c.sizes == [0.25, 8] && !release.c.active[deck])
+
+            let race = try await armed()
+            race.c.afterToggleRead = { race.c.active[deck] = false }
+            await race.cleanUpLoops()
+            precondition(race.c.presses.isEmpty && !race.c.active[deck])
+            let replaced = try await armed()
+            replaced.flowState.loadedTitles[deck] = "new"
+            await replaced.cleanUpLoops()
+            precondition(replaced.c.presses.isEmpty && replaced.c.active[deck])
+            let lost = try await armed()
+            lost.owns = false
+            await refused { try await lost.loopHalf(deck) }
+            await lost.cleanUpLoops()
+            precondition(lost.c.presses.isEmpty)
+        }
+        let resize = Engine()
+        resize.c.delayed = true
+        resize.c.delayedWaits = 34
+        await refused { try await resize.loopSize(1, 16) }
+        await resize.cleanUpLoops()
+        precondition(resize.loopLength[1] == nil && resize.c.sizes[1] == 8)
+        precondition(resize.c.presses == ["Loop Double1", "Loop Half1"])
+
         let stuck = Engine()
         stuck.c.stuck = true
-        await refused { try await stuck.loopSize(1, 16) }
-        precondition(stuck.c.presses.count == 1)
-        await stuck.cleanUpLoops()
-        precondition(stuck.loopLength[1] == nil)
         try await stuck.loopSize(1, 8)
+        await refused { try await stuck.loopSet(1, beats: 8) }
         await refused { try await stuck.loopSet(1, beats: 8) }
         precondition(stuck.ownedLoop.isEmpty)
         stuck.c.active[1] = true
         await stuck.cleanUpLoops()
-        precondition(stuck.c.active[1] && stuck.c.presses.count == 2)
+        precondition(stuck.c.active[1] && stuck.c.presses.count == 1)
     }
 }
 `;

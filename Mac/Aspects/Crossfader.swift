@@ -46,7 +46,6 @@ extension Engine {
             if seconds(since: lastMove) > 2.5 { throw BridgeIssue("The crossfader stopped responding.") }
             if seconds(since: began) > duration + 12 { throw BridgeIssue("The fade took too long.") }
             try await link.wait(duration < 6 ? 0.03 : 0.07)
-            try automationTick()
             var m = mix; m.crossfader = djay?.crossfader(); mix = m
         }
         faderPath.append(path)
@@ -60,6 +59,7 @@ extension Engine {
         try beginIncomingClock(deck)
         let began = ContinuousClock.now
         var path = [try xfPosition(deck)]
+        try checkDispatchDeadline()
         try link.press(.transition(deck == 0 ? .left : .right))
         movesState.startedIncoming = true
         var assisted = false
@@ -117,8 +117,10 @@ extension Engine {
     func crossfade(_ position: Double, toward deck: Int) async throws {
         guard let link else { throw CancellationError() }
         let target = position >= 0.99 ? 1.0 : position <= 0.01 ? 0.0 : 0.5
-        let before = faderToward(deck) ?? 0
+        let before = try xfPosition(deck)
         let side: Side = target == 0.5 ? .middle : ((target == 1) == (deck == 1) ? .right : .left)
+        try guardMixInput()
+        try checkDispatchDeadline()
         if target == 1 { slamSent = .now }
         try link.press(.crossfade(side))
         for _ in 0..<25 {
@@ -263,6 +265,8 @@ extension Engine {
     private func sendXF(_ deck: Int, before: Double, to: Double, slam: Bool) throws {
         guard let link else { throw CancellationError() }
         let side: Side = (to == 1) == (deck == 1) ? .right : .left
+        try guardMixInput()
+        try checkDispatchDeadline()
         let sent = ContinuousClock.now
         try link.press(.crossfade(side))
         if slam { slamSent = sent }
@@ -457,6 +461,7 @@ extension Engine {
                 ? djay.toggleState("Play / Pause", 0) == false && djay.toggleState("Play / Pause", 1) == false
                 : xfReady(0) && xfReady(1)
             guard ready else { throw BridgeIssue("Transport changed during crossfader stabs.") }
+            if !pattern.parked { try guardMixInput() }
             let side: Side = target == 0.5 ? .middle : (target == 1) == (move.deck == 1) ? .right : .left
             try link.press(.crossfade(side))
             move.target = target
@@ -520,8 +525,6 @@ extension Engine {
         guard let link else { throw CancellationError() }
         while crossfaderState.pending != nil {
             try await link.wait(0.008)
-            try automationTick()
-            try verifyCrossfader()
         }
     }
 

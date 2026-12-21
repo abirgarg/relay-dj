@@ -202,7 +202,12 @@ import ApplicationServices
         let prep = MoveStep(action:"pad.prepare", deck:"in", beat:-8, options:["entry":1], strings:["role":"drop"])
         try await engine.performPads(prep, StepContext(to:1,deck:1))
         precondition(engine.caps["tempCues"] == true && deck.state.slots[1] != .empty)
+        precondition(engine.verifiedDropEntry(1, entry: 1) && !engine.verifiedDropEntry(1, entry: 0))
+        engine.djay!.decks[1].volume = nil
+        precondition(!engine.verifiedDropEntry(1, entry: 1))
+        engine.djay!.decks[1].volume = 1
         engine.djay!.decks[1].playing = true
+        precondition(!engine.verifiedDropEntry(1, entry: 1))
         await engine.cleanUpPads()
         precondition(deck.state.slots[1] != .empty)
         let reload = Engine()
@@ -230,7 +235,7 @@ struct DeckReading {
     var loopBeats: Double? = 4, elapsed: Double? = 0, duration: Double? = 200
     var section = "Buildup", title = "Test", artist = "Synthetic"
     var sectionBars: Int? = 8
-    var bpm: Double? = 120
+    var bpm: Double? = 120, volume: Double? = 1
     var remaining: Double? { guard let elapsed, let duration else { return nil }; return duration - elapsed }
 }
 struct StructureState {

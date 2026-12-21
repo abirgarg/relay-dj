@@ -3,6 +3,11 @@ import Foundation
 struct LoopsState {
     // loopLength stores the original preset. Only touch it again while the
     // observed length still matches the last change we sent.
+    enum Pending: Equatable {
+        case resize(Double), engage, halve, release
+    }
+    var pending = [Int: Pending]()
+    var title = [Int: String]()
     var expected = [Int: Double]()
     var halvings = [Int: Int]()
 }
@@ -42,35 +47,68 @@ extension Engine {
 
     // Poll the two loop attributes only. Never issue a second toggle when AX
     // is still reporting the previous state.
-    private func confirmLoop(_ deck: Int, active: Bool, beats: Double) async throws {
+    private func pollLoop(_ deck: Int, active: Bool, beats: Double) async throws -> Bool {
         guard let link else { throw CancellationError() }
-        for _ in 0..<10 {
-            if (try? checkLoop(deck, active: active, beats: beats)) != nil { return }
+        for _ in 0..<30 {
+            if (try? checkLoop(deck, active: active, beats: beats)) != nil { return true }
             try await link.wait(0.008)
         }
+        return false
+    }
+
+    private func confirmLoop(_ deck: Int, active: Bool, beats: Double) async throws {
+        if try await pollLoop(deck, active: active, beats: beats) { return }
         try checkLoop(deck, active: active, beats: beats)
     }
 
-    // Resize an inactive preset only, outside the timed move. Remember each
-    // successful press even if the subsequent wait is interrupted.
+    private func forgetLoop(_ deck: Int) {
+        ownedLoop.remove(deck)
+        loopsState.halvings[deck] = nil
+        loopsState.expected[deck] = nil
+        loopsState.pending[deck] = nil
+        loopsState.title[deck] = nil
+        loopLength[deck] = nil
+    }
+
+    // Check again after every suspension. A fresh pair can itself be valid
+    // while the original loop belongs to a previously loaded song.
+    private func beforeLoopPress(_ deck: Int, active: Bool, beats: Double) throws {
+        try Task.checkCancellation()
+        guard ownsPair(), loopsState.title[deck] == flowState.loadedTitles[deck],
+              ownedLoop.contains(deck) == active, loopsState.expected[deck] == beats else {
+            throw BridgeIssue("Loop ownership changed.")
+        }
+        let now = try readLoop(deck)
+        guard now.active == active, now.beats == beats else {
+            forgetLoop(deck)
+            throw BridgeIssue("Loop changed before the press.")
+        }
+    }
+
+    // A timed-out resize can finish during cleanup. Resolve that specific
+    // change before computing the next button, even on a later cleanup pass.
     private func resizePreset(_ deck: Int, to beats: Double) async throws {
-        guard let djay, let current = loopsState.expected[deck], !ownedLoop.contains(deck) else {
+        guard let djay, var length = loopsState.expected[deck], !ownedLoop.contains(deck) else {
             throw BridgeIssue("Loop preset is not available.")
         }
-        var length = current
+        if case let .resize(next) = loopsState.pending[deck] {
+            try await confirmLoop(deck, active: false, beats: next)
+            loopsState.expected[deck] = next
+            loopsState.pending[deck] = nil
+            length = next
+        }
+        guard loopsState.pending[deck] == nil else { throw BridgeIssue("Loop change still pending.") }
         try checkLoop(deck, active: false, beats: length)
         while length != beats {
             let up = length < beats
-            try djay.press(djay.deckName(up ? "Loop Double" : "Loop Half", deck))
             let next = up ? length * 2 : length / 2
-            do {
-                try await confirmLoop(deck, active: false, beats: next)
-            } catch {
-                if (try? checkLoop(deck, active: false, beats: next)) != nil { loopsState.expected[deck] = next }
-                throw error
-            }
+            try beforeLoopPress(deck, active: false, beats: length)
+            try djay.press(djay.deckName(up ? "Loop Double" : "Loop Half", deck))
+            loopsState.pending[deck] = .resize(next)
+            try await confirmLoop(deck, active: false, beats: next)
             length = next
             loopsState.expected[deck] = length
+            loopsState.pending[deck] = nil
         }
     }
 
@@ -80,6 +118,7 @@ extension Engine {
             throw BridgeIssue("Choose an inactive loop and a power of two from 1 to 64 beats.")
         }
         if loopLength[deck] == nil {
+            loopsState.title[deck] = flowState.loadedTitles[deck]
             loopLength[deck] = current.beats
             loopsState.expected[deck] = current.beats
         }
@@ -175,16 +214,20 @@ extension Engine {
     }
 
     func loopSet(_ deck: Int, beats: Double) async throws {
-        guard let djay, loopsState.expected[deck] == beats, !ownedLoop.contains(deck),
+        guard let djay, loopsState.pending[deck] == nil, loopsState.expected[deck] == beats, !ownedLoop.contains(deck),
               (1...64).contains(beats) else { throw BridgeIssue("Loop was not prepared.") }
-        try checkLoop(deck, active: false, beats: beats)
+        try beforeLoopPress(deck, active: false, beats: beats)
         try djay.press(djay.deckName("Loop", deck))
+        loopsState.pending[deck] = .engage
         do {
             try await confirmLoop(deck, active: true, beats: beats)
         } catch {
+            // Never claim a loop Relay can't prove it engaged: cleanup must not
+            // release a loop the owner may have started.
             evidence?.feature("loopEngage", deck, "unverified")
             throw error
         }
+        loopsState.pending[deck] = nil
         ownedLoop.insert(deck)
         loopsState.halvings[deck] = 0
         evidence?.feature("loop\(Int(beats))", deck, "on")
@@ -200,31 +243,52 @@ extension Engine {
 
     func loopHalf(_ deck: Int) async throws {
         guard let djay, ownedLoop.contains(deck), let before = loopsState.expected[deck],
-              before >= 2, let count = loopsState.halvings[deck], count < 2 else {
+              loopsState.pending[deck] == nil, before >= 2, let count = loopsState.halvings[deck], count < 2 else {
             throw BridgeIssue("Cannot shorten this loop.")
         }
         try checkBuildRunway(deck)
-        try checkLoop(deck, active: true, beats: before)
+        try beforeLoopPress(deck, active: true, beats: before)
         try djay.press(djay.deckName("Loop Half", deck))
+        loopsState.pending[deck] = .halve
         do {
             try await confirmLoop(deck, active: true, beats: before / 2)
         } catch {
-            // If the press did nothing, cleanup can still release the old size.
             evidence?.feature("loopHalf", deck, "unverified")
             throw error
         }
+        loopsState.pending[deck] = nil
         loopsState.expected[deck] = before / 2
         loopsState.halvings[deck] = count + 1
         evidence?.feature("loop\(Int(before / 2))", deck, "on")
     }
 
     func loopOff(_ deck: Int) async throws {
-        guard let djay, ownedLoop.contains(deck), let beats = loopsState.expected[deck] else {
+        guard let djay, ownedLoop.contains(deck), var beats = loopsState.expected[deck] else {
             throw BridgeIssue("No Relay loop to release.")
         }
-        try checkLoop(deck, active: true, beats: beats)
-        try djay.press(djay.deckName("Loop", deck))
+        if loopsState.pending[deck] == .halve {
+            // Allow the redraw to finish. A dropped press leaves the original
+            // confirmed size eligible for release, never an arbitrary size.
+            _ = try await pollLoop(deck, active: true, beats: beats / 2)
+        }
+        if loopsState.pending[deck] != .release {
+            let now = try readLoop(deck)
+            if loopsState.pending[deck] == .halve, now.beats == beats / 2 {
+                beats = now.beats
+                loopsState.expected[deck] = beats
+                evidence?.feature("loopHalf", deck, "late")
+            }
+            guard now.active, now.beats == beats else {
+                forgetLoop(deck)
+                throw BridgeIssue("Loop state or length changed outside Relay.")
+            }
+            try beforeLoopPress(deck, active: true, beats: beats)
+            try djay.press(djay.deckName("Loop", deck))
+            loopsState.pending[deck] = .release
+        }
+        // A timeout leaves release pending. Cleanup can only poll that press.
         try await confirmLoop(deck, active: false, beats: beats)
+        loopsState.pending[deck] = nil
         ownedLoop.remove(deck)
         loopsState.halvings[deck] = nil
         evidence?.feature("loopExit", deck, "restored")
@@ -234,8 +298,7 @@ extension Engine {
         guard let want = loopLength[deck] else { return }
         do {
             try await resizePreset(deck, to: want)
-            loopLength[deck] = nil
-            loopsState.expected[deck] = nil
+            forgetLoop(deck)
             evidence?.feature("loopLength", deck, "restored")
         } catch {
             evidence?.feature("loopLength", deck, "restore failed")
@@ -245,8 +308,7 @@ extension Engine {
     func tidyLoops(_ deck: Int) async {
         if ownedLoop.contains(deck) {
             do {
-                if try readLoop(deck).active { try await loopOff(deck) }
-                else { ownedLoop.remove(deck); loopsState.halvings[deck] = nil }
+                try await loopOff(deck)
             } catch {
                 evidence?.feature("loopExit", deck, "restore failed")
                 return
@@ -265,7 +327,7 @@ extension Engine {
     func roll(_ deck: Int, size: Int, seconds: Double) async throws {
         guard let link, let r = djay?.read(deck), r.playKnown, r.playing,
               let bpm = r.tempo ?? r.bpm, (3...5).contains(size),
-              seconds.isFinite, seconds >= 0.05, !ownedLoop.contains(deck) else {
+              seconds.isFinite, seconds >= 0.05, !ownedLoop.contains(deck), loopsState.pending[deck] == nil, ownsPair() else {
             throw BridgeIssue("Roll fill is unavailable.")
         }
         let before = try readLoop(deck)

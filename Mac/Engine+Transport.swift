@@ -221,9 +221,12 @@ extension Engine {
     func confirmMotion(live: Int?) async throws -> [Bool] {
         guard let djay else { throw CancellationError() }
         if let live { try await checkLive(live) }
-        let before = [djay.read(0), djay.read(1)]
+        var before = [djay.read(0), djay.read(1)]
         for attempt in 0...2 {
-            try await idle(attempt == 0 ? 1.25 : 0.6)
+            // A retry starts from a fresh sample and waits a full display redraw,
+            // so one transient reading can't fail every attempt.
+            if attempt > 0 { before = [djay.read(0), djay.read(1)] }
+            try await idle(1.25)
             if let live { try await checkLive(live) }
             let after = [djay.read(0), djay.read(1)]
             let moving = (0...1).map { i -> Bool in

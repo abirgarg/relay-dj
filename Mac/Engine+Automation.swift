@@ -76,13 +76,17 @@ extension Engine {
     /// milliseconds from any wait loop; it returns at once when nothing moves.
     func automationTick() throws {
         let now = ContinuousClock.now
+        let active = rampsActive || crossfaderState.pending != nil
+        defer {
+            if active { automation.work.insert(milliseconds: seconds(since: now) * 1000) }
+        }
         automation.recordTick(now)
         for lane in Array(automation.ramps.keys) {
             guard var ramp = automation.ramps[lane] else { continue }
             let learn = automation.quantum[lane.kind] == nil && lane.kind != "crossfader" && lane.kind != "tempo"
             do {
-                let result = try ramp.advance(at: now, quantum: laneQuantum(lane), learn: learn,
-                                              gap: minGap(lane), read: { laneValue(lane) },
+                let result = try ramp.advance(at: .now, quantum: laneQuantum(lane), learn: learn,
+                                              gap: minGap(lane), sentAt: { .now }, read: { laneValue(lane) },
                                               send: { try sendLaneStep(lane, up: $0) })
                 if let q = result.quantum { automation.quantum[lane.kind] = q }
                 if result.finished {

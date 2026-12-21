@@ -99,6 +99,8 @@ struct CheckEvidence {
         return v
     }
 
+    private static let progressQueue = DispatchQueue(label: "Relay.check.progress", qos: .utility)
+
     /// During a runner check, every log line is also appended to
     /// Checks/<run>/progress.log, so a run that never finishes can be diagnosed.
     /// Log lines never carry song titles (see Tests/safety.test.js).
@@ -107,17 +109,20 @@ struct CheckEvidence {
         let folder = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Checks").appendingPathComponent(token)
         let url = folder.appendingPathComponent("progress.log")
         let data = Data((line + "\n").utf8)
-        if let handle = try? FileHandle(forWritingTo: url) {
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
-            try? handle.close()
-        } else {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try? data.write(to: url)
+        progressQueue.async {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+                try? handle.close()
+            } else {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? data.write(to: url)
+            }
         }
     }
 
     func write() throws {
+        Self.progressQueue.sync {}
         let folder = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Checks")
             .appendingPathComponent(Self.token ?? ("run-" + ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

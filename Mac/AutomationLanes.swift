@@ -129,6 +129,7 @@ struct Ramp {
     /// A scheduled press only predicts the value. Finish requires a fresh
     /// measurement, including for the final fraction of a physical step.
     mutating func advance(at now: ContinuousClock.Instant, quantum: Double, learn: Bool, gap: Double,
+                          sentAt: (() -> ContinuousClock.Instant)? = nil,
                           read: () -> Double?, send: (Bool) throws -> Void) throws -> (finished: Bool, quantum: Double?) {
         func elapsed(_ instant: ContinuousClock.Instant) -> Double {
             let c = instant.duration(to: now).components
@@ -168,7 +169,8 @@ struct Ramp {
             }
             // The AX display can trail a burst by several ticks. Rewinding
             // the command count to a stale reading sends duplicate steps.
-            // Wait for the queue to drain before correcting a missed step.
+            // A timeout cannot distinguish a missed input from delayed AX.
+            // Retain the projected position until confirmed or fail closed.
             let moved = abs(actual - (lastMeasured ?? from)) > q * 0.25
             lastMeasured = actual
             if abs(actual - sent) > q * 0.6 && learned == nil {
@@ -176,11 +178,7 @@ struct Ramp {
                 if let stalledSince, elapsed(stalledSince) >= 0.6 {
                     throw BridgeIssue("The \(lane) stopped following its automation.")
                 }
-                if sinceSend < 0.25 {
-                    if nearlyThere { return (false, nil) }
-                } else {
-                    sent = actual
-                }
+                if nearlyThere || sinceSend >= 0.25 { return (false, nil) }
             } else {
                 stalledSince = nil
                 sent = actual
@@ -198,7 +196,8 @@ struct Ramp {
             for _ in 0..<burst { try send(up) }
             sent += Double(burst) * q * (up ? 1 : -1)
             steps += burst
-            lastSend = now
+            // Guards and AX actions may have consumed the entire gap.
+            lastSend = sentAt?() ?? now
         }
         return (false, learned)
     }
@@ -238,6 +237,7 @@ struct Automation {
     var quantum = [String: Double]()
     var lastTick: ContinuousClock.Instant?
     var jitter = TickHistogram()
+    var work = TickHistogram()
     var finished = 0
     var corrected = 0
     var failed = 0
@@ -252,5 +252,30 @@ struct Automation {
             jitter.insert(milliseconds: milliseconds)
         }
         lastTick = now
+    }
+}
+
+/// Carries the active cadence across short waits. A missed deadline produces
+/// one pulse, never a queue of overdue callbacks.
+struct PulseSchedule {
+    private var next: ContinuousClock.Instant?
+
+    mutating func wake(at now: ContinuousClock.Instant, active: Bool, interval: Duration) -> ContinuousClock.Instant {
+        guard active else {
+            next = nil
+            return now.advanced(by: interval)
+        }
+        let due = next ?? now.advanced(by: interval)
+        next = due
+        return due
+    }
+
+    mutating func take(at now: ContinuousClock.Instant) -> Bool {
+        guard let due = next, now >= due else { return false }
+        let following = due.advanced(by: .milliseconds(8))
+        // If less than half a period remains, re-anchor instead of
+        // following a late callback with an almost immediate second one.
+        next = following - now >= .milliseconds(4) ? following : now.advanced(by: .milliseconds(8))
+        return true
     }
 }

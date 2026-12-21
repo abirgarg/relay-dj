@@ -185,7 +185,7 @@ class Engine {
             if ignore != writes.count { pitch += up ? 0.001 : -0.001 }
         }
     }
-    func run(_ action: String = "jog.align", _ d: Int = 1, _ limit: Double = 2) async throws {
+    func run(_ action: String = "jog.align", _ d: Int = 1, _ limit: Double = 3) async throws {
         time = 0
         try await performJog(MoveStep(action: action, deck: d == 1 ? "in" : "out", options: ["dir": 1]),
                              StepContext(deck: d, holdLimit: limit))
@@ -204,6 +204,7 @@ class Engine {
         e.drift = drift(-50)
         try await e.run("jog.bend")
         try await e.run("jog.watch", 1, 0.3)
+        try await e.run("jog.watch", 1, 2.0)
         for s in [true, nil] { e.synced = s; try await e.run() }
         e.synced = false
         e.allowed = false

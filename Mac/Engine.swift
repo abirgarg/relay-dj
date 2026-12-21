@@ -178,9 +178,12 @@ final class Engine: ObservableObject, DeckOps {
             e.extra["runwayMoves"] = flowState.runwayMoves
             e.extra["hiddenWindow"] = checkWindowHidden
             e.extra["elapsedSeconds"] = seconds(since: started)
+            if !automation.work.percentiles.isEmpty { e.extra["tickWorkMs"] = automation.work.percentiles }
             let jitter = tickJitter()
             if !jitter.isEmpty { e.extra["tickJitterMs"] = jitter }
             if let late = link?.lateness.percentiles, !late.isEmpty { e.extra["wakeLatenessMs"] = late }
+            if let active = link?.activeLateness.percentiles, !active.isEmpty { e.extra["activeWakeLatenessMs"] = active }
+            if let idle = link?.idleLateness.percentiles, !idle.isEmpty { e.extra["idleWakeLatenessMs"] = idle }
             e.extra["hudRenders"] = hud.renders
             if !phraseState.changed.isEmpty, e.failure == nil {
                 e.failure = "Could not confirm the original Quantize setting."
@@ -341,9 +344,8 @@ final class Engine: ObservableObject, DeckOps {
         while ContinuousClock.now < end {
             let left = ContinuousClock.now.duration(to: end)
             let s = Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18
-            try await link.wait(min(rampsActive ? 0.008 : 0.25, max(0, s)))
-            try automationTick()
-            if self.seconds(since: lastRefresh) >= 0.24 { refresh(); lastRefresh = .now }
+            try await link.wait(min(0.25, max(0, s)))
+            if !rampsActive, self.seconds(since: lastRefresh) >= 0.24 { refresh(); lastRefresh = .now }
         }
     }
     func waitUntil(_ instant: ContinuousClock.Instant) async throws {
@@ -352,8 +354,7 @@ final class Engine: ObservableObject, DeckOps {
         while ContinuousClock.now < instant {
             let left = ContinuousClock.now.duration(to: instant)
             let s = Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18
-            try await link.wait(min(rampsActive ? 0.008 : 0.05, max(0, s)))
-            try automationTick()
+            try await link.wait(min(0.05, max(0, s)))
             if s > 0.3 && !rampsActive && self.seconds(since: lastRefresh) >= 0.24 { refresh(); lastRefresh = .now }
         }
     }

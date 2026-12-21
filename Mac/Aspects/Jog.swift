@@ -39,7 +39,8 @@ extension Engine {
 
     private func confirmJog(_ d: Int, _ target: Double) async throws {
         guard let link else { throw CancellationError() }
-        for _ in 0..<12 {
+        // djay redraws the tempo readout about once a second.
+        for _ in 0..<110 {
             if jogAt(d, target) { return }
             try await link.wait(0.01)
         }
@@ -72,8 +73,11 @@ extension Engine {
             return
         }
         // Reserve two AX readback windows plus scheduling margin.
-        let hold = min(duration, budget - seconds(since: start) - 0.32)
-        guard hold >= 0.12, paused || seconds(since: start) < 0.25 else {
+        // The first redraw runs concurrently with the hold. Leave a full
+        // second redraw after the reverse press, even for a short pulse.
+        let room = budget - seconds(since: start)
+        let hold = min(duration, room - 1.18)
+        guard room >= 2.28, hold >= 0.12, paused || seconds(since: start) < 0.25 else {
             evidence?.feature("jog", d, "skipped · short window or stale reading")
             return
         }
@@ -123,14 +127,14 @@ extension Engine {
         }
         let ms = min(1500, args["ms"] ?? 1500)
         try await jogPulse(d, up: up, paused: false, duration: ms / 1000,
-                           start: start, budget: ctx.holdLimit ?? 2)
+                           start: start, budget: ctx.holdLimit ?? 3)
     }
 
     func extrasJog(_ attempt: (String, () async throws -> Void) async throws -> Void) async throws {
         try requirePausedDecks()
         for up in [true, false] {
             try await attempt("Jog · deck 2 \(up ? "+" : "−")0.1% and return") {
-                try await jogPulse(1, up: up, paused: true, duration: 0.15, start: .now, budget: 1)
+                try await jogPulse(1, up: up, paused: true, duration: 0.15, start: .now, budget: 3)
             }
             try requirePausedDecks()
             guard jogState.pending == nil else { throw BridgeIssue("Jog restoration unverified.") }
