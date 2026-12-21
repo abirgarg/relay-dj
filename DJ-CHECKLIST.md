@@ -2,14 +2,14 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 22:25 IST. Guarded both handoff paths and recovery.
+[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 00:26 IST. Resumed after 06d1d9e.
 
 ## App flow
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
 | A1 Both decks prepared and sound within 15 seconds | Live retest required | EFC384D4 on e879b9cc reached music at 9.34 s and both maps at 13.95 s. One launch only. 44753B50 took 53.5 s for both. |
-| A2 Background mixing and tick p99 below 15 ms | Failed on prior check | 837E06A7 measured 32.8 ms tick p99 and 28.1 ms wake p99. Target below 15 ms. |
+| A2 Background mixing and tick p99 below 15 ms | Failed in prior sets | B0B7B161 and 424142DF measured active tick p99 of 45.9 and 46.2 ms. Goal below 15 ms. Preserve evidence during timing changes. |
 | A3 Wait for redraws and stop on genuine dialogs | Built | Same-window redraw guard and strict menu allowlist. Verify real redraw and dialog behavior. |
 | A4 Closing the board leaves the set running | Built | Window close keeps session, menu bar Release remains. Live interaction pending. |
 | A5 Adopt one live deck only from the UI | Built | Automatic runs require pause. Adoption is reserved for the UI. |
@@ -21,13 +21,13 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| B1 Crossfader | Built, live retest required | Tests/LaneRunner.swift rejects forward takeovers and reversals with simulated latency. Historical 837E06A7 verified parked travel. |
+| B1 Crossfader | Prior handoff measured | 424142DF recorded 26 readings to 50% and 26 to 100%, incoming 181→180 and deck 1 paused. Return handoff pending. |
 | B2 Low, mid and high EQ | Built | 837E06A7 exercised all three bands and the bass exchange with parked decks. |
 | B3 Filter and FX | Built, FX unavailable | 837E06A7 exercised filter sweeps. Empty assignments disable slot effects. |
 | B4 Beat grid and phrasing | Built | Observed-grid and quantize checks tested in simulation. Measure both live phases and actual drift. |
 | B5 Song maps and scrolling sections | Built, live retest required | FD0FF2FD failed its planned cue. Tests/cues.test.js now exercises the Swift scan and cue path. A fresh signed set must prove recovery. |
 | B6 Loops and rolls | Built | 837E06A7 exercised 4, 8 and 16 bar loops. Shortening, fills and release timing need live playback evidence. |
-| B7 Tempo | Built, retest required | 837E06A7 preserved the owner's existing SYNC. Tempo changes skipped. |
+| B7 Tempo | Failed during return, fix under review | Both B0B7B161 and 424142DF refused tempo preparation for 2 → 1. The pending fix releases the paused leader first. Test ordinary and native transitions in both directions. |
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
 | B9 Jog and pitch correction | Built | Reversible ±0.1% jog under proven drift only. Simulated timing and readbacks passed. Dedicated Pitch Bend and real response unverified. |
 | B10 Channel faders, gain and key | Built, key unavailable | 837E06A7 restored channel volumes and gain. No reversible key proof. |
@@ -49,7 +49,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 |---|---|---|
 | D1 Offline checks | Retest required | Prior handoff logged 200 tests. Repeat the full suite after cue and transport fixes. |
 | D2 Live feature check | Inconclusive | 837E06A7 before mapping fixes had 15 verified items, three unavailable and two failures. New signed check required. |
-| D3 Ten starts and four hidden 12-minute sets | Failed on prior build | FD0FF2FD mainstage ended at 95.45 s. No outgoing pause, handoff, reload or final park proof. Restart ten launches and four sets after fixes. |
+| D3 Ten starts and four hidden 12-minute sets | Failed on prior builds | B0B7B161 and 424142DF each completed one 1 → 2 handoff and a deck 1 reload, then failed on SYNC. CAF4F44B stopped before input when the djay window was unavailable. No complete 12-minute set. |
 | D4 Listening session | Pending | Only measured runs and actual listener choices count |
 
 The prior recording and reports provide comparison material. No earlier success is carried forward to this build.
