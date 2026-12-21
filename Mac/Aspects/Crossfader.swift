@@ -24,16 +24,25 @@ extension Engine {
         guard let link else { throw CancellationError() }
         let began = ContinuousClock.now
         let key = DjayKey.crossfadeStep(deck == 1 ? .right : .left)
-        var lastMove = ContinuousClock.now, lastValue = faderToward(deck) ?? 0
+        var lastMove = ContinuousClock.now, lastValue = try xfPosition(deck)
+        var sent = lastValue
         var path = [lastValue]
         while true {
             guard let p = faderToward(deck) else { throw BridgeIssue("Lost the crossfader reading.") }
+            guard CrossfaderTakeover.permitted(p, previous: lastValue, sent: sent) else {
+                flowState.hasControl = false
+                throw CrossfaderTakeover()
+            }
+            try guardMixInput()
             if abs(p - lastValue) > 0.004 { lastMove = .now; lastValue = p; path.append(p) }
             if p >= to - 0.011 { break }
             let t = min(1, seconds(since: began) / max(0.5, duration))
             let s = t * t * (3 - 2 * t)
             let target = from + (to - from) * s
-            if p < target - 0.004 || t >= 1 { try link.press(key) }
+            if sent <= p + 0.011, p < target - 0.004 || t >= 1 {
+                try link.press(key)
+                sent = min(1, p + 0.02)
+            }
             if seconds(since: lastMove) > 2.5 { throw BridgeIssue("The crossfader stopped responding.") }
             if seconds(since: began) > duration + 12 { throw BridgeIssue("The fade took too long.") }
             try await link.wait(duration < 6 ? 0.03 : 0.07)
@@ -47,30 +56,59 @@ extension Engine {
     /// djay's own transition arrow. It starts the incoming deck and animates the
     /// crossfader at its own pace; a slow animation is finished after a deadline.
     func transition(to deck: Int) async throws {
-        guard let link else { throw CancellationError() }
+        guard let link, let djay else { throw CancellationError() }
+        try beginIncomingClock(deck)
         let began = ContinuousClock.now
-        var path = [faderToward(deck) ?? 0]
+        var path = [try xfPosition(deck)]
         try link.press(.transition(deck == 0 ? .left : .right))
+        movesState.startedIncoming = true
         var assisted = false
         while true {
             try await link.wait(0.06)
             guard let p = faderToward(deck) else { throw BridgeIssue("Lost the crossfader reading.") }
+            guard ownsPair(), p >= (path.last ?? 0) - 0.011 else {
+                flowState.hasControl = false
+                throw BridgeIssue("The native transition was interrupted. Control released.")
+            }
+            if movesState.incomingStartSeconds == nil, djay.toggleState("Play / Pause", deck) == true {
+                movesState.incomingStartSeconds = seconds(since: started)
+                setDeckState(deck, "Playing")
+            }
+            try sampleIncomingClock(deck)
+            if p > 0.5, movesState.incomingStartSeconds == nil {
+                throw BridgeIssue("djay moved the fader without confirming incoming playback.")
+            }
             if abs(p - (path.last ?? 0)) > 0.004 { path.append(p) }
             if p >= 0.995 { break }
             let age = seconds(since: began)
             if age > 2.5 && path.count < 2 { throw BridgeIssue("djay didn't start its transition.") }
             if age > 12 && !assisted {
+                guard movesState.incomingMotionSeconds != nil,
+                      flowState.progress[deck].recentlyMoving(at: seconds(since: started)) else {
+                    throw BridgeIssue("The native blend stalled without verified playback.")
+                }
                 assisted = true
                 evidence?.assisted = true
                 note("djay transition is slow · Relay finishes the fade")
+                faderPath.append(path)
                 let remaining = 1 - p
                 try await fade(toward: deck, from: p, to: 1, seconds: max(2, remaining * 6))
                 break
             }
-            var m = mix; m.crossfader = djay?.crossfader(); mix = m
+            var m = mix; m.crossfader = djay.crossfader(); mix = m
         }
         if !assisted { faderPath.append(path) }
-        guard playing(deck) else { throw BridgeIssue("djay's transition didn't start deck \(deck + 1).") }
+        guard movesState.incomingStartSeconds != nil, playing(deck) else {
+            throw BridgeIssue("djay's transition didn't start deck \(deck + 1).")
+        }
+        // djay may have stopped the source itself. Record only the actual
+        // readback time. No second toggle if the arrow already parked it.
+        if djay.toggleState("Play / Pause", 1 - deck) == false {
+            guard movesState.incomingMotionSeconds != nil else {
+                throw BridgeIssue("djay ended its transition before incoming motion was confirmed.")
+            }
+            movesState.outgoingPauseSeconds = seconds(since: started)
+        }
         refresh()
     }
 
@@ -442,8 +480,10 @@ extension Engine {
             }
             let last = move.path.last ?? p
             let error = abs(p - move.target)
-            if error > abs(last - move.target) + 0.011 {
-                throw BridgeIssue("The crossfader moved away from its target.")
+            let sent = lane.map { move.deck == 1 ? $0.sent : 1 - $0.sent } ?? move.target
+            if error > abs(last - move.target) + 0.011 || !CrossfaderTakeover.permitted(p, previous: last, sent: sent) {
+                flowState.hasControl = false
+                throw CrossfaderTakeover()
             }
             if abs(p - last) > 0.004 {
                 move.path.append(p)
@@ -456,7 +496,6 @@ extension Engine {
                 crossfaderState.pending = nil
                 return
             }
-            let sent = lane.map { move.deck == 1 ? $0.sent : 1 - $0.sent } ?? move.target
             if abs(sent - p) > 0.011 {
                 if move.stalled == nil { move.stalled = .now }
             }

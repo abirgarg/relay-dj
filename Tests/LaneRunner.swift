@@ -86,6 +86,20 @@ struct LaneRunner {
                 precondition(failed && !sim.completed, "unconfirmed ramp must not pass")
             }
         }
+        for direction in [false, true] {
+            let begin = direction ? 0.0 : 1.0
+            var sim = Sim(.crossfader, start, begin, 1 - begin, 4, 0.02, .linear)
+            for ms in stride(from: 0, through: 600, by: 8) { try sim.tick(ms) }
+            let count = sim.sends
+            sim.position = direction ? 0.84 : 0.16
+            do {
+                try sim.tick(800)
+                fatalError("Manual forward takeover accepted")
+            } catch is CrossfaderTakeover { precondition(sim.sends == count) }
+            sim.position = begin
+            do { try sim.tick(808); fatalError("Manual reversal accepted") }
+            catch is CrossfaderTakeover { precondition(sim.sends == count) }
+        }
         var hist = TickHistogram()
         for _ in 0..<20000 { hist.insert(milliseconds: 8) }
         for _ in 0..<300 { hist.insert(milliseconds: 22) }

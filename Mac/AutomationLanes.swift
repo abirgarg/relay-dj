@@ -100,6 +100,15 @@ enum Curve: String {
     }
 }
 
+struct CrossfaderTakeover: LocalizedError {
+    var errorDescription: String? { "The crossfader moved outside Relay's commands. Control released." }
+
+    static func permitted(_ actual: Double, previous: Double, sent: Double) -> Bool {
+        actual.isFinite && (0...1).contains(actual) &&
+        actual >= min(previous, sent) - 0.011 && actual <= max(previous, sent) + 0.011
+    }
+}
+
 struct Ramp {
     let lane: Lane
     let from: Double
@@ -142,6 +151,9 @@ struct Ramp {
             // display value as a missing step.
             if sinceSend < gap { return (false, nil) }
             guard let actual = read(), actual.isFinite else { throw BridgeIssue("Lost the \(lane) reading.") }
+            if lane == .crossfader, !CrossfaderTakeover.permitted(actual, previous: lastMeasured ?? from, sent: sent) {
+                throw CrossfaderTakeover()
+            }
             lastRead = now
             if let baseline = learningFrom {
                 let delta = (actual - baseline) * (learningUp ? 1 : -1)

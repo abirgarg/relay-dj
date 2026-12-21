@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 22:19 IST. Verified transition designer changes.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 22:25 IST. Guarded both handoff paths and recovery.
 
 ## App flow
 
@@ -13,7 +13,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | A3 Wait for redraws and stop on genuine dialogs | Built | Same-window redraw guard and strict menu allowlist. Verify real redraw and dialog behavior. |
 | A4 Closing the board leaves the set running | Built | Window close keeps session, menu bar Release remains. Live interaction pending. |
 | A5 Adopt one live deck only from the UI | Built | Automatic runs require pause. Adoption is reserved for the UI. |
-| A6 Monitor remaining time and confirm a stall | Built | Confirmed two-sample stalls, watchdog and eight-bar runway. Live test pending. |
+| A6 Monitor remaining time and confirm a stall | Built, live retest required | Active with an unchanged counter for 2.5 s over at least three samples halts the set. Replacement songs and manual fader movement release control. Tests/flow.test.js exercises the production monitor. |
 | A7 Recover from an unavailable stream | Built | Skip limited to silent deck with verified pause. Verify recoverable stream failures. |
 | A8 Live board and smooth updates | Built | Dual scrolling strips, cue and move markers with map completeness. Offline rendering passed. Live pacing pending. |
 
@@ -21,7 +21,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| B1 Crossfader | Built | 837E06A7 recorded curve restoration, crossfader travel, stabs, cut and slam on paused decks. Handoff still needs proof. |
+| B1 Crossfader | Built, live retest required | Tests/LaneRunner.swift rejects forward takeovers and reversals with simulated latency. Historical 837E06A7 verified parked travel. |
 | B2 Low, mid and high EQ | Built | 837E06A7 exercised all three bands and the bass exchange with parked decks. |
 | B3 Filter and FX | Built, FX unavailable | 837E06A7 exercised filter sweeps. Empty assignments disable slot effects. |
 | B4 Beat grid and phrasing | Built | Observed-grid and quantize checks tested in simulation. Measure both live phases and actual drift. |

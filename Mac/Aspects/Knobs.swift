@@ -317,6 +317,7 @@ extension Engine {
             evidence?.feature("brake", deck, "skipped")
             return
         }
+        try await verifyArrival(1 - deck)
         try link.press(.brake(deck))
         let began = ContinuousClock.now
         while seconds(since: began) < 1 {
@@ -325,6 +326,7 @@ extension Engine {
             let r = djay.read(deck)
             if r.playKnown && !r.playing && djay.read(1 - deck).playing {
                 grids[deck] = nil
+                movesState.outgoingPauseSeconds = seconds(since: started)
                 setDeckState(deck, "Paused")
                 evidence?.feature("brake", deck, "stopped")
                 return

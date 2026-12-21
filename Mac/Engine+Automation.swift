@@ -26,6 +26,7 @@ extension Engine {
 
     private func sendLaneStep(_ lane: Lane, up: Bool) throws {
         guard let djay, let link else { throw CancellationError() }
+        try guardMixInput()
         switch lane {
         case .crossfader: try link.press(.crossfadeStep(up ? .right : .left))
         case .tempo(let d): try link.press(.tempo(d, up: up))
@@ -91,6 +92,7 @@ extension Engine {
                     automation.ramps[lane] = ramp
                 }
             } catch {
+                if error is CrossfaderTakeover { flowState.hasControl = false }
                 automation.ramps[lane] = nil
                 automation.failed += 1
                 evidence?.feature("lane.\(lane.kind)", lane.deck ?? 0, "failed")

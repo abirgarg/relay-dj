@@ -224,14 +224,17 @@ extension Engine {
         var lastRefresh = ContinuousClock.now
         var lastPoll = ContinuousClock.now
         var lastGridSample = ContinuousClock.now.advanced(by: .seconds(-1))
-        func poll() {
+        func poll() throws {
             let now = ContinuousClock.now
             let fresh = seconds(since: lastPoll) < 0.03
             lastPoll = now
             let before = key.map { now < $0.advanced(by: .seconds(-0.25)) } ?? true
             if seconds(since: lastGridSample) < 0.012 { return }
             lastGridSample = now
-            if movesState.incomingStartSeconds != nil { sampleGrid(into) }
+            if movesState.incomingStartSeconds != nil {
+                sampleGrid(into)
+                try sampleIncomingClock(into)
+            }
             if byGrid {
                 sampleGrid(out)
                 if let g = grids[out] {
@@ -249,6 +252,10 @@ extension Engine {
             guard let ps = pendingStart else { return }
             repeat {
                 if djay.toggleState("Play / Pause", ps.deck) == true {
+                    guard ownsPair() else {
+                        flowState.hasControl = false
+                        throw BridgeIssue("The incoming song changed during Play.")
+                    }
                     movesState.incomingStartSeconds = seconds(since: started)
                     if let entry = p.entry {
                         anchorIncomingGrid(into, entry: entry, at: ps.downbeat, period: 4 * beatSeconds)
@@ -264,7 +271,7 @@ extension Engine {
         }
         while key == nil {
             try await link.wait(0.008)
-            poll()
+            try poll()
             try automationTick()
             if seconds(since: origin) > 6 { throw BridgeIssue("djay's bar countdown isn't moving on deck \(out + 1).") }
         }
@@ -278,10 +285,10 @@ extension Engine {
                 let wait = -seconds(since: due(step))
                 if wait > 1.2 { if holdUI { releaseUI() } } else { holdUI = true }
                 try await link.wait(min(0.008, max(0, wait)))
-                poll()
+                try poll()
                 try automationTick()
                 if wait > 0.12 { try await confirmStart(wait: false) }
-                if wait > 1.5, seconds(since: lastRefresh) > 0.5 { refresh(); lastRefresh = .now; poll() }
+                if wait > 1.5, seconds(since: lastRefresh) > 0.5 { refresh(); lastRefresh = .now; try poll() }
             }
             let late = seconds(since: due(step))
             movesState.maxLateMs = max(movesState.maxLateMs, max(0, late) * 1000)
@@ -314,6 +321,7 @@ extension Engine {
                     flowState.hasControl = false
                     throw BridgeIssue("Deck or transport changed before the start. Control released.")
                 }
+                try beginIncomingClock(deck)
                 setDeckState(deck, "Starting")
                 let at = ContinuousClock.now
                 lastPress[deck] = at
@@ -329,7 +337,13 @@ extension Engine {
                 if step.action == "fade" { releaseUI() }
                 // Lane-aware: let the previous crossfader move land (it keeps
                 // ticking with every other lane) instead of colliding with it.
-                try await settleCrossfaderLane(limit: 1.5 * beatSeconds) { poll() }
+                try await settleCrossfaderLane(limit: 1.5 * beatSeconds) { try poll() }
+                try sampleIncomingClock(into, force: true)
+                if ["xf.cut", "xf.slam", "slam"].contains(step.action) {
+                    guard flowState.progress[into].recentlyMoving(at: seconds(since: started)) else {
+                        throw BridgeIssue("The incoming clock did not advance. Cut withheld.")
+                    }
+                }
             }
             if step.action == "pause" {
                 guard step.deck == "out" else { throw BridgeIssue("Unexpected pause step.") }
@@ -346,18 +360,18 @@ extension Engine {
                 }
             }
             if step.action == "pause" {
-                movesState.outgoingPauseSeconds = seconds(since: started)
+                if movesState.outgoingPauseSeconds == nil { movesState.outgoingPauseSeconds = seconds(since: started) }
                 flowState.live = into
             }
             if ["slam", "xf.slam"].contains(step.action), let sent = slamSent, let k = key { slamMs = Int(((seconds(since: k) - seconds(since: sent)) * 1000).rounded()) }
-            poll()
+            try poll()
         }
         try await confirmStart(wait: true)
         try await finishCrossfader()
         releaseUI()
         // The new live deck inherits the grid: at the key moment it sits on a
         // known bar of its own song (its entry section start plus the lead).
-        if grids[into] == nil || p.keyOffset != p.lead,
+        if p.id != "native", grids[into] == nil || p.keyOffset != p.lead,
            let k = key, let entry = p.entry, let sb = startBar(into, entry), playing(into) {
             let period = (p.steps.contains { ["sync", "tempo.sync"].contains($0.action) } ? grids[out]?.period : nil) ?? barPeriod(into)
             grids[into] = BarGrid(anchor: k, bar: sb + Double(p.keyOffset), period: period)
@@ -370,12 +384,12 @@ extension Engine {
     /// Waits, without blocking any other lane, for a pending crossfader move
     /// to arrive. A move still unfinished after `limit` seconds fails the
     /// step the way the crossfader handler would.
-    func settleCrossfaderLane(limit: Double, poll: () -> Void) async throws {
+    func settleCrossfaderLane(limit: Double, poll: () throws -> Void) async throws {
         guard let link, crossfaderState.pending != nil else { return }
         let until = ContinuousClock.now.advanced(by: .seconds(max(0.05, limit)))
         while crossfaderState.pending != nil, ContinuousClock.now < until {
             try await link.wait(0.008)
-            poll()
+            try poll()
             try automationTick()
             try verifyCrossfader()
         }
@@ -390,13 +404,93 @@ extension Engine {
         }
     }
 
+    func beginIncomingClock(_ deck: Int) throws {
+        guard let djay, let out = movesState.out, out == 1 - deck,
+              !movesState.startedIncoming, ownsPair(), djay.toggleState("Play / Pause", deck) == false,
+              djay.toggleState("Play / Pause", out) == true, (faderToward(out) ?? 0) >= 0.995 else {
+            flowState.hasControl = false
+            throw BridgeIssue("Incoming deck is no longer parked and masked. Control released.")
+        }
+        guard let value = remainingClock(deck), value > 0 else {
+            throw BridgeIssue("No readable clock before incoming Play.")
+        }
+        movesState.incomingClockBefore = value
+        flowState.progress[deck] = PlaybackProgress()
+        _ = flowState.progress[deck].observe(remaining: value, at: seconds(since: started))
+    }
+
+    /// Read the same whole-second counter in either of djay's clock modes.
+    func remainingClock(_ deck: Int) -> Double? {
+        guard let djay, let clock = Parse.clock(djay.value(djay.deckName("Time", deck))) else { return nil }
+        if clock.remaining { return clock.seconds }
+        return decks[deck].duration.map { $0 - clock.seconds }
+    }
+
+    func sampleIncomingClock(_ deck: Int, force: Bool = false) throws {
+        guard let djay, movesState.out == 1 - deck,
+              let start = movesState.incomingStartSeconds, let baseline = movesState.incomingClockBefore else { return }
+        let now = seconds(since: started)
+        if !force, now - movesState.lastClockSample < 0.2 { return }
+        movesState.lastClockSample = now
+        guard ownsPair(), djay.toggleState("Play / Pause", deck) == true else {
+            flowState.hasControl = false
+            throw BridgeIssue("Playback changed during the layer. Control released.")
+        }
+        let remaining = remainingClock(deck)
+        let status = flowState.progress[deck].observe(remaining: remaining, at: now, looping: ownedLoop.contains(deck))
+        switch status {
+        case .advanced:
+            if movesState.incomingMotionSeconds == nil, let remaining, baseline - remaining >= 0.9, now > start {
+                movesState.incomingClockAfter = remaining
+                movesState.incomingMotionSeconds = now
+            }
+        case .seek:
+            flowState.hasControl = false
+            throw BridgeIssue("The incoming clock jumped during the mix. Control released.")
+        case .stalled:
+            throw BridgeIssue("The incoming deck is active but its clock is frozen. Outgoing pause withheld.")
+        case .unknown:
+            if force || now - (flowState.progress[deck].advancedAt ?? start) > 1.5 {
+                throw BridgeIssue("The incoming clock became unreadable. Outgoing pause withheld.")
+            }
+        case .waiting: break
+        }
+    }
+
+    /// Called ahead of each lane input. A late readback is never a reason
+    /// to issue a second Play command or to move controls on another song.
+    func guardMixInput() throws {
+        guard movesState.running, let out = movesState.out, let djay else { return }
+        let into = 1 - out
+        guard ownsPair(), djay.toggleState("Play / Pause", out) == (movesState.outgoingPauseSeconds == nil),
+              let playing = djay.toggleState("Play / Pause", into),
+              movesState.startedIncoming ? (playing || movesState.incomingStartSeconds == nil) : !playing else {
+            flowState.hasControl = false
+            throw BridgeIssue("Transport or song changed while mixing. Control released.")
+        }
+        try sampleIncomingClock(into)
+    }
+
     /// The audience must have a live destination before we stop the source.
     /// A planned endpoint, a shortcut sent, or a missing reading cannot count.
     func verifyArrival(_ into: Int) async throws {
         try await finishCrossfader()
-        guard let djay, ownsPair() else {
+        guard let djay, let link, ownsPair() else {
             flowState.hasControl = false
             throw BridgeIssue("The decks changed during the mix. Control released.")
+        }
+        if movesState.out == 1 - into {
+            let began = ContinuousClock.now
+            repeat {
+                try await link.recoveringWindow {}
+                try sampleIncomingClock(into, force: true)
+                if movesState.incomingMotionSeconds != nil,
+                   flowState.progress[into].recentlyMoving(at: seconds(since: started)) { break }
+                guard seconds(since: began) < 1.6 else {
+                    throw BridgeIssue("No recent incoming clock progress. Outgoing pause withheld.")
+                }
+                try await link.wait(0.12)
+            } while true
         }
         guard djay.toggleState("Play / Pause", into) == true,
               (laneValue(.volume(into)) ?? 0) > 0, (faderToward(into) ?? 0) >= 0.995 else {
@@ -437,6 +531,8 @@ extension Engine {
         try validateTempoLane(from: out)
         try await checkLive(out)
         movesState = MovesState(out: out)
+        movesState.running = true
+        defer { movesState.running = false }
         let timing = try await runMove(p, from: out, spb: spb)
         try await finishEQMoves()
         try await finishFaderMoves()
@@ -461,6 +557,8 @@ extension Engine {
         try requireFadersRestored(out)
         _ = try await confirmMotion(live: into)
         guard let start = movesState.incomingStartSeconds, let stop = movesState.outgoingPauseSeconds,
+              let before = movesState.incomingClockBefore, let after = movesState.incomingClockAfter,
+              let motion = movesState.incomingMotionSeconds, start < motion, motion <= stop, before - after >= 0.9,
               let djay, djay.toggleState("Play / Pause", out) == false,
               djay.toggleState("Play / Pause", into) == true else { throw BridgeIssue("Missing transition readback.") }
         recentMoves.append(p.id)
@@ -473,6 +571,9 @@ extension Engine {
                                    "bpm": [a.tempo ?? a.bpm ?? 0, b.tempo ?? b.bpm ?? 0], "key": [a.key, b.key], "tempo": p.tempo,
                                    "harmony": p.harmony, "outgoingSection": a.section, "exit": p.exit, "entry": p.entryName, "lead": p.lead]
         info["incomingStartSeconds"] = start
+        info["incomingClockBefore"] = before
+        info["incomingClockAfter"] = after
+        info["incomingMotionSeconds"] = motion
         info["outgoingPauseSeconds"] = stop
         info["keySeconds"] = seconds(since: started) - seconds(since: timing.key)
         info["designedDrop"] = p.designedDrop
@@ -503,8 +604,13 @@ extension Engine {
 /// Ownership and measured timing for an in-flight handoff.
 struct MovesState {
     var out: Int?
+    var running = false
     var startedIncoming = false
     var incomingStartSeconds: Double?
+    var incomingClockBefore: Double?
+    var incomingClockAfter: Double?
+    var incomingMotionSeconds: Double?
+    var lastClockSample = -1.0
     var outgoingPauseSeconds: Double?
     var maxLateMs = 0.0
     var skipped = 0

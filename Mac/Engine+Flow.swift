@@ -196,6 +196,9 @@ extension Engine {
             }
             try link.press(.load(deck))
         }
+        flowState.loadingTitle = want
+        defer { flowState.loadingTitle = nil }
+        flowState.progress[deck] = PlaybackProgress()
         maps[deck] = []; grids[deck] = nil; lastPress[deck] = nil
         flowState.observedBoundary[deck] = 0
         flowState.loadedTitles[deck] = nil
@@ -613,7 +616,7 @@ extension Engine {
     func followPartialMap(_ live: Int) {
         let mapped = Double(maps[live].reduce(0) { $0 + $1.bars }) * barPeriod(live)
         let duration = decks[live].duration ?? 0
-        let partial = maps[live].count < 3 || mapped < duration * 0.85
+        let partial = grids[live] == nil || maps[live].count < 3 || mapped < duration * 0.85
         if partial, flowState.observeDeck == live { return }
         flowState.observeDeck = partial ? live : nil
         flowState.observedIndex = nil
@@ -1274,6 +1277,9 @@ struct FlowState {
     var lastBars: Int?
     var observedBoundary = [0.0, 0.0]
     var loadedTitles: [String?] = [nil, nil]
+    var loadingTitle: String?
+    var pausePending = Set<Int>()
+    var progress = [PlaybackProgress(), PlaybackProgress()]
     var playedTitles = Set<String>()
     var musicDeadline: ContinuousClock.Instant?
     var preparationDeadline: ContinuousClock.Instant?

@@ -21,6 +21,7 @@ test("offline Swift simulation of starts, stop signals, tempo edges and phrase r
     const program = [
         declaration(flow, "enum FlowPolicy {"),
         declaration(transport, "struct StopEvidence {"),
+        declaration(transport, "struct PlaybackProgress {"),
         `
         for allow in [true, false] {
             precondition(FlowPolicy.start(playing: [false, false], fader: 0.5, allowAdoption: allow) == .paused)
@@ -52,6 +53,22 @@ test("offline Swift simulation of starts, stop signals, tempo edges and phrase r
         precondition(!stop.observe(playing: false, clock: 47, at: 4))
         precondition(!stop.observe(playing: false, clock: 47, at: 4.5))
         precondition(stop.observe(playing: false, clock: 47, at: 5))
+        var play = PlaybackProgress()
+        precondition(play.observe(remaining: 48, at: 0) == .waiting)
+        precondition(!play.recentlyMoving(at: 0))
+        precondition(play.observe(remaining: 48, at: 0.9) == .waiting)
+        precondition(play.observe(remaining: 47, at: 1.1) == .advanced)
+        precondition(play.recentlyMoving(at: 1.2))
+        precondition(play.observe(remaining: nil, at: 1.3) == .unknown)
+        precondition(!play.recentlyMoving(at: 2.9))
+        for i in 131..<360 { _ = play.observe(remaining: 47, at: Double(i) / 100) }
+        precondition(play.observe(remaining: 47, at: 3.7) == .stalled)
+        precondition(play.observe(remaining: 45, at: 4.0, looping: true) == .waiting)
+        precondition(!play.recentlyMoving(at: 4.0))
+        precondition(play.observe(remaining: 48, at: 4.8) == .waiting)
+        precondition(play.observe(remaining: 27, at: 5) == .seek)
+        precondition(play.observe(remaining: 35, at: 6) == .seek)
+        precondition(play.observe(remaining: 0, at: 7) == .unknown)
         precondition(!FlowPolicy.inLane(140, 70))
         precondition(!FlowPolicy.inLane(90, 180))
         precondition(!FlowPolicy.inLane(0, 0))

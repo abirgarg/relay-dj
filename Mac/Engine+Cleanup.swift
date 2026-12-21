@@ -42,10 +42,21 @@ extension Engine {
         do {
             // Give any last in-flight step time to appear in the AX display.
             try await link.wait(0.15)
-            let state = [djay.read(0), djay.read(1)]
             let position = djay.crossfader()
+            let before = [djay.read(0), djay.read(1)]
+            guard before.allSatisfy({ $0.playKnown && $0.playing }), ownsPair() else { return }
+            try await link.wait(1.25)
+            let state = [djay.read(0), djay.read(1)]
+            // A Play indicator can point at a frozen stream. Only finish
+            // onto a genuinely advancing, still-owned deck.
+            let clocks: [Double?] = (0...1).map { d in
+                guard let initial = before[d].remaining, let after = state[d].remaining,
+                      (0.9...3.0).contains(initial - after), before[d].artist == state[d].artist,
+                      before[d].title == state[d].title else { return nil }
+                return after
+            }
             guard let keep = HandoffRecovery.destination(out: out,
-                playing: state.map { $0.playKnown ? $0.playing : nil }, remaining: state.map(\.remaining),
+                playing: state.map { $0.playKnown ? $0.playing : nil }, remaining: clocks,
                 volume: (0...1).map { laneValue(.volume($0)) }, fader: position,
                 startedIncoming: movesState.startedIncoming, pauseConfirmed: movesState.outgoingPauseSeconds != nil)
             else { return }
@@ -68,11 +79,32 @@ extension Engine {
         }
     }
 
+    /// Only a runner check can park its own remaining track on failure.
+    private func parkFailedCheck() async {
+        guard CheckEvidence.token != nil, options.pauseAtEnd, !options.userInitiatedSet,
+              flowState.hasControl, let live = flowState.live, ownsPair(), let djay,
+              !flowState.pausePending.contains(live),
+              evidence?.finalPaused == false, (faderToward(live) ?? 0) >= 0.995,
+              djay.toggleState("Play / Pause", live) == true,
+              djay.toggleState("Play / Pause", 1 - live) == false else { return }
+        do {
+            _ = try await confirmMotion(live: live)
+            try await endCheckPlayback(live)
+            evidence?.extra["parkedAfterFailure"] = true
+            note("Check failed · confirmed both decks paused")
+        } catch {
+            note("Check failed · could not verify both decks paused")
+        }
+    }
+
     func cleanUp(after failure: Bool) async {
         cancelRamps(on: nil)
         crossfaderState.pending = nil
         guard flowState.hasControl, !Task.isCancelled, let link, !link.cancelled, (try? link.ensureControl()) != nil else { return }
-        if failure { await recoverOverlap() }
+        if failure {
+            await recoverOverlap()
+            await parkFailedCheck()
+        }
         guard flowState.hasControl, !Task.isCancelled, !link.cancelled, (try? link.ensureControl()) != nil else { return }
         await cleanUpCrossfader()
         await cleanUpEQ()

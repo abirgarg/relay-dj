@@ -1,6 +1,50 @@
 import AppKit
 import JavaScriptCore
 
+/// Whole-second djay counters can repeat across multiple polls. A lit Play
+/// button is independent evidence and cannot satisfy this progress check.
+struct PlaybackProgress {
+    enum Reading { case waiting, advanced, stalled, seek, unknown }
+    private(set) var previous: Double?
+    private var observedAt: Double?
+    private var unchangedSince: Double?
+    private var samples = 0
+    private var lastSampleCounted = 0.0
+    private(set) var advancedAt: Double?
+
+    mutating func observe(remaining value: Double?, at time: Double, looping: Bool = false) -> Reading {
+        guard time.isFinite, time >= 0, let value, value.isFinite, value > 0,
+              time >= (observedAt ?? 0) else { return .unknown }
+        if looping { self = PlaybackProgress(); return .waiting }
+        defer { previous = value; observedAt = time }
+        guard let before = previous, let last = observedAt else {
+            unchangedSince = time
+            lastSampleCounted = time
+            samples = 1
+            return .waiting
+        }
+        let change = before - value
+        if change < -0.5 || change > 2 + (time - last) * 1.5 { return .seek }
+        if change >= 0.9 {
+            advancedAt = time
+            unchangedSince = time
+            lastSampleCounted = time
+            samples = 1
+            return .advanced
+        }
+        if time - lastSampleCounted >= 0.08 {
+            lastSampleCounted = time
+            samples += 1
+        }
+        return samples >= 3 && time - (unchangedSince ?? time) >= 2.5 ? .stalled : .waiting
+    }
+
+    func recentlyMoving(at time: Double) -> Bool {
+        guard let advancedAt, let observedAt, time >= observedAt else { return false }
+        return time - advancedAt <= 1.65 && time - observedAt <= 0.4
+    }
+}
+
 /// A stopped reading is actionable only with a still, readable clock over
 /// at least one complete display second. Missing data breaks the streak.
 struct StopEvidence {
@@ -25,15 +69,29 @@ extension Engine {
     func play(_ deck: Int) async throws {
         guard let djay, let link else { throw CancellationError() }
         let state = djay.read(deck)
-        guard state.playKnown else { throw BridgeIssue("Can't verify Play on deck \(deck + 1).") }
-        if state.playing { return }
+        guard state.playKnown, !state.playing, !state.title.isEmpty, normalized(state.title) == flowState.loadedTitles[deck],
+              (state.remaining ?? 0) > 0, djay.toggleState("Play / Pause", 1 - deck) == false,
+              (faderToward(deck) ?? 0) >= 0.995 else {
+            flowState.hasControl = false
+            throw BridgeIssue("Can't verify the opening song and parked decks before Play.")
+        }
+        flowState.progress[deck] = PlaybackProgress()
+        _ = flowState.progress[deck].observe(remaining: state.remaining, at: seconds(since: started))
         setDeckState(deck, "Starting")
         lastPress[deck] = .now
         try djay.press(djay.deckName("Play / Pause", deck))
         for _ in 0..<30 {
             try await link.wait(0.05)
             let r = djay.read(deck)
-            if r.playKnown, r.playing { setDeckState(deck, "Playing"); note("Deck \(deck + 1) playing"); return }
+            if r.playKnown, r.playing {
+                guard normalized(r.title) == flowState.loadedTitles[deck] else {
+                    flowState.hasControl = false
+                    throw BridgeIssue("The opening song changed during Play. Control released.")
+                }
+                setDeckState(deck, "Playing")
+                note("Deck \(deck + 1) playing")
+                return
+            }
         }
         throw BridgeIssue("Deck \(deck + 1) didn't start. One Play press was sent.")
     }
@@ -43,18 +101,28 @@ extension Engine {
         let title = normalized(djay.read(deck).title)
         try await link.recoveringWindow {
             let state = djay.read(deck)
-            guard state.playKnown, !title.isEmpty, normalized(state.title) == title else {
+            guard state.playKnown, !title.isEmpty, normalized(state.title) == title,
+                  title == (flowState.loadedTitles[deck] ?? flowState.loadingTitle) else {
+                flowState.hasControl = false
                 throw BridgeIssue("Can't verify Pause on deck \(deck + 1).")
             }
             guard state.playing else { return }
+            guard !flowState.pausePending.contains(deck) else { throw BridgeIssue("Pause was already sent.") }
             setDeckState(deck, "Pausing")
             try djay.press(djay.deckName("Play / Pause", deck))
+            flowState.pausePending.insert(deck)
         }
         for _ in 0..<30 {
             try await link.wait(0.05)
             let r = djay.read(deck)
+            guard normalized(r.title) == title else {
+                flowState.hasControl = false
+                throw BridgeIssue("The song changed during Pause. Control released.")
+            }
             if r.playKnown, !r.playing {
+                flowState.pausePending.remove(deck)
                 grids[deck] = nil
+                flowState.progress[deck] = PlaybackProgress()
                 setDeckState(deck, "Paused")
                 note("Deck \(deck + 1) paused")
                 return
@@ -80,7 +148,26 @@ extension Engine {
                 flowState.hasControl = false
                 throw BridgeIssue("The crossfader moved. Relay released control.")
             }
-            if position != nil, !r.title.isEmpty, r.playKnown, r.playing, r.remaining != nil { return }
+            if position != nil, !r.title.isEmpty, r.playKnown, r.playing, let value = r.remaining, value > 0 {
+                let other = 1 - live
+                if flowState.hasControl, flowState.loadingTitle == nil, flowState.pendingStream != other {
+                    let otherTitle = djay.value(djay.deckName("Title", other)) ?? ""
+                    guard djay.toggleState("Play / Pause", other) == false,
+                          normalized(otherTitle) == flowState.loadedTitles[other] else {
+                        flowState.hasControl = false
+                        throw BridgeIssue("The parked deck changed. Control released.")
+                    }
+                }
+                let result = flowState.progress[live].observe(remaining: value, at: seconds(since: started),
+                                                               looping: ownedLoop.contains(live))
+                if result == .stalled || result == .seek {
+                    grids[live] = nil
+                    flowState.hasControl = false
+                    throw BridgeIssue(result == .seek ? "The live clock jumped. Control released." :
+                        "The live clock is frozen while Play is active. Control released.")
+                }
+                if result != .unknown { return }
+            }
             if stopped.observe(playing: r.playKnown ? r.playing : nil, clock: r.remaining, at: seconds(since: began)) {
                 grids[live] = nil
                 flowState.hasControl = false
@@ -110,7 +197,10 @@ extension Engine {
                 let empty = i != live && before[i].title.isEmpty && after[i].title.isEmpty &&
                     before[i].remaining == nil && after[i].remaining == nil
                 let clocks = before[i].remaining != nil && after[i].remaining != nil
-                return (empty || clocks) && after[i].playKnown && after[i].playing == (i == live) && moving[i] == (i == live)
+                let same = normalized(before[i].title) == flowState.loadedTitles[i] &&
+                    normalized(after[i].title) == flowState.loadedTitles[i] && before[i].artist == after[i].artist
+                return same && (empty || clocks) && before[i].playKnown && before[i].playing == (i == live) &&
+                    after[i].playKnown && after[i].playing == (i == live) && moving[i] == (i == live)
             }
             if !verified, attempt < 2 { continue }
             evidence?.clocks.append(ClockSample(live: live.map { $0 + 1 } ?? 0,
