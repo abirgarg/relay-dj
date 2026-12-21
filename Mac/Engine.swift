@@ -89,6 +89,7 @@ final class Engine: ObservableObject, DeckOps {
     var crossfaderState = CrossfaderState()
     var eqState = EQState()
     var knobsState = KnobsState()
+    var songFXState = SongFXState()
     var phraseState = PhraseState()
     var structureState = StructureState()
     var loopsState = LoopsState()
@@ -120,7 +121,7 @@ final class Engine: ObservableObject, DeckOps {
         grids = [nil, nil]; lastPress = [nil, nil]
         ownedSync = []; ownedLoop = []; ownedFX = []; loopLength = [nil, nil]
         recentMoves = []; caps = [:]; initialSync = nil
-        crossfaderState = CrossfaderState(); eqState = EQState(); knobsState = KnobsState(); phraseState = PhraseState()
+        crossfaderState = CrossfaderState(); eqState = EQState(); knobsState = KnobsState(); songFXState = SongFXState(); phraseState = PhraseState()
         structureState = StructureState(); loopsState = LoopsState(); tempoState = TempoState(); padsState = PadsState()
         jogState = JogState(); fadersState = FadersState(); flowState = FlowState(); movesState = MovesState(); automation = Automation()
         switch mode {

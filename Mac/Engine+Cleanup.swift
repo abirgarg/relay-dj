@@ -25,6 +25,7 @@ extension Engine {
         guard flowState.hasControl, !Task.isCancelled else { return }
         await tidyLoops(deck)
         await tidyKnobs(deck)
+        await tidySongFX(deck)
         await tidyEQ(deck)
         await tidyFaders(deck)
         await tidyPads(deck)
@@ -77,6 +78,7 @@ extension Engine {
         await cleanUpEQ()
         await cleanUpLoops()
         await cleanUpKnobs()
+        await cleanUpSongFX()
         await cleanUpFaders()
         await cleanUpPads()
         await cleanUpJog()

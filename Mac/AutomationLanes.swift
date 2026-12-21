@@ -16,6 +16,8 @@ import Foundation
 // may round, and you may have grabbed the control), and finishes when the
 // value is within half a step of the target.
 
+enum SongFXParameter: String, Hashable { case wetDry, parameter }
+
 /// A continuous control. Values are djay's readings on 0…1: EQ, filter and
 /// gain 0.5 = neutral (EQ 0 = killed), line volume 1 = full, crossfader
 /// 0 = deck 1 … 1 = deck 2. Tempo is the pitch offset as a fraction (-0.007).
@@ -26,10 +28,12 @@ enum Lane: Hashable, CustomStringConvertible {
     case volume(Int)
     case gain(Int)
     case tempo(Int)
+    case songFX(Int, Int, SongFXParameter)
 
     var deck: Int? {
         switch self {
         case .crossfader: return nil
+        case .songFX(let d, _, _): return d
         case .eq(let d, _), .filter(let d), .volume(let d), .gain(let d), .tempo(let d): return d
         }
     }
@@ -42,6 +46,7 @@ enum Lane: Hashable, CustomStringConvertible {
         case .volume: return "volume"
         case .gain: return "gain"
         case .tempo: return "tempo"
+        case .songFX(let deck, let slot, let parameter): return "fxtab.\(deck).\(slot).\(parameter.rawValue)"
         }
     }
     var description: String {
@@ -52,6 +57,7 @@ enum Lane: Hashable, CustomStringConvertible {
         case .volume(let d): return "deck \(d + 1) line volume"
         case .gain(let d): return "deck \(d + 1) gain"
         case .tempo(let d): return "deck \(d + 1) tempo"
+        case .songFX(let d, let slot, let parameter): return "deck \(d + 1) FX \(slot) \(parameter.rawValue)"
         }
     }
     /// "xf", "eq.low", "filter", "volume", "gain", "tempo" relative to a deck.

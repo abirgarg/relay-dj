@@ -159,6 +159,7 @@ extension Engine {
         try await extrasCrossfader(attempt)
         try await extrasEQ(attempt)
         try await extrasKnobs(attempt)
+        try await extrasSongFX(attempt)
         try await extrasLoops(attempt)
         try await extrasTempo(attempt)
         try await extrasJog(attempt)

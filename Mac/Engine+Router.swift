@@ -20,6 +20,7 @@ extension Engine {
         case "xf": try await performCrossfader(step, ctx)
         case "eq": try await performEQ(step, ctx)
         case "knob", "fx": try await performKnobs(step, ctx)
+        case "fxtab": try await performSongFX(step, ctx)
         case "phrase": try await performPhrase(step, ctx)
         case "struct": try await performStructure(step, ctx)
         case "loop": try await performLoops(step, ctx)

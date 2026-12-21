@@ -6,6 +6,7 @@ extension Engine {
         guard let djay else { return nil }
         switch lane {
         case .crossfader: return djay.crossfader()
+        case .songFX(let d, let slot, let param): return songFXValue(d, slot: slot, parameter: param)
         case .eq(let d, let b): return Parse.percent(djay.value(djay.deckName(["Low EQ", "Mid EQ", "High EQ"][Band.allCases.firstIndex(of: b)!], d)))
         case .filter(let d): return Parse.percent(djay.value(djay.deckName("Filter", d)))
         case .volume(let d): return Parse.percent(djay.value(djay.deckName("Line volume", d)))
@@ -28,6 +29,7 @@ extension Engine {
         switch lane {
         case .crossfader: try link.press(.crossfadeStep(up ? .right : .left))
         case .tempo(let d): try link.press(.tempo(d, up: up))
+        case .songFX(let d, let slot, let param): try stepSongFX(d, slot: slot, parameter: param, up: up)
         case .eq(let d, let b): try djay.step(djay.deckName(["Low EQ", "Mid EQ", "High EQ"][Band.allCases.firstIndex(of: b)!], d), up: up)
         case .filter(let d): filterTouched.insert(d); try djay.step(djay.deckName("Filter", d), up: up)
         case .volume, .gain: try sendFaderStep(lane, up: up)
@@ -144,6 +146,7 @@ extension Engine {
         // Direct lanes share the same readback, safety and restoration
         // rules as the corresponding technique. Never bypass ownership.
         switch lane {
+        case .songFX: throw BridgeIssue("Use the verified Song FX tab controls.")
         case .tempo:
             try await performTempo(step, ctx)
         case .eq(let d, let band):
