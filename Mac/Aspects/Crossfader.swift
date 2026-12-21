@@ -95,26 +95,72 @@ extension Engine {
     }
 }
 
+
+/// Permit one command in flight. A missed stroke cannot be replayed as a burst.
+struct XFStabs {
+    enum Next: Equatable { case wait, press(Double), complete }
+    let cuts: Int
+    let step: Double
+    let isolate: Double
+    let parked: Bool
+    var sent = 0
+    mutating func next(at age: Double, confirmed: Bool) throws -> Next {
+        guard age.isFinite, step.isFinite, step >= 0.08 else { throw BridgeIssue("Invalid stab clock.") }
+        let due = Double(sent) * step
+        guard confirmed else {
+            guard age < due + min(0.04, step * 0.4) else { throw BridgeIssue("Crossfader stab wasn't confirmed.") }
+            return .wait
+        }
+        guard sent < cuts * 2 else { return .complete }
+        if age < due { return .wait }
+        guard age - due < step * 0.5 else { throw BridgeIssue("Crossfader stab missed the beat.") }
+        sent += 1
+        return .press(sent % 2 == 1 ? isolate : 0.5)
+    }
+}
+
 struct CrossfaderState {
     struct Move {
         let deck: Int
         let action: String
-        let target: Double
+        var target: Double
         let duration: Double
         let start = ContinuousClock.now
         var sampled = ContinuousClock.now
         var stalled: ContinuousClock.Instant?
         var path: [Double]
+        var pattern: XFStabs?
     }
     var pending: Move?
+    /// The user's Mixer ▸ Crossfade Curve before Relay changed it ("default",
+    /// "linear", "constantPower", "dipped", "cut"). Mirrored to UserDefaults so
+    /// a crash or a stopped set is still restored by the next cleanup.
+    var originalCurve: String?
+    /// The curve Relay last confirmed.
+    var curve: String?
+    var stabs = 0
+}
+
+/// djay's Mixer ▸ Crossfade Curve items. Keys are the step argument.
+enum XFCurve {
+    static let titles: [(key: String, title: String)] = [
+        ("default", "Default"), ("linear", "Linear"), ("constantPower", "Constant Power"),
+        ("dipped", "Dipped"), ("cut", "Cut")]
+    static let storeKey = "RelayCrossfadeCurveOriginal"
+    static let lastKey = "RelayCrossfadeCurveLast"
+    static func path(_ key: String) -> [String]? {
+        titles.first { $0.key == key }.map { ["Mixer", "Crossfade Curve", $0.title] }
+    }
 }
 
 extension Engine {
     // A positional performance control. Never restore an old position over
-    // live audio. No djay mixer preference is changed by these curves.
+    // live audio. The crossfade curve is a djay preference, so the user's own
+    // curve is put back exactly.
     func cleanUpCrossfader() async {
         automation.ramps[.crossfader] = nil
         crossfaderState.pending = nil
+        if flowState.hasControl { await restoreXFCurve() }
     }
 
     private func xfPosition(_ deck: Int) throws -> Double {
@@ -131,6 +177,11 @@ extension Engine {
     }
 
     func performCrossfader(_ step: MoveStep, _ ctx: StepContext) async throws {
+        switch step.action {
+        case "xf.curve": return await performXFCurve(step, ctx)
+        case "xf.stab": return try await performXFStab(step, ctx)
+        default: break
+        }
         let slam = step.action == "xf.slam"
         guard ["xf.ramp", "xf.cut", "xf.slam"].contains(step.action),
               let to = step.options["to"] ?? (slam ? 1 : nil), (0...1).contains(to) else {
@@ -181,8 +232,201 @@ extension Engine {
                                         target: to, duration: 0, path: [before])
     }
 
-    // Called by automationTick even while a shortcut has no active lane.
-    // Judge a stall against commanded progress, allowing long eased tails.
+    // MARK: crossfade curve (Mixer ▸ Crossfade Curve)
+
+    /// The checked curve, or nil when the menu is unavailable or ambiguous.
+    func readXFCurve() -> String? {
+        guard let djay else { return nil }
+        var found: String?
+        for item in XFCurve.titles {
+            guard let checked = djay.menuChecked(XFCurve.path(item.key)!) else { return nil }
+            if checked {
+                guard found == nil else { return nil }
+                found = item.key
+            }
+        }
+        return found
+    }
+
+    private func adoptStoredCurve() {
+        if crossfaderState.originalCurve == nil,
+           let expected = UserDefaults.standard.string(forKey: XFCurve.lastKey),
+           let stored = UserDefaults.standard.string(forKey: XFCurve.storeKey), XFCurve.path(stored) != nil,
+           readXFCurve() == expected {
+            crossfaderState.curve = expected
+            crossfaderState.originalCurve = stored
+        }
+    }
+
+    private func rememberOriginalCurve(_ key: String?) {
+        crossfaderState.originalCurve = key
+        if let key { UserDefaults.standard.set(key, forKey: XFCurve.storeKey) }
+        else {
+            UserDefaults.standard.removeObject(forKey: XFCurve.storeKey)
+            UserDefaults.standard.removeObject(forKey: XFCurve.lastKey)
+        }
+    }
+
+    /// Sets and confirms a curve. Returns false (capability off) when djay
+    /// doesn't expose the menu; throws when djay ignored the press.
+    @discardableResult
+    func setXFCurve(_ key: String) async throws -> Bool {
+        guard let djay, let link, flowState.hasControl, let path = XFCurve.path(key) else { throw BridgeIssue("Unknown crossfade curve or no control.") }
+        try link.ensureControl()
+        guard caps["xfCurve"] != false, let current = readXFCurve() else {
+            caps["xfCurve"] = false
+            evidence?.feature("xf.curve", 0, "unavailable")
+            return false
+        }
+        caps["xfCurve"] = true
+        adoptStoredCurve()
+        if let last = crossfaderState.curve, last != current {
+            rememberOriginalCurve(nil)
+            caps["xfCurve"] = false
+            evidence?.feature("xf.curve", 0, "operator changed curve")
+            return false
+        }
+        if crossfaderState.originalCurve == nil && current != key { rememberOriginalCurve(current) }
+        if current != key {
+            try djay.menu(path)
+            UserDefaults.standard.set(key, forKey: XFCurve.lastKey)
+            crossfaderState.curve = key
+            var confirmed = false
+            for _ in 0..<15 {
+                try await link.wait(0.02)
+                try automationTick()
+                if readXFCurve() == key { confirmed = true; break }
+            }
+            guard confirmed else {
+                evidence?.feature("xf.curve", 0, "not confirmed")
+                throw BridgeIssue("djay didn't confirm the crossfade curve.")
+            }
+        }
+        crossfaderState.curve = key
+        if crossfaderState.originalCurve == key { rememberOriginalCurve(nil) }
+        evidence?.feature("xf.curve", 0, "set \(key)")
+        return true
+    }
+
+    /// Puts the user's curve back. Keeps the stored original when djay can't
+    /// be reached, so the next cleanup tries again.
+    func restoreXFCurve() async {
+        guard flowState.hasControl, !Task.isCancelled else { return }
+        adoptStoredCurve()
+        defer { crossfaderState.curve = nil }
+        guard let want = crossfaderState.originalCurve, let djay, let path = XFCurve.path(want) else { return }
+        guard let link, (try? link.ensureControl()) != nil, let now = readXFCurve() else {
+            evidence?.feature("xf.curve", 0, "restore pending")
+            return
+        }
+        guard now == want || now == crossfaderState.curve else {
+            rememberOriginalCurve(nil)
+            evidence?.feature("xf.curve", 0, "operator changed curve")
+            return
+        }
+        if now != want {
+            guard let position = djay.crossfader(), position <= 0.005 || position >= 0.995 else {
+                evidence?.feature("xf.curve", 0, "restore pending")
+                return
+            }
+            try? djay.menu(path)
+            for _ in 0..<15 {
+                guard (try? await link.wait(0.02)) != nil else { return }
+                if readXFCurve() == want { break }
+            }
+        }
+        if readXFCurve() == want {
+            rememberOriginalCurve(nil)
+            evidence?.feature("xf.curve", 0, "restored")
+        } else {
+            evidence?.feature("xf.curve", 0, "restore failed")
+            note("Couldn't restore djay's crossfade curve.")
+        }
+    }
+
+    /// `xf.curve {curve}`. A curve change moves loudness at any mid position,
+    /// so it only happens with the crossfader parked on one side. A curve is a
+    /// flavour: unavailable or refused, the move carries on without it.
+    private func performXFCurve(_ step: MoveStep, _ ctx: StepContext) async {
+        let key = step.strings["curve"] ?? step.text ?? ""
+        guard XFCurve.path(key) != nil else {
+            evidence?.feature("xf.curve", ctx.to, "invalid")
+            note("Unknown crossfade curve · skipped")
+            return
+        }
+        guard crossfaderState.pending == nil, !rampActive(.crossfader),
+              let p = faderToward(ctx.to), p <= 0.01 || p >= 0.99 else {
+            evidence?.feature("xf.curve", ctx.to, "deferred")
+            note("Crossfade curve skipped · the crossfader is mid-mix")
+            return
+        }
+        do { try await setXFCurve(key) } catch {
+            caps["xfCurve"] = false
+            note("Crossfade curve unavailable · \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: rhythmic stabs
+
+    /// A repeating gate is scheduled on the same tick as the other lanes.
+    /// No other move step has to wait for the rhythm to finish.
+    private func performXFStab(_ step: MoveStep, _ ctx: StepContext) async throws {
+        let beats = step.options["beats"] ?? 4
+        let every = step.options["every"] ?? 0.5
+        let gate = step.strings["gate"] ?? "in"
+        let cuts = beats / every
+        guard [1, 0.5, 0.25].contains(every), (1...8).contains(beats), cuts == cuts.rounded(),
+              ["in", "out"].contains(gate), ctx.beat > 0, ctx.beat.isFinite else {
+            throw BridgeIssue("Invalid crossfader stab.")
+        }
+        guard xfReady(ctx.to), xfReady(ctx.from) else { throw BridgeIssue("Stabs need two playing channels.") }
+        try beginStabs(ctx.to, gateIncoming: gate == "in", cuts: Int(cuts), slot: every * ctx.beat, parked: false)
+    }
+
+    private func beginStabs(_ deck: Int, gateIncoming: Bool, cuts: Int, slot: Double, parked: Bool) throws {
+        try verifyCrossfader(force: true)
+        let before = try xfPosition(deck)
+        guard (1...32).contains(cuts), slot.isFinite, slot >= 0.16, abs(before - 0.5) < 0.011,
+              crossfaderState.pending == nil, !rampActive(.crossfader) else {
+            throw BridgeIssue("Stabs need an idle centre fader and 80 ms between keys.")
+        }
+        crossfaderState.pending = .init(deck: deck, action: "xf.stab", target: before, duration: Double(cuts) * slot,
+            path: [before], pattern: XFStabs(cuts: cuts, step: slot / 2, isolate: gateIncoming ? 0 : 1, parked: parked))
+        try verifyCrossfader(force: true)
+    }
+
+    private func advanceStabs(_ move: inout CrossfaderState.Move, value: Double) throws -> Bool {
+        guard var pattern = move.pattern, let link, let djay else { throw CancellationError() }
+        let age = seconds(since: move.start)
+        let reached = abs(value - move.target) < 0.011
+        if reached, abs((move.path.last ?? value) - value) > 0.004 {
+            move.path.append(value)
+            mix.crossfader = move.deck == 1 ? value : 1 - value
+        }
+        switch try pattern.next(at: age, confirmed: reached) {
+        case .wait: break
+        case .complete:
+            guard move.path.count == 1 + pattern.cuts * 2, abs(value - 0.5) < 0.011 else {
+                throw BridgeIssue("Missing crossfader stab readback.")
+            }
+            crossfaderState.stabs += pattern.cuts
+            evidence?.extra["xfStabsSeen"] = crossfaderState.stabs
+            evidence?.feature("xf.stab", move.deck, "verified")
+            faderPath.append(move.path)
+            return true
+        case .press(let target):
+            let ready = pattern.parked
+                ? djay.toggleState("Play / Pause", 0) == false && djay.toggleState("Play / Pause", 1) == false
+                : xfReady(0) && xfReady(1)
+            guard ready else { throw BridgeIssue("Transport changed during crossfader stabs.") }
+            let side: Side = target == 0.5 ? .middle : (target == 1) == (move.deck == 1) ? .right : .left
+            try link.press(.crossfade(side))
+            move.target = target
+        }
+        move.pattern = pattern
+        return false
+    }
+
     func verifyCrossfader(force: Bool = false) throws {
         guard var move = crossfaderState.pending else { return }
         let lane = automation.ramps[.crossfader]
@@ -191,6 +435,11 @@ extension Engine {
         move.sampled = .now
         do {
             let p = try xfPosition(move.deck)
+            if move.pattern != nil {
+                let done = try advanceStabs(&move, value: p)
+                crossfaderState.pending = done ? nil : move
+                return
+            }
             let last = move.path.last ?? p
             let error = abs(p - move.target)
             if error > abs(last - move.target) + 0.011 {
@@ -237,8 +486,32 @@ extension Engine {
         }
     }
 
+    /// Runs with both decks paused, so every move is silent. Leaves the
+    /// crossfader on the side it found and djay's curve as the user had it.
     func extrasCrossfader(_ attempt: (String, () async throws -> Void) async throws -> Void) async throws {
-        try await attempt("Crossfader ride, cut and slam") {
+        try await attempt("Crossfade curve set and restore") {
+            try requirePausedDecks()
+            guard let original = readXFCurve() else {
+                caps["xfCurve"] = false
+                evidence?.feature("xf.curve", 0, "unavailable")
+                note("Mixer ▸ Crossfade Curve isn't readable · curve changes stay off")
+                return
+            }
+            let other = original == "constantPower" ? "linear" : "constantPower"
+            do {
+                guard try await setXFCurve(other), readXFCurve() == other else {
+                    throw BridgeIssue("The crossfade curve didn't change.")
+                }
+            } catch {
+                await restoreXFCurve()
+                throw error
+            }
+            await restoreXFCurve()
+            guard readXFCurve() == original, crossfaderState.originalCurve == nil else {
+                throw BridgeIssue("djay's crossfade curve wasn't restored.")
+            }
+        }
+        try await attempt("Crossfader ride, stabs, cut and slam") {
             guard let djay, [0, 1].allSatisfy({ deck in
                 let r = djay.read(deck)
                 return r.playKnown && !r.playing
@@ -252,6 +525,9 @@ extension Engine {
             do {
                 try startXF(away, before: 0, to: 0.5, seconds: 1.5, curve: .sCurve)
                 try await finishCrossfader()
+                // One bar of eighth-note stabs at 140 BPM, then the centre readback.
+                try beginStabs(away, gateIncoming: true, cuts: 8, slot: 0.5 * 60 / 140, parked: true)
+                try await finishCrossfader()
                 try sendXF(away, before: try xfPosition(away), to: 1, slam: false)
                 try await finishCrossfader()
                 try sendXF(home, before: try xfPosition(home), to: 1, slam: true)
@@ -261,6 +537,7 @@ extension Engine {
                 if djay.toggleState("Play / Pause", 0) == false, djay.toggleState("Play / Pause", 1) == false { try await jump(to: home) }
                 throw error
             }
+            guard (try xfPosition(home)) >= 0.99 else { throw BridgeIssue("The crossfader didn't return home.") }
         }
     }
 }

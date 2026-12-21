@@ -26,3 +26,10 @@ Each step returns immediately after scheduling or pressing. The destination must
 - **Festival** can slam into a confirmed playing drop at zero. Reserve the short overlap exception for this planned drop.
 - Otherwise layer for at least eight bars. Keep one bass source and check channel gain and EQ separately. An open line fader alone cannot prove audible signal.
 - Leave readback time between movements. Never overlap two crossfader owners, including a generic lane, legacy fade or djay transition. A stab needs a centre hold, followed later by a full exit.
+
+## Round 2
+
+- `xf.curve` selects a readable Mixer → Crossfade Curve entry while parked at a side. Select `curveFor(style, {at})` before the first blend and allow at least a bar for readback. Each menu entry is checked. The original is restored only when Relay still owns the current setting. A user's later change takes priority.
+- `stabs({at:-8,beats:4,every:0.5,gate:"in",bpm:140})` schedules `xf.stab` from a measured centre hold. The shared tick alternates isolation and centre. The shortest permitted time between keys is 80 ms. Every stroke must be observed before the next, including the last return. Missing strokes and late bursts fail. Keep a spare beat before the next crossfader step. Other lanes continue throughout.
+- `blendIn`, `blendOut`, `centreHold`, `slamOn1` and `xfViolations` support the designer. Use one continuous owner and no jumps out of silence. A slam requires an explicit mapped drop. Never apply a Cut mixer curve to a ramp.
+- The paused feature check tries a reversible curve change and a ride with repeated stabs. This build still needs actual djay readback in both directions.
