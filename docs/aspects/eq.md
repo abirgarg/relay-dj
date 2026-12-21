@@ -1,6 +1,6 @@
 # EQ sweeps and exchanges
 
-djay 6.0.2 exposes Low EQ, Mid EQ and High EQ per deck as AX percentage sliders. The controls read 50% at neutral and 0% at kill. The existing kill shortcuts toggle each band. Their AX increment size and live timing still need measurement. Relay uses the automation lane's learned quantum and never changes EQ Type.
+djay 6.0.2 exposes Low EQ, Mid EQ and High EQ per deck as AX percentage sliders. The controls read 50% at neutral and 0% at kill. The existing kill shortcuts toggle each band. The 21 Dec paused probe measured a 5% step on each band. Timing still needs a live mix. Relay uses the automation lane's learned quantum and never changes EQ Type.
 
 ## Step vocabulary
 
@@ -10,13 +10,19 @@ Use the following object arguments. Beat positions are relative to the key momen
 | --- | --- |
 | `eq.ramp` | `{band, to, beats:4, curve:"sCurve"}` starts a nonblocking sweep. Band is low, mid or high. Values range from 0 to 1. For a full cut allow at least one beat and use an eased curve. |
 | `eq.restore` | `{band, beats:4, curve:"sCurve"}` sweeps back to the saved reading. |
-| `eq.swap` | `mix` with `{band, floor, beats:1}` starts two complementary ramps together. The incoming deck must already be ducked by Relay to the floor. Bass swaps start on a bar boundary. |
+| `eq.swap` | `mix` with `{band, floor, beats:1}` starts two complementary ramps together. The incoming deck must already be ducked by Relay to the floor. Bass swaps start at beat zero. |
+| `eq.trade` | `{bands:"mid,high", floor:0.3, beats:8, curve:"sCurve"}`. Pair the outgoing duck with a return to each saved incoming level. Prepare the incoming bands first. |
+| `eq.carve` | `{band:"mid", depth:0.45, beats:4}` dips an original level by a fraction to clear space for a vocal. |
 | `eq.check` | `{band}` verifies the pending endpoint on one deck or both for `mix`. Schedule a quarter beat after the sweep. An early check defers to the handoff. |
 | `eq.stab`, `eq.release` | Separate `{band}` steps toggle a brief rhythmic cut and return to the pre-stab value. Keep both steps together. |
 
 The first change saves the actual knob value in `originalEQ`. A stab during a settled duck preserves that duck on release. Relay leaves existing kills alone. Classic kill and restore commands share this ownership tracking. Tidy and session cleanup stop owned ramps and restore the first reading, retaining failed restores for retry. Verification uses actual slider readings within 0.6 of a learned step. The paused extras check sweeps each band on deck 2 and back. It records the learned step as `eqStep`.
 
 The move runner should call `try await finishEQMoves()` after the timed steps to drain any checks still pending. Use `startEQSweep(_:_:to:beats:beat:curve:)` for generic EQ lane dispatch so the original is saved.
+
+## Round 2 builders
+
+Use `highsFirstEntry({entry:-32})` or `hypnoticWeave({bars:16})` for an entire paired exchange. The weave also supports 8 or 32 bars. `bassSwapOn1` uses a one, two or four beat exchange. `midTrade`, `pumpBass` and `eqFadeOut` are optional accents. Test combined schedules with `eqViolations(steps,{inAudibleAt,outSilentAt})`. The validator flags hard cuts, long stabs, double bass and unrestored bands. Preserve an owner's off-centre settings by targeting only values reachable in 5% steps. The paused extras check compares the final readings to the exact original values.
 
 ## For the transition designer
 

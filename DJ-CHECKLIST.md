@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:24 IST. Integrated part 2 · crossfader.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:24 IST. Integrated part 3 · EQ.
 
 ## App flow
 

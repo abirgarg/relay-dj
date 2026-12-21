@@ -50,3 +50,30 @@ test("rejects off-grid timing, unsafe cuts, malformed controls and unprepared sw
     assert.throws(() => eq.trade({floor: 0}), RangeError);
     assert.throws(() => eq.stab({beats: 1.25}), RangeError);
 });
+
+test("the entry clears both bass lanes and opens mids with an eased swap", () => {
+    for (const swap of ["snap","roll","glide"]) {
+        const s=eq.highsFirstEntry({entry:-32, swap});
+        assert.equal(s.find(x=>x.do==="eq.swap").beat,0);
+        assert.deepEqual(eq.eqViolations(s,{inAudibleAt:-32, outSilentAt:12}),[]);
+    }
+    for(const bars of [8,16,32]) {
+        const s=eq.hypnoticWeave({bars});
+        assert.deepEqual(eq.eqViolations(s,{inAudibleAt:-4*bars,outSilentAt:16}),[]);
+        assert.equal(s.filter(x=>x.do==="eq.trade").length,2);
+    }
+    const [pair] = eq.midTrade({withHighs:true});
+    assert.equal(pair.arg.bands, "mid,high");
+    assert.equal(eq.carve({depth:"scoop"})[0].arg.depth,0.65);
+    assert.throws(()=>eq.pumpBass({depth:0}),RangeError);
+    assert.throws(()=>eq.hypnoticWeave({bars:9}),RangeError);
+});
+test("EQ schedule checks flag hard kills, off-key bass exchanges, stuck stabs and two full basses",()=>{
+    const flag = (s,key) => assert.ok(eq.eqViolations(s,{inAudibleAt:-32, outSilentAt:16}).some(x=>x.rule===key),key);
+    flag([{beat:0,deck:"out",do:"lowKill"}],"abruptKill");
+    flag([{beat:4,deck:"mix",do:"eq.swap",arg:{band:"low",floor:0.05,beats:1}}],"abruptKill");
+    flag([{beat:0,deck:"out",do:"eq.stab",arg:{band:"mid"}}],"longStab");
+    flag([{beat:-1,deck:"out",do:"eq.stab"},{beat:1,deck:"out",do:"eq.release"}],"longStab");
+    flag([{beat:-32,deck:"in",do:"play"},{beat:4,deck:"out",do:"pause"}],"doubleBass");
+    flag([{beat:0,deck:"mix",do:"eq.ramp",arg:{beats:Infinity}}],"invalid");
+});
