@@ -474,6 +474,13 @@ extension Engine {
         guard !r[0].playing, !r[1].playing else { throw BridgeIssue("Pause both decks in djay first. Nothing was changed.") }
     }
 
+    /// Remembers djay's measured tempo and key for this set and for later sets.
+    func learn(_ track: TrackRow, _ bpm: Double, _ key: String) {
+        analysed[track.title] = (bpm, key)
+        analysisCache.record(title: track.title, artist: track.artist, bpm: bpm, key: key)
+        analysisCache.save()
+    }
+
     func readSource(_ playlist: String?, limit: Int = 240) async throws -> (String, [TrackRow]) {
         guard let djay else { throw CancellationError() }
         guard djay.sourceIsAppleMusic else { throw BridgeIssue("Select Apple Music in djay's Library.") }
@@ -482,11 +489,22 @@ extension Engine {
         try djay.selectPlaylist(name)
         let rows = try await waitForTable(name, limit: limit)
         guard rows.count >= 2 else { throw BridgeIssue("“\(name)” needs at least two songs.") }
+        if analysisCache.entries.isEmpty { analysisCache = AnalysisCache.load() }
+        var known = 0
+        for row in rows where analysed[row.title] == nil {
+            if let hit = analysisCache.lookup(title: row.title, artist: row.artist) { analysed[row.title] = (hit.bpm, hit.key); known += 1 }
+        }
+        if known > 0 { note("Tempo and key already known for \(known) songs from earlier sets") }
         return (name, rows)
     }
 
     func order(_ rows: [TrackRow], count: Int, favorites: [[String: Any]]) throws -> [TrackRow] {
-        let r = try call("planSet", [rows.map { $0.metadata }, favorites, min(200, max(2, count)), options.shape, Int.random(in: 1...2_000_000_000), options.style]).toDictionary() ?? [:]
+        let metadata = rows.map { row -> [String: Any] in
+            var meta = row.metadata
+            if let known = analysed[row.title] { meta["bpm"] = known.bpm; meta["key"] = known.key }
+            return meta
+        }
+        let r = try call("planSet", [metadata, favorites, min(200, max(2, count)), options.shape, Int.random(in: 1...2_000_000_000), options.style]).toDictionary() ?? [:]
         guard let idx = r["order"] as? [Int], !idx.isEmpty, idx.allSatisfy({ rows.indices.contains($0) }) else { throw BridgeIssue("No valid set order.") }
         let notes = r["notes"] as? [[String: Any]] ?? []
         let ordered = idx.map { rows[$0] }
@@ -663,7 +681,7 @@ extension Engine {
             used.insert(track.index)
             if try await tryLoad(track, on: 0) {
                 guard (decks[0].remaining ?? 0) > 60 else { continue }
-                if let bpm = decks[0].bpm { analysed[track.title] = (bpm, decks[0].key) }
+                if let bpm = decks[0].bpm { learn(track, bpm, decks[0].key) }
                 return track
             }
         }
@@ -719,7 +737,7 @@ extension Engine {
                 throw BridgeIssue("The parked decks changed during analysis.")
             }
             let r = decks[1]
-            if let bpm = r.bpm { analysed[candidate.title] = (bpm, r.key) }
+            if let bpm = r.bpm { learn(candidate, bpm, r.key) }
             guard (r.remaining ?? 0) > 60, safePair(decks[0], r),
                   Set(artistsOf(r.artist)).isDisjoint(with: artistsOf(decks[0].artist)) else { continue }
             return candidate
@@ -746,7 +764,7 @@ extension Engine {
                 refresh()
             }
             let got = decks[deck]
-            if let bpm = got.bpm { analysed[track.title] = (bpm, got.key) }
+            if let bpm = got.bpm { learn(track, bpm, got.key) }
             guard got.playKnown, !got.playing, normalized(got.title) == normalized(track.title) else {
                 flowState.hasControl = false
                 throw BridgeIssue("The incoming deck changed during analysis.")

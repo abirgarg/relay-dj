@@ -81,6 +81,8 @@ final class Engine: ObservableObject, DeckOps {
     // Moved here from later sections: stored properties must live in the class body.
     var decks: [DeckReading] = [DeckReading(), DeckReading()]
     var analysed = [String: (bpm: Double, key: String)]()
+    /// Tempo and key learned in earlier sets (hashed, local), see AnalysisCache.
+    var analysisCache = AnalysisCache()
     var recentArtists = [[String]]()
     var favoriteArtists = [String]()
     var favoriteRows = [[String: Any]]()
