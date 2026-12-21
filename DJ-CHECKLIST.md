@@ -37,11 +37,11 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| C1 Mainstage techno | Pending | New default and per-section selection |
-| C2 Prep, layer, swap, exit | Pending | Simulate each direction |
-| C3 Six banned patterns | Pending | Rule tests for loops, tempo, duration, EQ, fader and gaps |
-| C4 Variety | Pending | Four moves per 30 minutes on compatible material, no adjacent repeats |
-| C5 Energy progression | Pending | Tempo lane and rising intensity |
+| C1 Mainstage techno | Built, live pending | Default style. Breakdown → drop swap or double drop; groove → 16–32-bar layered blends; build → switch-up cue drop or tension build. Techno, Hypnotic and Festival styles added. Hear all four in the hidden 12-minute sets. |
+| C2 Prep, layer, swap, exit | Built, live pending | Every move preps the masked incoming, layers on a phrase line, swaps on the 1 and exits on a phrase line. `Tests/StyleRunner.swift` simulates every move of every style in both deck directions with full, manual-tempo, filter-only and bare controls. Measure real step timing live. |
+| C3 Six banned patterns | Built, live pending | `validateMove` covers loops, tempo, overlap, EQ, crossfader and gaps, plus phrase, FX, pads, faders, jog, lanes and capability rules. A unit test for each pattern. The 0.6 loop build and roll cut fail. Every plan passes in a property test over 420 random pairs × 9 styles. Confirm with Mix QA. |
+| C4 Variety | Built, live pending | No move twice in a row (hard rule in planning and fallback). At least four distinct moves per simulated 30 minutes in Mainstage, Techno, Hypnotic, Festival and Auto. Count them in the live sets. |
+| C5 Energy progression | Built, live pending | One tempo lane in auditions, ranking, set order and every move. Half and double time and anything 6 % or more slower are refused. Glides aim at the style's rising tempo plan and move intensity rises with set progress. Verify the live BPM climb. |
 
 ## Evidence
 

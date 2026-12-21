@@ -484,7 +484,8 @@ function tempoSteps(m, play, end) {
     const span = Math.max(32, Math.ceil((end - play) / 4) * 4);
     const glideBpm = validBpm(m.glideBpm) ? m.glideBpm : undefined;
     let steps;
-    if (plan.mode === "sync") steps = T.overlap({ at: play, beats: span, sync: true, glideBpm });
+    // SYNC whenever it is verified, also for songs already at the same tempo.
+    if (plan.mode === "sync" || (plan.mode === "none" && m.caps.sync === true)) steps = T.overlap({ at: play, beats: span, sync: true, glideBpm });
     else if (m.fixedMatch) {
         steps = [{ beat: play - 8, do: "tempo.match", deck: "mix", label: "Ride the tempo", arg: { beats: 4 } },
                  { beat: play - 1, do: "tempo.check", deck: "mix", label: "Check tempo", arg: { sync: 0 } },
@@ -506,7 +507,8 @@ function setupSteps(m, { pause, outFader = true } = {}) {
         } else steps.push(...t.faders.prepare({ at: m.P - 8, caps: m.caps, key: m.key, nextKey: m.nextKey }));
     }
     if (m.loop && m.caps.loops === true) steps.push(...t.loops.introExtension({ playAt: m.P, bars: m.loop.bars, passes: m.loop.passes }));
-    if (t.jog && m.B >= 32 && (!m.tempoPlan || m.tempoPlan.mode !== "sync"))
+    const synced = m.tempoPlan && (m.tempoPlan.mode === "sync" || (m.tempoPlan.mode === "none" && m.caps.sync === true));
+    if (t.jog && m.B >= 32 && !synced)
         steps.push(...t.jog.forLayer({ from: m.P, beats: m.B, sync: false, bpmA: m.bpm, bpmB: m.inBpm }));
     return steps;
 }
@@ -721,8 +723,12 @@ const BUILD = {
         const cue = t.pads && m.caps.quantize === true && Number.isInteger(m.entry) ? t.pads.cueDrop({ at: 0, entry: m.entry, quantize: true }) : [];
         const loop = m.caps.loops === true && m.lawfulBuild ? t.loops.buildIntoDrop({ intoDrop: true, outEndBeat: m.outEndBeat, from: 4, halvings: 1 }) : [];
         const fx = t.knobs && m.caps.flanger === true ? t.knobs.flangerSweep({ at: 0, beats: 8, caps: m.caps }) : [];
-        let echo = echoAccent(m, 0);
-        if (echo && echo.kind === "fxtab" && fx.length) echo = null;            // never mix deck FX and Song FX
+        // Never mix deck FX and Song FX: with the flanger on, only the deck echo.
+        let echo = fx.length ? null : echoAccent(m, 0);
+        if (fx.length && m.caps.echo === true) {
+            const deck = t.knobs.echoThrow({ at: 0, caps: m.caps });
+            if (deck.length) echo = { steps: deck, release: 1, kind: "fx" };
+        }
         const stab = echo || loop.length ? [] : fill(m, 0, "pad");
         const pause = echo ? 2 : 1;
         s.push(...setupSteps(m, { pause }));
