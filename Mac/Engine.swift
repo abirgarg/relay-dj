@@ -211,6 +211,7 @@ final class Engine: ObservableObject, DeckOps {
         let s = Double(t.components.seconds) + Double(t.components.attoseconds) / 1e18
         let line = String(format: "%6.1f  ", s) + text
         if (heldLog.last ?? log.last)?.hasSuffix(text) == true { return }
+        CheckEvidence.appendProgress(line)
         heldLog.append(line)
         scheduleDisplay()
     }

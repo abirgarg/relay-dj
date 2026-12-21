@@ -99,6 +99,24 @@ struct CheckEvidence {
         return v
     }
 
+    /// During a runner check, every log line is also appended to
+    /// Checks/<run>/progress.log, so a run that never finishes can be diagnosed.
+    /// Log lines never carry song titles (see Tests/safety.test.js).
+    static func appendProgress(_ line: String) {
+        guard let token else { return }
+        let folder = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Checks").appendingPathComponent(token)
+        let url = folder.appendingPathComponent("progress.log")
+        let data = Data((line + "\n").utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+            try? handle.close()
+        } else {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: url)
+        }
+    }
+
     func write() throws {
         let folder = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Checks")
             .appendingPathComponent(Self.token ?? ("run-" + ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")))
