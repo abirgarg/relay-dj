@@ -53,7 +53,14 @@ if pgrep -x RelayMac >/dev/null 2>&1; then echo "Quit the running Relay app with
 bash Build-Relay-Mac.command --build-only
 output="$(cd "${RELAY_BUILD_DIR:-$PWD}" && pwd -P)"
 app="$output/Relay Decks 0.4.3.app"
-token="$(uuidgen | tr '[:lower:]' '[:upper:]')"
+# RELAY_CHECK_TOKEN lets a separate recorder be armed for this run's report path first.
+if [ -n "${RELAY_CHECK_TOKEN:-}" ]; then
+    if [[ ! "$RELAY_CHECK_TOKEN" =~ ^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$ ]]; then echo "RELAY_CHECK_TOKEN must be an upper-case UUID." >&2; exit 2; fi
+    if [ -e "$output/Checks/$RELAY_CHECK_TOKEN" ]; then echo "That check folder already exists." >&2; exit 2; fi
+    token="$RELAY_CHECK_TOKEN"
+else
+    token="$(uuidgen | tr '[:lower:]' '[:upper:]')"
+fi
 folder="$output/Checks/$token"
 mkdir -p "$folder"
 report="$folder/report.json"
