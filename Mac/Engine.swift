@@ -105,8 +105,12 @@ final class Engine: ObservableObject, DeckOps {
         guard !busy else { return }
         self.options = options
         started = .now
+        // One activity spans the whole session, from Connect to finish():
+        // no App Nap, no timer coalescing and no idle system sleep (which
+        // would end a set) while the owner works in other apps.
+        if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         if mode != .scan {
-            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
                 reason: "Keep Relay's DJ controls on the beat during a performance")
         }
         holdUI = false; heldStep = nil; heldStates = [:]; heldLog = []; lastStepLabel = ""
@@ -138,11 +142,15 @@ final class Engine: ObservableObject, DeckOps {
             do {
                 try Task.checkCancellation()
                 try await self.run(mode)
+                await self.restoreJumpSize()
             } catch {
                 let cancelled = self.link?.cancelled == true || error is CancellationError
                 self.say(cancelled ? "Control released. Music may still be playing in djay." : error.localizedDescription)
                 self.evidence?.failure = cancelled ? "released" : error.localizedDescription
-                if !cancelled, self.flowState.hasControl { await self.cleanUp(after: true) }
+                if !cancelled, self.flowState.hasControl {
+                    await self.cleanUp(after: true)
+                    await self.restoreJumpSize()
+                }
             }
             self.finish()
         }
@@ -167,6 +175,13 @@ final class Engine: ObservableObject, DeckOps {
             e.extra["elapsedSeconds"] = seconds(since: started)
             let jitter = tickJitter()
             if !jitter.isEmpty { e.extra["tickJitterMs"] = jitter }
+            if let late = link?.lateness.percentiles, !late.isEmpty { e.extra["wakeLatenessMs"] = late }
+            e.extra["hudRenders"] = hud.renders
+            e.extra["jumpSizeChanged"] = flowState.jumpPrepared.count
+            e.extra["jumpSizeUnrestored"] = flowState.jumpChanged.count
+            if !flowState.jumpChanged.isEmpty, e.failure == nil {
+                e.failure = "Could not verify the original beat jump size."
+            }
             e.extra["lanes"] = ["finished": automation.finished, "corrected": automation.corrected, "failed": automation.failed]
             e.djayVersion = link?.app.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String } ?? ""
             e.sent = link?.sent ?? []

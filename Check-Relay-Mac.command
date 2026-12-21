@@ -7,8 +7,8 @@
 #   --style fred|boris|charlotte|hugel also selects the corresponding inspired style
 #   --background                 keep working while Relay mixes; djay is never brought forward
 #   --hide-window                hide the Relay check window during an automatic background run
-#   --pause-at-end               park the last song after a timed test
-#   --start-test                 verify startup and return both decks to pause (use with --set-current)
+#   --pause-at-end               park after a manual timed test (automatic checks always park)
+#   --start-test                 test startup with --autostart --background --hide-window --set-current
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
@@ -106,6 +106,13 @@ for ((i=0; i<limit; i++)); do
         verdict="$(plutil -extract result raw -o - "$report")"
         echo "Relay check ➜ $verdict"
         plutil -extract history json -o - "$report" | tr ',' '\n' | tail -25
+        # App flow measurements (absent keys print as "-").
+        printf '\nFlow:'
+        for key in timeToMusicSeconds confirmedMotionSeconds bothDecksReadySeconds musicStartSeconds musicEndSeconds finalPaused adoptedDeck windowRecoveries loadSkips runwayMoves hiddenWindow \
+                   wakeLatenessMs.p99 tickJitterMs.p99 hudRenders jumpSizeUnrestored; do
+            printf ' %s=%s' "$key" "$(plutil -extract "$key" raw -o - "$report" 2>/dev/null || echo -)"
+        done
+        echo
         printf '\nFull report: %s\n' "$report"
         expected="$(cat "$app/Contents/Resources/RelaySourceHash")"
         actual="$(plutil -extract buildHash raw -o - "$report" 2>/dev/null || echo none)"

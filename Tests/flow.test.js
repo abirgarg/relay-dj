@@ -35,6 +35,11 @@ test("offline Swift simulation of starts, stop signals, tempo edges and phrase r
             }
         }
         precondition(FlowPolicy.start(playing: [true, false], fader: nil, allowAdoption: true) == .refuse)
+        for title in ["", "old", "request"] {
+            precondition(FlowPolicy.settlingTitle(title, requested: "request", previous: "old"))
+        }
+        precondition(!FlowPolicy.settlingTitle("replacement", requested: "request", previous: "old"))
+        precondition(!FlowPolicy.settlingTitle("", requested: "", previous: "old"))
         var stop = StopEvidence()
         precondition(!stop.observe(playing: false, clock: 49, at: 0))
         precondition(!stop.observe(playing: true, clock: 49, at: 0.5))
@@ -67,6 +72,11 @@ test("offline Swift simulation of starts, stop signals, tempo edges and phrase r
                 precondition(FlowPolicy.emergencyBars(current: at, bar: bar, room: 10 * bar) == nil)
             }
         }
+        precondition(FlowPolicy.runway(track: 120, pitch: nil, session: 100, music: 80) == 80)
+        precondition(FlowPolicy.runway(track: 120, pitch: nil, session: 70, music: 80) == 70)
+        precondition(FlowPolicy.runway(track: 120, pitch: 0.2, session: 140, music: 150) == 100)
+        precondition(FlowPolicy.runway(track: nil, pitch: nil, session: 70, music: 80) == 0)
+        precondition(FlowPolicy.runway(track: 60, pitch: nil, session: 70, music: -1) == 0)
         precondition(!FlowPolicy.fits(left: 7, firstBeat: -32, tail: 1, bar: 2, room: 100))
         precondition(!FlowPolicy.fits(left: 16, firstBeat: -32, tail: 9, bar: 2, room: 40))
         precondition(FlowPolicy.fits(left: 16, firstBeat: -32, tail: 9, bar: 2, room: 60))
@@ -87,7 +97,7 @@ test("only a manual Start can adopt music and checks verify idle before making c
     assert.doesNotMatch(ui.split("struct CheckView")[1], /userInitiatedSet: true/);
     for (const action of ["runCheck()", "runExtras()"]) {
         const block = flow.slice(0, flow.indexOf("try await " + action));
-        assert.match(block, /verifyStart\(allowAdoption: false\)\s*$/);
+        assert.match(block, /verifyStart\(allowAdoption: false\)\s*try await prepareJumpSize\(\)\s*$/);
     }
     assert.match(flow, /now < prior/);
     assert.match(flow, /if adoption == nil \{[\s\S]+?try await play\(live\)/);
@@ -118,7 +128,7 @@ test("redraw recovery is bounded, rechecks control and never accepts a different
 });
 
 test("the app keeps active sessions awake and controllable with the window closed", () => {
-    assert.match(engine, /beginActivity\(options: \[.userInitiated, .latencyCritical\]/);
+    assert.match(engine, /beginActivity\(options: \[\.userInitiated, \.latencyCritical, \.idleSystemSleepDisabled\]/);
     assert.match(engine, /endActivity\(activity\)/);
     assert.doesNotMatch(ui, /onDisappear\s*\{\s*engine.stop\(/);
     assert.match(ui, /MenuBarExtra[\s\S]*?Button\("Release control"\) \{ engine.stop\(\) \}/);
@@ -142,4 +152,161 @@ test("set preparation reserves time for the live song and rejects unsafe final c
     assert.doesNotMatch(flow, /fixedPlan\("cut"/);
     assert.match(flow, /timeToMusicSeconds/);
     assert.match(flow, /bothDecksReadySeconds/);
+});
+
+test("beat jump size: set to Phrase after the idle check, read back every press, restored only with control", () => {
+    assert.match(flow, /verifyStart\(allowAdoption: options\.userInitiatedSet && CheckEvidence\.token == nil\)\s*try await prepareJumpSize\(\)/);
+    const step = flow.split("func stepJumpSize(")[1].split("func prepareJumpSize(")[0];
+    assert.match(step, /\["Deck \\\(deck \+ 1\)", "Beat Jump", up \? "Increase Length" : "Decrease Length"\]/);
+    assert.match(step, /for _ in 0\.\.<5 where !available/, "a briefly missing menu is retried");
+    assert.match(step, /recoveringWindow \{\s*guard flowState\.hasControl, jumpSize\(deck\) == current[\s\S]*?try djay\.menu\(path\)\s*\}/);
+    assert.match(step, /jumpSize\(deck\), now != current/, "each press is read back");
+    const prepare = flow.split("func prepareJumpSize(")[1].split("func restoreJumpSize(")[0];
+    assert.match(prepare, /jumpOriginal\[deck\] = original/);
+    assert.match(prepare, /for _ in 0\.\.<12/, "bounded presses");
+    const restore = flow.split("func restoreJumpSize(")[1].split("\n    }\n")[0];
+    for (const s of ["flowState.hasControl", "!link.cancelled", "!Task.isCancelled", "link.ensureControl()"]) assert.ok(restore.includes(s), s);
+    assert.match(engine, /try await self\.run\(mode\)\s*await self\.restoreJumpSize\(\)/);
+    assert.match(engine, /await self\.cleanUp\(after: true\)\s*await self\.restoreJumpSize\(\)/);
+    assert.match(restore, /jumpSteps\[deck\]\.reversed\(\)/);
+    assert.match(restore, /current == step\.to,[\s\S]*?!step\.up, from: current\) == step\.from/);
+    assert.match(engine, /jumpSizeUnrestored/);
+});
+
+test("a timed-out stream is settled and skipped; only that deck's late stream is tolerated", () => {
+    const load = flow.split("func load(")[1].split("func tryLoad(")[0];
+    assert.match(load, /if flowState\.pendingStream == deck, target\.playKnown, !target\.playing,\s+normalized\(target\.title\) == flowState\.pendingTitle \{ throw DeckSettling\(\) \}/);
+    // The live (source) deck changing always releases.
+    assert.match(load, /source\.playKnown, source\.playing == before\[other\]\.playing[\s\S]*?flowState\.hasControl = false/);
+    const tryLoad = flow.split("func tryLoad(")[1].split("func settleSilentDeck(")[0];
+    assert.match(tryLoad, /flowState\.pendingStream = deck/);
+    assert.match(tryLoad, /catch is DeckSettling/);
+    assert.match(tryLoad, /try await settleSilentDeck\(deck\)\s*setDeckState[\s\S]*return false/);
+    const settle = flow.split("func settleSilentDeck(")[1].split("// MARK: beat jump size")[0];
+    assert.match(settle, /seconds\(since: began\) < 4, still < 3/, "bounded");
+    assert.match(settle, /muted <= 0\.005 else \{\s*flowState\.hasControl = false/);
+    assert.match(settle, /guard flowState\.pendingStream == deck else \{\s*flowState\.hasControl = false/);
+    assert.match(settle, /guard !r\.playing, djay\.sourceIsAppleMusic/);
+    assert.match(settle, /guard still >= 3, let last else/);
+    assert.doesNotMatch(settle, /try await pause\(/);
+    assert.match(settle, /try await checkLive\(live\)/);
+    assert.match(flow, /if flowState\.pendingStream == deck \{ flowState\.pendingStream = nil \}/);
+});
+
+test("background smoothness: whole-session activity, wake lateness, rebuilt windows and a throttled HUD", () => {
+    assert.match(engine, /\.idleSystemSleepDisabled/);
+    assert.match(link, /lateness\.insert\(milliseconds:/);
+    assert.match(engine, /wakeLatenessMs/);
+    const guard = link.split("func ensureControl(")[1].split("func press(")[0];
+    assert.match(guard, /mainWindowRebuilt\(root, pid: pid, number: windowNumber\), CFEqual\(same, current\)/);
+    assert.doesNotMatch(guard, /postToPid|automationPulse|extend\(/);
+    assert.match(guard, /if rebound \{ throw WindowUnavailable\(\) \}/);
+    const hud = source("StatusPanel");
+    assert.match(hud, /static let interval = 0\.25/);
+    assert.match(hud, /force \|\| panel\?\.isVisible == true/);
+    assert.match(hud, /func update\(_ reading: LiveMix\) \{ if mix != reading \{ mix = reading; scheduleRender\(\) \} \}/);
+    assert.match(fs.readFileSync(path.join(__dirname, "..", "Mac", "Info.plist"), "utf8"), /<key>NSAppSleepDisabled<\/key>\s*<true\/>/);
+    assert.match(ui, /struct RelayMenu: View[\s\S]*?Button\("Show Relay"\)[\s\S]*?openWindow\(id: "relay"\)/);
+    assert.match(ui, /applicationShouldTerminateAfterLastWindowClosed\(_ sender: NSApplication\) -> Bool \{ false \}/);
+    assert.match(ui, /contains\("--hide-window"\), CommandLine\.arguments\.contains\("--background"\)/);
+    const runner = fs.readFileSync(path.join(__dirname, "..", "Check-Relay-Mac.command"), "utf8");
+    assert.match(runner, /--hide-window\) hidden=1/);
+    assert.match(runner, /hidden && \(!automatic \|\| !background\)/);
+});
+
+test("automatic timed checks run to the music deadline and prove a parked pair", () => {
+    const set = flow.split("func runSet(")[1].split("func endCheckPlayback(")[0];
+    assert.match(set, /liveFrom = ContinuousClock\.now[\s\S]*musicDeadline = liveFrom\.advanced\(by: \.seconds\(total\)\)/);
+    assert.match(set, /if options\.startupTest \{\s*try await endCheckPlayback\(live\)/);
+    assert.match(set, /while musicRemaining > 0 \{[\s\S]*try await checkLive\(live\)[\s\S]*if options\.pauseAtEnd \{\s*try await endCheckPlayback\(live\)/);
+    assert.match(ui, /private var parkAfterCheck: Bool[\s\S]*contains\("--autostart"\)/);
+    assert.match(ui, /o\.pauseAtEnd = parkAfterCheck/);
+    assert.doesNotMatch(ui.split("struct CheckView")[0], /pauseAtEnd: true/);
+});
+
+test("offline final-pause simulation rejects changes of ownership, transport or song", t => {
+    const end = flow.slice(flow.indexOf("    func endCheckPlayback("), flow.indexOf("    var musicRemaining:"));
+    assert.ok(end.includes("try await pause(live)"));
+    const program = `
+    import Foundation
+    struct BridgeIssue: Error { init(_ text: String) {} }
+    struct Link {
+        var safe = true
+        func recoveringWindow(_ body: () -> Void) async throws {
+            guard safe else { throw BridgeIssue("unsafe") }
+            body()
+        }
+    }
+    struct CheckEvidence {
+        static var token: String? = "test"
+        var extra: [String: Double] = [:]
+        var finalPaused = false
+    }
+    struct Reading { var title: String; var playKnown = true; var playing = false }
+    final class Engine {
+        var flowState = (hasControl: true, live: 0, loadedTitles: ["a", "b"])
+        var options = (pauseAtEnd: true, userInitiatedSet: false)
+        var link: Link? = Link()
+        var evidence: CheckEvidence? = CheckEvidence()
+        let started = 0
+        var fader = 1.0
+        var paused = [Int]()
+        var clockRead = false
+        var pair = [Reading(title: "a"), Reading(title: "b")]
+        func checkLive(_ i: Int) async throws {}
+        func refresh() -> [Reading] { pair }
+        func normalized(_ s: String) -> String { s }
+        func faderToward(_ i: Int) -> Double? { fader }
+        func seconds(since: Int) -> Double { 720 }
+        func pause(_ i: Int) async throws { paused.append(i) }
+        func confirmMotion(live: Int?) async throws -> [Bool] {
+            precondition(live == nil && paused.count == 1)
+            clockRead = true
+            return [false, false]
+        }
+        ${end}
+    }
+    for i in 0...1 {
+        for scenario in 0...11 {
+            let e = Engine()
+            e.flowState.live = i
+            e.pair[i].playing = true
+            CheckEvidence.token = "test"
+            switch scenario {
+            case 1: e.flowState.hasControl = false
+            case 2: e.options.userInitiatedSet = true
+            case 3: e.options.pauseAtEnd = false
+            case 4: CheckEvidence.token = nil
+            case 5: e.fader = 0.4
+            case 6: e.pair[i].title = "replacement"
+            case 7: e.pair[1 - i].title = "replacement"
+            case 8: e.pair[1 - i].playing = true
+            case 9: e.pair[i].playKnown = false
+            case 10: e.pair[i].playing = false
+            case 11: e.link?.safe = false
+            default: break
+            }
+            do { try await e.endCheckPlayback(i); precondition(scenario == 0) }
+            catch { precondition(scenario != 0) }
+            precondition(e.paused == (scenario == 0 ? [i] : []))
+            precondition(e.clockRead == (scenario == 0))
+            precondition(e.evidence?.finalPaused == (scenario == 0))
+        }
+    }
+    print("parked safely")
+    `;
+    const cache = process.env.SWIFT_MODULECACHE_PATH || path.join(os.tmpdir(), "relay-flow-swift-modules");
+    const run = spawnSync("swift", ["-module-cache-path", cache, "-"], { input: program, encoding: "utf8", timeout: 90000 });
+    if (run.error?.code === "ENOENT" && process.platform !== "darwin") return t.skip("Swift is unavailable");
+    assert.equal(run.status, 0, run.stderr || String(run.error));
+    assert.match(run.stdout, /parked safely/);
+});
+
+test("passive mapping adopts without a seek and tracks a relative phrase origin", () => {
+    const observe = flow.split("func observeLiveSection(")[1].split("var flowPreparationExpired")[0];
+    assert.doesNotMatch(observe, /\.press\(|\.menu\(|cueSection|jumpSection/);
+    assert.match(observe, /normalized\(r\.title\) == flowState\.loadedTitles\[deck\]/);
+    assert.match(observe, /observedBoundary\[deck\] = Double\(left\)/);
+    assert.match(observe, /grids\[deck\] == nil[\s\S]*BarGrid\(anchor: \.now/);
+    assert.match(flow, /bar\(at: now\) - flowState\.observedBoundary\[live\]/);
 });

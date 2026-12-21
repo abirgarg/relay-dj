@@ -168,6 +168,7 @@ final class DjayControls {
         if list.isEmpty || !list.contains(where: { axValue($0, "AXRole") != nil }) { rescan(); list = named[name] ?? [] }
         return list.first(where: visible) ?? list.first(where: { axValue($0, "AXRole") != nil })
     }
+    func indexedElements() -> [String: [AXUIElement]] { named }
     func has(_ name: String) -> Bool { element(name) != nil }
     func value(_ name: String) -> String? { element(name).map { axText($0, "AXValue") } }
     func title(_ name: String) -> String? { element(name).map { axText($0, "AXTitle") } }
@@ -209,7 +210,8 @@ final class DjayControls {
             else { r.elapsed = t.seconds; if let d = r.duration { r.remaining = max(0, d - t.seconds) } }
         }
         r.section = v("Section") ?? ""
-        if let s = v("Current Section"), let n = Int(s.replacingOccurrences(of: "−", with: "-")) { r.sectionBars = abs(n) }
+        if let s = v("Current Section"), let n = Int(s.replacingOccurrences(of: "−", with: "-")),
+           (-4096...4096).contains(n) { r.sectionBars = abs(n) }
         if let active = toggleState("Play / Pause", deck) {
             r.playKnown = true
             r.playing = active
@@ -241,9 +243,10 @@ final class DjayControls {
     }
 
     // Never navigate arbitrary app menus. Only leaf items on the verified
-    // deck paths are eligible. A locked, disabled or ambiguous item is absent.
-    private func menuNode(_ path: [String]) -> AXUIElement? {
-        guard path.count >= 2, ["Deck 1", "Deck 2"].contains(path[0]),
+    // deck paths and the two mixer curve menus are eligible (MenuAllowlist).
+    // A locked, disabled or ambiguous item is absent.
+    func menuNode(_ path: [String]) -> AXUIElement? {
+        guard MenuAllowlist.allows(path),
               let bar = asElement(axValue(link.root, "AXMenuBar")), ownerIs(bar, link.pid) else { return nil }
         var node = bar
         for title in path {
@@ -264,7 +267,7 @@ final class DjayControls {
     func menuAvailable(_ path: [String]) -> Bool { menuNode(path) != nil }
 
     func menu(_ path: [String]) throws {
-        guard let node = menuNode(path) else { throw BridgeIssue("The requested djay menu control is unavailable.") }
+        guard MenuAllowlist.canPress(path), let node = menuNode(path) else { throw BridgeIssue("The requested djay menu control is unavailable.") }
         try link.ensureControl()
         guard AXUIElementPerformAction(node, "AXPress" as CFString) == .success else {
             throw BridgeIssue("djay declined “\(path.last ?? "")”.")
@@ -285,10 +288,9 @@ final class DjayControls {
     // MARK: library
     var sourceIsAppleMusic: Bool {
         guard let table = sourceTable else { return false }
-        for row in elements(table, "AXSelectedRows") {
-            if cellText(row).contains(where: { $0.caseInsensitiveCompare("Apple Music") == .orderedSame }) { return true }
-        }
-        return false
+        let selected = elements(table, "AXSelectedRows")
+        guard selected.count == 1 else { return false }
+        return cellText(selected[0]).contains { $0.caseInsensitiveCompare("Apple Music") == .orderedSame }
     }
     func playlistNames() -> [String] {
         guard let outline = playlistOutline else { return [] }
@@ -372,4 +374,43 @@ func cellText(_ node: AXUIElement, depth: Int = 0) -> [String] {
         if !t.isEmpty { return [t] }
     }
     return elements(node, "AXChildren").prefix(16).flatMap { cellText($0, depth: depth + 1) }
+}
+
+/// Only the named deck commands and the two mixer curve menus. Assignment
+/// marks are readable for FX detection, but this bridge never changes them.
+enum MenuAllowlist {
+    static let mixerCurves: [String: [String]] = [
+        "Crossfade Curve": ["Default", "Linear", "Constant Power", "Dipped", "Cut"],
+        "Linefader Curve": ["Default", "Linear", "Cut"]
+    ]
+
+    static let deckCommands: Set<[String]> = [
+        ["Go to Beginning"], ["Quantize"], ["Brake"], ["Play"], ["BPM", "Sync"],
+        ["Beat Jump", "Increase Length"], ["Beat Jump", "Decrease Length"],
+        ["Beat Jump", "Forward"], ["Beat Jump", "Backward"],
+        ["Key", "Match Key"], ["Key", "Key Lock"], ["Key", "Pitch −"], ["Key", "Pitch -"], ["Key", "Pitch +"],
+        ["Looping", "Auto Loop"], ["Looping", "Loop Half"], ["Looping", "Loop Double"],
+        ["FX", "FX 1 Enabled"], ["FX", "FX 2 Enabled"], ["FX", "FX 3 Enabled"]
+    ]
+    static let assignmentNames: Set<String> = [
+        "Echo", "Flanger", "Gate", "Phaser", "Reverb", "Delay", "Bitcrusher", "Chorus",
+        "Pitch", "Crush", "Ping Pong", "Tape", "Roll", "Spiral", "Stutter"
+    ]
+
+    static func canPress(_ path: [String]) -> Bool {
+        path.count < 4 && allows(path)
+    }
+
+    static func allows(_ path: [String]) -> Bool {
+        guard path.count >= 2 else { return false }
+        if path[0] == "Deck 1" || path[0] == "Deck 2" {
+            if path.count == 4 {
+                return path[1] == "FX" && ["FX 1 Assignment", "FX 2 Assignment", "FX 3 Assignment"].contains(path[2])
+                    && assignmentNames.contains(path[3])
+            }
+            return deckCommands.contains(Array(path.dropFirst()))
+        }
+        guard path.count == 3, path[0] == "Mixer", let leaves = mixerCurves[path[1]] else { return false }
+        return leaves.contains(path[2])
+    }
 }

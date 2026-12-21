@@ -2,36 +2,35 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:14 IST. Song FX shared interface prepared.
+[Live plan](plan_overhaul.md). Last recorded step at 21 Dec 15:24 IST. Integrated part 1 · app flow.
 
 ## App flow
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| A1 Both decks prepared and sound within 15 seconds | In progress | Record the opening clock and both maps across ten launches |
-| A2 Background mixing and tick p99 below 15 ms | In progress | Full-session histogram and simultaneous lanes in `Tests/LaneRunner.swift` |
-| A3 Wait for redraws and stop on genuine dialogs | In progress | Validate process and window on every input |
-| A4 Closing the board leaves the set running | In progress | Verify a menu bar Release control |
-| A5 Adopt one live deck only from the UI | In progress | Automated checks must require both decks paused |
-| A6 Monitor remaining time and confirm a stall | In progress | Reserve time for an eight-bar handoff |
-| A7 Recover from an unavailable stream | In progress | Skip on verified silent-deck timeout only |
+| A1 Both decks prepared and sound within 15 seconds | Built | Startup clock and both-decks-ready timings recorded. Test 10 launches under 15 seconds. |
+| A2 Background mixing and tick p99 below 15 ms | Built | Tick and wake histograms, deferred HUD updates. Measure p99 live. |
+| A3 Wait for redraws and stop on genuine dialogs | Built | Same-window redraw guard and strict menu allowlist. Verify real redraw and dialog behavior. |
+| A4 Closing the board leaves the set running | Built | Window close keeps session, menu bar Release remains. Live interaction pending. |
+| A5 Adopt one live deck only from the UI | Built | Automatic runs require pause. Adoption is reserved for the UI. |
+| A6 Monitor remaining time and confirm a stall | Built | Confirmed two-sample stalls, watchdog and eight-bar runway. Live test pending. |
+| A7 Recover from an unavailable stream | Built | Skip limited to silent deck with verified pause. Verify recoverable stream failures. |
 | A8 Live board and smooth updates | In progress | Scroll the section map independently of AX polling |
 
 ## Performance controls
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| B1 Crossfader | Built | `Tests/crossfader.test.js` and `Tests/LaneRunner.swift`. Final integration and live readback pending |
-| B2 Low, mid and high EQ | Pending | Sweeps, swaps and stabs |
+| B1 Crossfader | Built | Round 2 passed 13 focused tests. Verify live step travel, stabs, cuts and curve restoration. |
+| B2 Low, mid and high EQ | Built | Round 2 EQ builder and validator tests passed in isolation. 5% increment measured 21 Dec. Full live exchanges pending. |
 | B3 Filter and FX | Pending | Rises, throws and exact restoration |
 | B4 Beat grid and phrasing | Pending | Align both sides |
 | B5 Song maps and scrolling sections | In progress | Verified cues, caching and limited scan time |
 | B6 Loops and rolls | Pending | Phrase release and short fills |
 | B7 Tempo | In progress | Native and audible tempo must both fit |
-| B8 Temporary hot cues | Pending | Preserve all user cues and verify cleanup |
+| B8 Temporary hot cues | Unavailable on measured layout | Individual delete and occupancy unconfirmed. Verified fallback logic offline. Actual jumps and short rolls need live confirmation. |
 | B9 Jog and pitch correction | Pending | Require drift evidence |
 | B10 Channel faders, gain and key | Pending | Measure and restore controls |
-
 | B11 Song FX tab, part 14 | In progress | Separate tab discovery and fxtab handlers in isolation. Wet/dry and parameter lanes scoped to deck and slot. No verified free slot or slider yet. |
 
 ## Mixing

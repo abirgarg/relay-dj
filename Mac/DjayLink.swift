@@ -26,6 +26,9 @@ final class DjayLink {
     var log: ((String) -> Void)?
     /// Keys sent this session, for the report and the on-screen log.
     private(set) var sent = [String]()
+    /// How late every wait wakes up, for the whole session. App Nap or a
+    /// busy main thread shows here first, while the owner works elsewhere.
+    private(set) var lateness = TickHistogram()
 
     private init(app: NSRunningApplication, root: AXUIElement, window: AXUIElement, seconds: Double, background: Bool) {
         self.app = app; pid = app.processIdentifier; self.root = root; self.window = window; self.background = background
@@ -117,23 +120,50 @@ final class DjayLink {
         guard !cancelled else { throw BridgeIssue("Control released. Music may still be playing in djay.") }
         guard remaining > 0 else { throw BridgeIssue("Time is up. Control released. The current deck may keep playing.") }
         guard AXIsProcessTrusted() else { throw BridgeIssue("Deck access was turned off. Control released.") }
-        guard !app.isTerminated else { throw BridgeIssue("djay quit. Control released.") }
+        guard !app.isTerminated, app.processIdentifier == pid, app.bundleIdentifier == DjayApp.identifier,
+              ownerIs(root, pid) else { throw BridgeIssue("djay quit. Control released.") }
         if !background {
             guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == pid,
                   front.bundleIdentifier == DjayApp.identifier else {
                 throw BridgeIssue("Control released. djay is no longer the front app.")
             }
         }
-        guard let current = currentWindow(root, pid), CFEqual(current, window) else {
-            throw WindowUnavailable()
+        guard let current = currentWindow(root, pid) else { throw WindowUnavailable() }
+        var rebound = false
+        if !CFEqual(current, window) {
+            // djay can rebuild its main window's AX object during a redraw.
+            // Accept the replacement at once only if it proves to be the very
+            // same native window; otherwise input stays paused.
+            guard let same = mainWindowRebuilt(root, pid: pid, number: windowNumber), CFEqual(same, current) else {
+                throw WindowUnavailable()
+            }
+            window = same
+            rebound = true
+            windowRecoveries += 1
+            windowRebound?()
+            log?("djay window rebuilt · same window verified")
+            // Rescanning may take time. Revalidate before any input.
+            try Task.checkCancellation()
+            guard !cancelled, remaining > 0, AXIsProcessTrusted(), !app.isTerminated,
+                  background || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let verified = currentWindow(root, pid), CFEqual(verified, same) else { throw WindowUnavailable() }
         }
+        guard CFEqual(current, window) else { throw WindowUnavailable() }
         if let element {
             guard ownerIs(element, pid), let host = containingWindow(element, pid: pid), CFEqual(host, window) else {
+                // A control looked up before the rebuild is stale, not foreign:
+                // a recovering caller looks it up again.
+                if rebound { throw WindowUnavailable() }
                 throw BridgeIssue("Cannot confirm this control belongs to the djay window.")
             }
         }
-        if let focus = asElement(axValue(root, "AXFocusedUIElement")) {
+        var focused: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(root, "AXFocusedUIElement" as CFString, &focused)
+        guard status == .success || status == .noValue else { throw WindowUnavailable() }
+        if status == .success {
+            guard let focus = asElement(focused), ownerIs(focus, pid) else { throw WindowUnavailable() }
             let role = axText(focus, "AXRole")
+            guard !role.isEmpty else { throw WindowUnavailable() }
             if role == "AXSheet" || role == "AXDialog" || role == "AXSystemDialog" { throw WindowUnavailable() }
             if Self.blockingRoles.contains(role) {
                 throw BridgeIssue("Control released. Close the menu or leave the djay search field.")
@@ -225,7 +255,10 @@ final class DjayLink {
             if cancelled { throw BridgeIssue("Control released. Music may still be playing in djay.") }
             if remaining <= 0 { throw BridgeIssue("Time is up. Control released. The current deck may keep playing.") }
             let active = automationActive?() == true
-            try await ContinuousClock().sleep(until: min(goal, .now.advanced(by: .milliseconds(active ? 8 : 50))))
+            let wake = min(goal, ContinuousClock.now.advanced(by: .milliseconds(active ? 8 : 50)))
+            try await ContinuousClock().sleep(until: wake)
+            let late = (ContinuousClock.now - wake).components
+            lateness.insert(milliseconds: Double(late.seconds) * 1000 + Double(late.attoseconds) / 1e15)
             if active {
                 try await recoveringWindow {}
                 try automationPulse?()

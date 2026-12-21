@@ -111,3 +111,58 @@ test("song-analysis edits and PRO pad modes are never pressed", () => {
         a.ok(!new RegExp('deckName\\("' + word).test(all), word);
     }
 });
+
+test("menus: only Deck 1/2 paths and the exact Mixer curve choices are reachable", t => {
+    const controls = files["DjayControls.swift"];
+    const node = controls.split("func menuNode(")[1].split("func menuAvailable(")[0];
+    a.match(node, /guard MenuAllowlist\.allows\(path\),/);
+    a.match(controls, /guard MenuAllowlist\.canPress\(path\), let node = menuNode\(path\)/);
+    // menu(), menuChecked() and menuAvailable() all go through menuNode.
+    a.equal((controls.match(/menuNode\(path\)/g) || []).length, 3);
+    const start = controls.indexOf("enum MenuAllowlist {"), end = controls.indexOf("\n}", start);
+    a.ok(start >= 0 && end > start);
+    const program = controls.slice(start, end + 2) + `
+    let curves = ["Default", "Linear", "Constant Power", "Dipped", "Cut"]
+    let lines = ["Default", "Linear", "Cut"]
+    for c in curves { precondition(MenuAllowlist.allows(["Mixer", "Crossfade Curve", c])) }
+    for c in lines { precondition(MenuAllowlist.allows(["Mixer", "Linefader Curve", c])) }
+    precondition(MenuAllowlist.allows(["Deck 1", "Go to Beginning"]))
+    precondition(MenuAllowlist.allows(["Deck 2", "Beat Jump", "Increase Length"]))
+    for d in ["Deck 1", "Deck 2"] {
+        for key in ["Pitch +", "Pitch -", "Pitch −", "Match Key", "Key Lock"] {
+            precondition(MenuAllowlist.canPress([d, "Key", key]))
+        }
+        for slot in ["FX 1", "FX 2", "FX 3"] {
+            precondition(MenuAllowlist.canPress([d, "FX", slot + " Enabled"]))
+            for effect in ["Echo", "Gate", "Flanger", "Reverb"] {
+                let path = [d, "FX", slot + " Assignment", effect]
+                precondition(MenuAllowlist.allows(path) && !MenuAllowlist.canPress(path))
+            }
+        }
+    }
+    let denied: [[String]] = [
+        ["Deck 1", "BPM", "Double"], ["Deck 2", "Cue Points", "Clear Cue Points"],
+        ["Deck 1", "FX", "FX 4 Enabled"], ["Deck 2", "FX", "FX 1 Assignment", "Unknown"],
+        ["Deck 2", "Load Scratch Tools"], ["Deck 1", "Precue"], ["Deck 2", "Eject"],
+        [], ["Mixer"], ["Mixer", "Crossfade Curve"], ["Mixer", "Linefader Curve"],
+        ["Mixer", "Linefader Curve", "Constant Power"], ["Mixer", "Linefader Curve", "Dipped"],
+        ["Mixer", "Crossfade Curve", "Cut", "Extra"], ["Mixer", "Crossfade Curve", "cut"], ["Mixer", "Crossfader FX", "Default"],
+        ["Mixer", "Automix", "Default"], ["Mixer", "Crossfade Curve ", "Default"], ["mixer", "Crossfade Curve", "Default"],
+        ["File", "Quit"], ["djay", "Preferences…"], ["View", "Two Decks"], ["Deck 3", "Play"], ["Deck 1"], ["Deck", "Play"],
+        ["Library", "Clear Cue Points"], ["Window", "Minimize"], ["Help", "Search"]]
+    for path in denied { precondition(!MenuAllowlist.allows(path), path.joined(separator: " > ")) }
+    print("allowlist passed")
+    `;
+    const os = require("node:os"), { spawnSync } = require("node:child_process");
+    const cache = process.env.SWIFT_MODULECACHE_PATH || path.join(os.tmpdir(), "relay-flow-swift-modules");
+    const run = spawnSync("swift", ["-module-cache-path", cache, "-"], { input: program, encoding: "utf8", timeout: 90000 });
+    if (run.error?.code === "ENOENT" && process.platform !== "darwin") return t.skip("Swift is unavailable");
+    a.equal(run.status, 0, run.stderr || String(run.error));
+    a.match(run.stdout, /allowlist passed/);
+    // Every literal menu path in the sources is on the allowlist.
+    for (const [name, text] of Object.entries(files)) {
+        for (const m of text.matchAll(/\.menu(?:Checked|Available)?\(\["([^"]+)"/g)) {
+            a.ok(/^(Deck [12]|Mixer)$/.test(m[1]) || m[1].startsWith("Deck \\("), name + ": " + m[1]);
+        }
+    }
+});

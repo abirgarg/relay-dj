@@ -32,7 +32,6 @@ private final class RelayLifecycle: NSObject, NSApplicationDelegate {
 @MainActor
 struct RelayDecksApp: App {
     @NSApplicationDelegateAdaptor(RelayLifecycle.self) private var lifecycle
-    @Environment(\.openWindow) private var openWindow
     @StateObject private var engine = Engine()
     var body: some Scene {
         Window("Relay", id: "relay") {
@@ -45,18 +44,29 @@ struct RelayDecksApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 780)
-        MenuBarExtra("Relay", systemImage: "waveform") {
-            Text(engine.busy ? engine.status : "Relay Decks")
-            Button("Show Relay") {
-                openWindow(id: "relay")
-                NSApp.activate()
-            }
-            Button("Release control") { engine.stop() }.disabled(!engine.busy)
-            Divider()
-            Button("Quit Relay") {
-                engine.stop()
-                NSApp.terminate(nil)
-            }
+        // The set keeps running with the window closed. This menu is the
+        // way back in, and the one place to take control back from Relay.
+        MenuBarExtra("Relay", systemImage: engine.busy ? "waveform.circle.fill" : "waveform") {
+            RelayMenu(engine: engine)
+        }
+    }
+}
+
+@MainActor
+private struct RelayMenu: View {
+    @ObservedObject var engine: Engine
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Text(engine.busy ? engine.status : "Relay Decks")
+        Button("Show Relay") {
+            openWindow(id: "relay")
+            NSApp.activate()
+        }
+        Button("Release control") { engine.stop() }.disabled(!engine.busy)
+        Divider()
+        Button("Quit Relay") {
+            engine.stop()
+            NSApp.terminate(nil)
         }
     }
 }
@@ -318,6 +328,10 @@ struct Home: View {
 struct CheckView: View {
     @ObservedObject var engine: Engine
     private var ran: Bool { engine.checkStarted }
+    private var parkAfterCheck: Bool {
+        CommandLine.arguments.contains("--start-test") || CommandLine.arguments.contains("--pause-at-end") ||
+            CommandLine.arguments.contains("--autostart")
+    }
     @State private var extras = CommandLine.arguments.contains("--extras")
     @State private var trusted = AXIsProcessTrusted()
     var body: some View {
@@ -326,7 +340,9 @@ struct CheckView: View {
                 let style = styles.first { $0.id == requestedStyle } ?? styles[0]
                 Text("Set check · \(style.name)").font(.system(size: 28, weight: .bold)).foregroundStyle(relayLime)
                 Text(style.detail).foregroundStyle(.secondary)
-                Text("Use Release to take over. The last song keeps playing when the set ends.").font(.callout.bold())
+                Text(parkAfterCheck
+                     ? "Pause both decks before starting. Relay pauses both decks when the check ends."
+                     : "Pause both decks before starting. The last song keeps playing when the set ends.").font(.callout.bold())
             } else {
                 Label(extras ? "Relay feature check" : "Relay live check", systemImage: "checkmark.seal").font(.system(size: 28, weight: .bold)).foregroundStyle(relayLime)
                 Text(extras ? "Plays one song on deck 1 and tests Sync, bass kill, filter, a 4 → 2 → 1 loop build, echo, beat jump, roll, a bass-swap blend and a brake stop, reading each control back."
@@ -366,7 +382,8 @@ struct CheckView: View {
     private func begin() {
         guard !ran, !engine.busy, !Task.isCancelled else { return }
         engine.checkStarted = true
-        if CommandLine.arguments.contains("--hide-window") {
+        if CommandLine.arguments.contains("--hide-window"), CommandLine.arguments.contains("--background"),
+           CommandLine.arguments.contains("--autostart") {
             // Only this app’s window, never djay or the active workspace.
             let windows = NSApp.windows.filter { $0.isVisible && !($0 is NSPanel) }
             for window in windows { window.orderOut(nil) }
@@ -376,7 +393,7 @@ struct CheckView: View {
         if let playlist = setSource {
             var o = Engine.Options(minutes: max(1, min(120, Int(argument("--minutes") ?? "") ?? 5)), shape: argument("--shape") ?? "arc", style: requestedStyle)
             o.startupTest = CommandLine.arguments.contains("--start-test")
-            o.pauseAtEnd = o.startupTest || CommandLine.arguments.contains("--pause-at-end")
+            o.pauseAtEnd = parkAfterCheck
             o.drops = !CommandLine.arguments.contains("--no-drops")
             o.favorites = CommandLine.arguments.contains("--favorites")
             o.background = CommandLine.arguments.contains("--background")
@@ -389,8 +406,11 @@ struct CheckView: View {
     private func autostart() async {
         guard CommandLine.arguments.contains("--autostart"), !ran else { return }
         if !AXIsProcessTrusted() {
-            DjayApp.requestAccess()
-            for _ in 0..<600 { if AXIsProcessTrusted() || Task.isCancelled { break }; try? await Task.sleep(for: .seconds(1)) }
+            // A background check must not raise a system prompt or steal focus.
+            try? CheckEvidence.recordBlock("Accessibility access unavailable at automatic launch.",
+                kind: setSource != nil ? (CommandLine.arguments.contains("--start-test") ? "startup" : "set") : extras ? "extras" : "handoff",
+                style: setSource != nil ? requestedStyle : nil)
+            return
         }
         trusted = AXIsProcessTrusted()
         guard trusted, !ran, !Task.isCancelled else { return }

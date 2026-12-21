@@ -46,10 +46,17 @@ final class StatusPanel {
     private var owner: pid_t?
     private var mix = LiveMix()
     private var message = ""
+    // The HUD floats over djay. Redraw it at most four times a second and
+    // never while it is hidden, so it can't compete with djay's own drawing.
+    private static let interval = 0.25
+    private var pending: Task<Void, Never>?
+    private var lastRender = ContinuousClock.now.advanced(by: .seconds(-1))
+    private(set) var renders = 0
 
     func begin(_ pid: pid_t) {
         hide()
         owner = pid
+        renders = 0
         mix = LiveMix()
         let frame = NSRect(x: 0, y: 0, width: 400, height: 170)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -78,21 +85,39 @@ final class StatusPanel {
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
                     if self.panel?.isVisible == true { self.panel?.orderOut(nil) }
                 } else if self.panel?.isVisible == false {
-                    self.render()
+                    self.render(force: true)
                     self.panel?.orderFrontRegardless()
                 }
             }
         }
     }
-    private func render() {
-        guard let owner, NSWorkspace.shared.frontmostApplication?.processIdentifier == owner else { return }
+    private func render(force: Bool = false) {
+        guard let owner, NSWorkspace.shared.frontmostApplication?.processIdentifier == owner,
+              force || panel?.isVisible == true else { return }
+        pending?.cancel(); pending = nil
+        lastRender = .now
+        renders += 1
         host?.rootView = HUDView(mix: mix, message: message)
     }
-    func show(_ text: String) { message = text; render() }
-    func update(_ reading: LiveMix) { if mix != reading { mix = reading; render() } }
+    /// Coalesce bursts of messages and readings into one trailing redraw.
+    private func scheduleRender() {
+        guard pending == nil, panel?.isVisible == true else { return }
+        let c = (ContinuousClock.now - lastRender).components
+        let since = Double(c.seconds) + Double(c.attoseconds) / 1e18
+        let wait = max(0, Self.interval - since)
+        pending = Task { [weak self] in
+            if wait > 0 { do { try await Task.sleep(for: .seconds(wait)) } catch { return } }
+            guard let self else { return }
+            self.pending = nil
+            self.render()
+        }
+    }
+    func show(_ text: String) { if message != text { message = text; scheduleRender() } }
+    func update(_ reading: LiveMix) { if mix != reading { mix = reading; scheduleRender() } }
     func finish(_ text: String) {
         guard panel != nil else { return }
-        show(text)
+        message = text
+        render()
         expire?.cancel()
         expire = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
@@ -100,8 +125,8 @@ final class StatusPanel {
         }
     }
     func hide() {
-        monitor?.cancel(); expire?.cancel()
-        monitor = nil; expire = nil; owner = nil
+        monitor?.cancel(); expire?.cancel(); pending?.cancel()
+        monitor = nil; expire = nil; pending = nil; owner = nil
         panel?.orderOut(nil)
         panel = nil; host = nil
     }
