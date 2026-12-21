@@ -147,6 +147,13 @@ extension Engine {
         try await extrasPads(attempt)
         for d in 0...1 {
             try await attempt("Phrase mapping and return on deck \(d + 1)") {
+                // djay labels sections only after analysing a newly loaded song,
+                // as a set waits before it maps (10–25 s for a new stream).
+                let analysis = ContinuousClock.now
+                while seconds(since: analysis) < 25, let r = djay?.read(d), r.bpm == nil || r.sectionBars == nil || r.section.isEmpty {
+                    guard let link else { throw CancellationError() }
+                    try await link.wait(0.25)
+                }
                 let before = djay?.read(d)
                 let sections = try await scanStructure(d)
                 guard let start = before?.remaining, let after = djay?.read(d).remaining,
