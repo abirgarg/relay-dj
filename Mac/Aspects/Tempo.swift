@@ -331,12 +331,16 @@ extension Engine {
             guard pitch > -0.06, pitch <= 0.06 else { throw BridgeIssue("SYNC offset outside the lane.") }
             let up = pitch < 0
             try link.press(.tempo(d, up: up))
+            // djay 6: the first nudge on a synced deck releases SYNC and keeps
+            // the current tempo (seen live 21 Dec); an older build also moved
+            // it one 0.1 % step. Either is a smooth release, never a jump.
             let expected = pitch + (up ? 0.001 : -0.001)
             var released = false
-            for _ in 0..<16 {
+            for _ in 0..<25 {
                 try await link.wait(0.02)
                 try automationTick()
-                if try !tempoButton("Sync", d), let actual = laneValue(.tempo(d)), abs(actual - expected) < 0.0006 {
+                if try !tempoButton("Sync", d), let actual = laneValue(.tempo(d)),
+                   abs(actual - pitch) < 0.0006 || abs(actual - expected) < 0.0006 {
                     released = true
                     break
                 }
