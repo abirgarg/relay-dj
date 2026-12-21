@@ -60,6 +60,10 @@ extension Engine {
                 volume: (0...1).map { laneValue(.volume($0)) }, fader: position,
                 startedIncoming: movesState.startedIncoming, pauseConfirmed: movesState.outgoingPauseSeconds != nil)
             else { return }
+            let now = seconds(since: started)
+            flowState.progress[keep] = PlaybackProgress()
+            _ = flowState.progress[keep].observe(remaining: before[keep].remaining, at: max(0, now - 1.25))
+            _ = flowState.progress[keep].observe(remaining: clocks[keep], at: now)
             let stop = 1 - keep
             try await link.wait(0.08)
             guard ownsPair(), let first = position, let current = djay.crossfader(), abs(first - current) <= 0.005,
@@ -71,6 +75,7 @@ extension Engine {
             try await verifyArrival(keep)
             try await pause(stop)
             _ = try await confirmMotion(live: keep)
+            movesState = MovesState()
             evidence?.extra["recoveredDeck"] = keep + 1
             note("Interrupted mix · deck \(keep + 1) continues alone")
         } catch {
@@ -89,6 +94,7 @@ extension Engine {
               djay.toggleState("Play / Pause", 1 - live) == false else { return }
         do {
             _ = try await confirmMotion(live: live)
+            movesState = MovesState()
             try await endCheckPlayback(live)
             evidence?.extra["parkedAfterFailure"] = true
             note("Check failed · confirmed both decks paused")

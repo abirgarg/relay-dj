@@ -96,6 +96,42 @@ extension Engine {
         throw BridgeIssue("Deck \(deck + 1) didn't start. One Play press was sent.")
     }
 
+    /// This runs after any same-window recovery. Prior arrival checks can
+    /// be several seconds old by the time the Play/Pause toggle is available.
+    func verifyPauseTarget(_ deck: Int) throws {
+        guard let djay, flowState.hasControl else { throw CancellationError() }
+        let other = 1 - deck
+        if flowState.loadingTitle != nil {
+            guard (faderToward(deck) ?? 1) <= 0.005,
+                  djay.toggleState("Play / Pause", other) == (flowState.live == other),
+                  normalized(djay.value(djay.deckName("Title", other)) ?? "") == flowState.loadedTitles[other] else {
+                flowState.hasControl = false
+                throw BridgeIssue("The mixer changed during the masked load. Pause withheld.")
+            }
+            return
+        }
+        guard ownsPair() else {
+            flowState.hasControl = false
+            throw BridgeIssue("The deck pair changed. Pause withheld.")
+        }
+        if movesState.startedIncoming, let out = movesState.out {
+            if other != out { try sampleIncomingClock(other, force: true) }
+            guard djay.toggleState("Play / Pause", other) == true, (faderToward(other) ?? 0) >= 0.995,
+                  (laneValue(.volume(other)) ?? 0) > 0,
+                  flowState.progress[other].recentlyMoving(at: seconds(since: started)) else {
+                flowState.hasControl = false
+                throw BridgeIssue("Lost live coverage before Pause. Control released.")
+            }
+        } else {
+            guard flowState.live == deck, (faderToward(deck) ?? 0) >= 0.995,
+                  djay.toggleState("Play / Pause", other) == false, options.pauseAtEnd,
+                  !options.userInitiatedSet, CheckEvidence.token != nil else {
+                flowState.hasControl = false
+                throw BridgeIssue("The check no longer owns the last deck. Pause withheld.")
+            }
+        }
+    }
+
     func pause(_ deck: Int) async throws {
         guard let djay, let link else { throw CancellationError() }
         let title = normalized(djay.read(deck).title)
@@ -109,6 +145,7 @@ extension Engine {
             guard state.playing else { return }
             guard !flowState.pausePending.contains(deck) else { throw BridgeIssue("Pause was already sent.") }
             setDeckState(deck, "Pausing")
+            try verifyPauseTarget(deck)
             try djay.press(djay.deckName("Play / Pause", deck))
             flowState.pausePending.insert(deck)
         }
