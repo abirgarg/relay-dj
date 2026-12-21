@@ -30,7 +30,6 @@ enum DjayKey: Hashable, CustomStringConvertible {
     case load(Int)                     // load the selected library row
     // Added for the DJ overhaul (menus of djay 6.0.2, see docs/djay-controls.md).
     case setCue(Int, Int)              // Set Cue Point 1…4 at the playhead
-    case clearCues(Int)                // Clear Cue Points: EVERY cue of the loaded song (Pads aspect only, guarded)
     case loopIn(Int), loopOut(Int)     // manual loop in / out points
     case instantDouble(Int)            // copy the other deck's song and position onto this deck
     case reverse(Int)                  // play backwards while on
@@ -61,7 +60,6 @@ enum DjayKey: Hashable, CustomStringConvertible {
         case .crossfadeStep(let s): return "Crossfader step \(s == .left ? "left" : "right")"
         case .load(let d): return "Load deck \(d + 1)"
         case .setCue(let d, let n): return "Deck \(d + 1) set cue \(n)"
-        case .clearCues(let d): return "Deck \(d + 1) clear cue points"
         case .loopIn(let d): return "Deck \(d + 1) loop in"
         case .loopOut(let d): return "Deck \(d + 1) loop out"
         case .instantDouble(let d): return "Deck \(d + 1) instant double"
@@ -135,7 +133,6 @@ enum DjayKey: Hashable, CustomStringConvertible {
         case .setCue(let i, let n):
             guard (1...4).contains(n) else { return nil }
             return deck(i, (K.l(Array("wert")[n - 1]), opt), (K.l(Array("oiuy")[n - 1]), opt))
-        case .clearCues(let i): return deck(i, (K.l("q"), [opt, shift]), (K.l("p"), [opt, shift]))
         case .loopIn(let i): return deck(i, (K.l("s"), []), (K.l("j"), []))
         case .loopOut(let i): return deck(i, (K.l("d"), []), (K.l("k"), []))
         case .instantDouble(let i): return deck(i, (K.l("d"), [shift, cmd]), (K.l("j"), [shift, cmd]))

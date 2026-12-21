@@ -1,0 +1,52 @@
+# Relay DJ overhaul
+
+Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
+
+## App flow
+
+| Requirement | Status | Evidence or next check |
+|---|---|---|
+| A1 Both decks prepared and sound within 15 seconds | In progress | Record the opening clock and both maps across ten launches |
+| A2 Background mixing and tick p99 below 15 ms | In progress | Full-session histogram and simultaneous lanes in `Tests/LaneRunner.swift` |
+| A3 Wait for redraws and stop on genuine dialogs | In progress | Validate process and window on every input |
+| A4 Closing the board leaves the set running | In progress | Verify a menu bar Release control |
+| A5 Adopt one live deck only from the UI | In progress | Automated checks must require both decks paused |
+| A6 Monitor remaining time and confirm a stall | In progress | Reserve time for an eight-bar handoff |
+| A7 Recover from an unavailable stream | In progress | Skip on verified silent-deck timeout only |
+| A8 Live board and smooth updates | In progress | Scroll the section map independently of AX polling |
+
+## Performance controls
+
+| Requirement | Status | Evidence or next check |
+|---|---|---|
+| B1 Crossfader | Built | `Tests/crossfader.test.js` and `Tests/LaneRunner.swift`. Final integration and live readback pending |
+| B2 Low, mid and high EQ | Pending | Sweeps, swaps and stabs |
+| B3 Filter and FX | Pending | Rises, throws and exact restoration |
+| B4 Beat grid and phrasing | Pending | Align both sides |
+| B5 Song maps and scrolling sections | In progress | Verified cues, caching and limited scan time |
+| B6 Loops and rolls | Pending | Phrase release and short fills |
+| B7 Tempo | In progress | Native and audible tempo must both fit |
+| B8 Temporary hot cues | Pending | Preserve all user cues and verify cleanup |
+| B9 Jog and pitch correction | Pending | Require drift evidence |
+| B10 Channel faders, gain and key | Pending | Measure and restore controls |
+
+## Mixing
+
+| Requirement | Status | Evidence or next check |
+|---|---|---|
+| C1 Mainstage techno | Pending | New default and per-section selection |
+| C2 Prep, layer, swap, exit | Pending | Simulate each direction |
+| C3 Six banned patterns | Pending | Rule tests for loops, tempo, duration, EQ, fader and gaps |
+| C4 Variety | Pending | Four moves per 30 minutes on compatible material, no adjacent repeats |
+| C5 Energy progression | Pending | Tempo lane and rising intensity |
+
+## Evidence
+
+| Requirement | Status | Evidence or next check |
+|---|---|---|
+| D1 Offline checks | In progress | Baseline 56 tests passed. Seven curves × eight lanes × five readback delays simulated |
+| D2 Live feature check | Blocked | The current build session reports no Accessibility permission or visible djay instance |
+| D3 Ten starts and four hidden 12-minute sets | Pending | Mainstage, Techno, Hypnotic and Festival. Verify timing, transport, fader, reloads, sound and rule compliance |
+| D4 Listening session | Pending | Only measured runs and actual listener choices count |
+
+The prior recording and reports provide comparison material. No earlier success is carried forward to this build.

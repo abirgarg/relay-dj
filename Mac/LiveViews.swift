@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Real-time mixing feedback. The engine publishes LiveMix about four times
-// per second from readings of djay's own controls; nothing here is guessed.
+// per second. Only the section maps animate between snapshots.
 let relayLime = Color(red: 0.82, green: 1, blue: 0.34)
 let relaySurface = Color(red: 0.095, green: 0.099, blue: 0.105)
 let relayInk = Color(red: 0.041, green: 0.043, blue: 0.046)
@@ -24,6 +24,8 @@ struct DeckReadout: Equatable {
     var sectionName = ""
     var barsLeft: Int?
     var filter: Double?
+    var grid: SectionGrid?
+    var moveBar: Double?
 
     var progress: Double? {
         guard let e = elapsed, let r = remaining, e + r > 1 else { return nil }
@@ -64,6 +66,7 @@ func clock(_ seconds: Double?) -> String {
 struct DeckCard: View {
     let deck: DeckReadout
     let index: Int
+    var move = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -94,10 +97,10 @@ struct DeckCard: View {
                         .animation(.linear(duration: 0.25), value: deck.progress)
                 }
             }.frame(height: 5)
-            if !deck.sections.isEmpty {
-                SectionStrip(sections: deck.sections, current: deck.section)
-                Text(deck.sectionName.isEmpty ? " " : deck.sectionName.uppercased() + (deck.barsLeft.map { " · \($0) BARS LEFT" } ?? ""))
-                    .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+            if !deck.sections.isEmpty || !deck.sectionName.isEmpty {
+                SectionStrip(sections: deck.sections, current: deck.section, left: deck.barsLeft,
+                             label: deck.sectionName, grid: deck.grid, target: move.isEmpty ? nil : deck.moveBar,
+                             move: move, playing: deck.state == "Playing")
             }
             HStack(spacing: 10) {
                 ForEach(0..<3, id: \.self) { band in
@@ -125,32 +128,182 @@ struct DeckCard: View {
     }
 }
 
-/// The song's sections in proportion, coloured by energy; the one playing is lit.
+/// A grid sample is immutable between engine refreshes. Sampling it from a
+/// TimelineView doesn't invalidate the playlist, log, HUD or engine.
+struct SectionGrid: Equatable {
+    let anchor: ContinuousClock.Instant
+    let bar: Double
+    let period: Double
+
+    func age(at time: ContinuousClock.Instant) -> Double {
+        let elapsed = (time - anchor).components
+        return max(0, Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+    }
+
+    func position(at time: ContinuousClock.Instant) -> Double {
+        bar + min(5, age(at: time)) / period
+    }
+}
+
+extension DeckReadout {
+    mutating func updateGrid(_ sample: (bar: Double, period: Double)?) {
+        guard let sample, sample.bar.isFinite, sample.period.isFinite, sample.period > 0 else {
+            grid = nil
+            return
+        }
+        let now = ContinuousClock.now
+        // Preserve the same value across redundant refreshes. A new timestamp
+        // alone must not publish a new mix on every tick.
+        if let grid, grid.age(at: now) < 1, grid.period == sample.period,
+           abs(grid.position(at: now) - sample.bar) < 0.01 { return }
+        grid = SectionGrid(anchor: now, bar: sample.bar, period: sample.period)
+    }
+}
+
+/// An abstract section map. Height encodes the role of a phrase, never
+/// measured amplitude. One column per beat, a taller tick every four bars.
 struct SectionStrip: View {
     let sections: [SongSection]
     let current: Int?
+    var left: Int?
+    var label = ""
+    var grid: SectionGrid?
+    var target: Double?
+    var move = ""
+    var playing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Span {
+        var start: Double
+        var end: Double
+        var name: String
+        var color: Color
+        var height: Double
+        var build: Bool
+    }
+
+    private var spans: [Span] {
+        var bar = 0.0
+        return sections.compactMap { section in
+            let n = section.name.lowercased()
+            guard n != "trim", section.bars > 0 else { return nil }
+            let end = bar + Double(section.bars)
+            defer { bar = end }
+            let build = n.contains("build") || n.hasPrefix("pre") || n.contains("rise")
+            let peak = ["drop", "climax", "chorus", "hook"].contains(where: n.contains)
+            let quiet = ["intro", "outro", "break", "bridge"].contains(where: n.contains)
+            return Span(start: bar, end: end, name: section.name, color: Self.color(n),
+                        height: peak ? 1 : (quiet ? 0.42 : 0.72), build: build)
+        }
+    }
+
+    private var measuredBar: Double? {
+        guard let current, sections.indices.contains(current) else { return nil }
+        let start = sections.prefix(current).reduce(0) { $0 + ($1.name.lowercased() == "trim" ? 0 : $1.bars) }
+        let length = sections[current].bars
+        return Double(start + max(0, length - (left ?? length)))
+    }
+
     var body: some View {
-        GeometryReader { g in
-            let total = CGFloat(max(1, sections.reduce(0) { $0 + max(1, $1.bars) }))
-            let room = max(0, g.size.width - CGFloat(sections.count) * 2)
-            HStack(spacing: 2) {
-                ForEach(Array(sections.enumerated()), id: \.offset) { i, s in
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Self.color(s.name).opacity(i == current ? 1 : 0.4))
-                        .frame(width: max(2, room * CGFloat(max(1, s.bars)) / total))
-                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(i == current ? 0.9 : 0), lineWidth: 1))
+        let spans = spans
+        let fallback = measuredBar
+        let running = playing && grid != nil
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running || reduceMotion)) { _ in
+            let position = running ? grid?.position(at: .now) : fallback
+            let here = position.flatMap { bar in spans.first { $0.start <= bar && bar < $0.end } }
+            let name = here?.name ?? label
+            let countdown = here.map { Int(ceil($0.end - (position ?? 0))) } ?? left
+            VStack(spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(name.isEmpty ? "SECTIONS" : name.uppercased())
+                        .foregroundStyle(here?.color ?? .secondary)
+                    if let countdown {
+                        Text("\(countdown) BAR\(countdown == 1 ? "" : "S")").foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 2)
+                    if !move.isEmpty, let target, let position {
+                        let bars = Int(ceil(target - position))
+                        if bars >= 0 {
+                            Text(move).lineLimit(1).truncationMode(.tail)
+                            Text(bars > 0 ? "+\(bars)" : "NOW").foregroundStyle(relayLime)
+                                .accessibilityLabel(bars > 0 ? "\(bars) bars ahead" : "Now")
+                        }
+                    }
                 }
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                Canvas { context, size in
+                    guard let position else {
+                        let placeholder = Text("No section map").font(.caption).foregroundColor(.secondary)
+                        context.draw(placeholder, at: CGPoint(x: size.width / 2, y: size.height / 2))
+                        return
+                    }
+                    Self.draw(&context, size: size, spans: spans, bar: position, target: target)
+                }
+                .frame(height: 42)
+                .background(relayInk, in: RoundedRectangle(cornerRadius: 5))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
             }
         }
-        .frame(height: 9)
         .help(sections.map { "\($0.name) \($0.bars)" }.joined(separator: " · "))
+    }
+
+    private static func draw(_ context: inout GraphicsContext, size: CGSize, spans: [Span],
+                             bar: Double, target: Double?) {
+        let unit = size.width / 16
+        let head = 4 * unit
+        let center = size.height * 0.6
+        func x(_ b: Double) -> CGFloat { head + (b - bar) * unit }
+        func line(_ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ height: CGFloat, _ color: Color) {
+            context.fill(Path(CGRect(x: x, y: top, width: width, height: height)), with: .color(color))
+        }
+        for i in 0...16 {
+            let b = floor(bar) + Double(i - 4)
+            let strong = b.truncatingRemainder(dividingBy: 4) == 0
+            line(x(b), 0, 1, strong ? size.height : 4, .white.opacity(strong ? 0.15 : 0.24))
+        }
+        for span in spans where span.end > bar - 4 && span.start < bar + 12 {
+            let start = max(0, x(span.start))
+            let end = min(size.width, x(span.end))
+            line(start, 0, end - start, size.height, span.color.opacity(0.07))
+            if end - start > 42 {
+                let label = Text(span.name.uppercased()).font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundColor(span.color)
+                let resolved = context.resolve(label)
+                if resolved.measure(in: size).width < end - start - 8 {
+                    context.draw(resolved, at: CGPoint(x: start + 4, y: 6), anchor: .leading)
+                }
+            }
+            let from = max(span.start, floor(bar) - 4)
+            let to = min(span.end, ceil(bar) + 12)
+            var comb = Path()
+            for beat in stride(from: from, to: to, by: 0.25) {
+                let phase = (beat - span.start) / (span.end - span.start)
+                let level = span.build ? 0.4 + 0.6 * phase : span.height
+                let h = (beat == floor(beat) ? 13 : 9) * level
+                comb.addRect(CGRect(x: x(beat) + 0.5, y: center - h, width: max(1, unit / 4 - 1), height: h * 2))
+            }
+            context.fill(comb, with: .color(span.color))
+        }
+        line(0, 0, head, size.height, .black.opacity(0.46))
+        line(head - 0.75, 0, 1.5, size.height, .white)
+        if let target, x(target) < size.width, x(target) >= 0 {
+            let marker = x(target)
+            line(marker - 1, 0, 2, size.height, .white)
+            var flag = Path()
+            flag.move(to: CGPoint(x: marker - 5, y: 0))
+            flag.addLine(to: CGPoint(x: marker + 5, y: 0))
+            flag.addLine(to: CGPoint(x: marker, y: 7))
+            flag.closeSubpath()
+            context.fill(flag, with: .color(.white))
+        }
     }
     static func color(_ name: String) -> Color {
         let n = name.lowercased()
+        if ["build", "pre", "rise"].contains(where: n.contains) { return .orange }
         if ["drop", "chorus", "groove", "hook", "instrumental"].contains(where: n.contains) { return relayLime }
-        if ["build", "pre"].contains(where: n.contains) { return .orange }
-        if ["break", "bridge"].contains(where: n.contains) { return .purple }
-        if ["intro", "outro"].contains(where: n.contains) { return .teal }
+        if ["break", "bridge"].contains(where: n.contains) { return Color(red: 0.76, green: 0.59, blue: 1) }
+        if ["intro", "outro"].contains(where: n.contains) { return Color(red: 0.33, green: 0.83, blue: 0.86) }
         if n.contains("trim") { return .gray }
         return Color(red: 0.45, green: 0.6, blue: 1)
     }
@@ -252,8 +405,10 @@ struct LiveBoard: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                DeckCard(deck: mix.decks[0], index: 0)
-                DeckCard(deck: mix.decks[1], index: 1)
+                let planned = mix.technique.isEmpty ? mix.next.components(separatedBy: " · ").first ?? "" : mix.technique
+                let move = !mix.steps.isEmpty && mix.stepIndex >= mix.steps.count ? "" : planned
+                DeckCard(deck: mix.decks[0], index: 0, move: move)
+                DeckCard(deck: mix.decks[1], index: 1, move: move)
             }
             TechniquePanel(mix: mix)
         }

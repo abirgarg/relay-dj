@@ -24,6 +24,10 @@
 	<string>14.0</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Relay uses the djay window to read the music list and operate the decks for your timed set.</string>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSSupportsSuddenTermination</key>
+	<false/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

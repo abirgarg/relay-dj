@@ -65,6 +65,15 @@ func containingWindow(_ element: AXUIElement, pid: pid_t) -> AXUIElement? {
     return nil
 }
 
+/// Only a stable, nonzero native window number can prove a new AX object
+/// represents the very same window. A matching title is never sufficient.
+func mainWindowRebuilt(_ app: AXUIElement, pid: pid_t, number expected: Double?) -> AXUIElement? {
+    guard let expected, expected > 0, let w = currentWindow(app, pid),
+          let main = asElement(axValue(app, "AXMainWindow")), CFEqual(w, main),
+          number(w, "AXWindowNumber") == expected else { return nil }
+    return w
+}
+
 /// djay's main window, refusing sheets, dialogs and modal panels.
 func currentWindow(_ app: AXUIElement, _ pid: pid_t) -> AXUIElement? {
     var candidate = asElement(axValue(app, "AXFocusedWindow")) ?? asElement(axValue(app, "AXMainWindow"))

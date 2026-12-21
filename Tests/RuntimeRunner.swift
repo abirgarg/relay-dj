@@ -1,0 +1,108 @@
+// Production Swift types and the bundled JavaScriptCore planner.
+// Deliberately never connect a bridge, start an engine or send input.
+import Foundation
+import JavaScriptCore
+
+@main
+@MainActor
+enum RuntimeRunner {
+    static func main() throws {
+        try verifyParsers()
+        try verifyDecisions()
+        try verifyBridge()
+        print("Runtime checks passed · deck data, recovery, tempo, resources and evidence")
+    }
+
+    static func verifyParsers() throws {
+        for invalid in ["", "--:--", "1:", "1::2", "-0:61", "NaN:2", "1:inf", "1:-02", "0:60:01"] {
+            precondition(Parse.clock(invalid) == nil, invalid)
+        }
+        precondition(Parse.clock("−03:42")?.seconds == 222 && Parse.clock("-03:42")!.remaining)
+        precondition(Parse.clock("1:02:03")?.seconds == 3723 && !Parse.clock("1:02:03")!.remaining)
+        precondition(Parse.percent("−0,7%").map { abs($0 + 0.007) < 1e-8 } == true)
+        precondition(Parse.percent("NaN%") == nil && Parse.percent("45") == nil && Parse.percent("--%") == nil)
+        precondition(Parse.bpm("122,5 BPM") == 122.5 && Parse.bpm("-- BPM") == nil)
+        precondition(Parse.beats("1/16 Beat") == 0.0625 && Parse.beats("64 Beats") == 64)
+        precondition(Parse.beats("1/0 Beat") == nil && Parse.beats("1//2 Beat") == nil)
+        for (value,want) in ["D flat":"Db", "f sharp minor":"F#m", "E♭ major":"Eb", "A minor":"Am",
+                             "Bb major":"Bb", "A maj":"A", "c♯m":"C#m", "11a":"11A", "--":"", "active":""] {
+            precondition(Parse.key(value) == want, "key \(value)")
+        }
+        for bad: [String:Any] in [
+            ["beat": Double.infinity, "deck": "in", "do": "play"],
+            ["beat": 0, "deck": "unknown", "do":"pause"],
+            ["beat": 0, "deck":"out", "do":"loop.half", "arg":Double.nan],
+            ["beat": 0, "deck":"mix", "do":"lane.ramp", "arg":["to": Double.infinity]],
+            ["beat": 0, "deck":"mix", "do":".", "arg":0],
+            ["beat": 0, "deck":"mix", "do":"xf.slam", "lead": Double.infinity]
+        ] { precondition(MoveStep(bad) == nil) }
+    }
+
+    static func verifyDecisions() throws {
+        for out in 0...1 {
+            for position in 0...100 {
+                let p = Double(position) / 100
+                func keep(_ playing: [Bool?] = [true,true], _ time: [Double?] = [48,35],
+                          _ volume: [Double?] = [0.8,0.75], _ started: Bool = true, _ paused: Bool = false) -> Int? {
+                    HandoffRecovery.destination(out: out, playing: playing, remaining: time, volume: volume, fader: p,
+                                                startedIncoming: started, pauseConfirmed: paused)
+                }
+                precondition(keep() == (position == 50 ? out : position > 50 ? 1 : 0))
+                for states: [Bool?] in [[nil,true],[true,nil],[false,true],[true,false],[false,false]] {
+                    precondition(keep(states) == nil)
+                }
+                precondition(keep([true,true], [1,2]) == nil)
+                precondition(keep([true,true], [12,34], [0,0]) == nil)
+                precondition(keep([true,true], [12,34], [1,1], false) == nil)
+                precondition(keep([true,true], [12,34], [1,1], true, true) == nil)
+                if position == 100 { precondition(keep([true,true],[47,1]) == nil) }
+                if position == 0 { precondition(keep([true,true],[1,47]) == nil) }
+            }
+        }
+        for current in stride(from: 60.0, through: 220, by: 1.0) {
+            for change in -61...61 {
+                let next = current * (1 + Double(change) * 0.001)
+                var a = DeckReading(), b = DeckReading()
+                a.bpm = current; a.tempo = current; a.pitch = 0
+                b.bpm = next; b.tempo = current; b.pitch = 0
+                let inside = (-59...60).contains(change)
+                precondition(FlowPolicy.inLane(current,next) == inside && TempoState.inLane(current,next) == inside)
+                let meet = try? TempoState.meeting(a,b)
+                precondition((meet != nil) == inside)
+                if let (x,y) = meet {
+                    precondition(abs(x) <= 0.06001 && abs(y) <= 0.06001)
+                    precondition(abs(current * (1+x) - next * (1+y)) < max(0.2, 0.0015 * current))
+                }
+            }
+        }
+    }
+
+    static func verifyBridge() throws {
+        let engine = Engine()
+        let js = try engine.loadPlanner()
+        engine.js = js
+        precondition(engine.link == nil && engine.djay == nil)
+        let names = js.evaluateScript("Object.keys(globalThis.RelayTechniques)")?.toArray() as? [String] ?? []
+        for module in ["tempo", "structure", "eq", "crossfader", "evidence"] {
+            precondition(names.contains(module), "Missing \(module) from \(names)")
+        }
+        let raw = try engine.call("moveSteps", ["blend", ["eq":true,"sync":true,"step":true]]).toDictionary()
+        let steps = try engine.decodeMoveSteps(raw?["steps"])
+        precondition(steps.contains { $0.action == "play" } && steps.contains { $0.action == "pause" })
+        var e = CheckEvidence(kind:"startup", style:"mainstage")
+        e.completed = true; e.finalPaused = true
+        e.extra = ["lanes":["failed":0],"background":true,"hiddenWindow":true,
+                   "openingSectionCounts":[2,5],"bothDecksReadySeconds":19.0,"timeToMusicSeconds":9.0]
+        e.loads = (1...2).map { LoadSample(deck:$0, titleMatched:true, autoPlayed:false, paused:true, atStart:true,
+                                         capturedSeconds:Double($0*6)) }
+        e.clocks = [ClockSample(live:1, before:[121,-1], after:[120,-1], playing:[true,false], moving:[true,false], capturedSeconds:11),
+                    ClockSample(live:0, before:[110,126], after:[110,126], playing:[false,false], moving:[false,false], capturedSeconds:21)]
+        precondition(JSONSerialization.isValidJSONObject(e.json))
+        precondition(e.verdict(js) == "PASS", String(describing: js.exception))
+        e.extra["timeToMusicSeconds"] = 23.1
+        precondition(e.verdict(js) == "INCONCLUSIVE")
+        e.failure = "released"
+        precondition(e.verdict(js) == "FAILED")
+        precondition(engine.link == nil && engine.djay == nil)
+    }
+}

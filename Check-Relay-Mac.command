@@ -2,19 +2,59 @@
 # Live check for Relay and djay. Options are passed to Relay:
 #   --autostart                  start without a click (keep djay in front, hands off)
 #   --extras                     feature check: sync, EQ, filter, loops, echo, jump, roll, brake
-#   --set "Playlist" --minutes N --style auto|hypnotic|techno|latin|festival|edit|native|cut
+#   --set "Playlist" --minutes N --style mainstage|auto|hypnotic|techno|latin|festival|edit|native|cut
 #   --set-current                use the playlist selected in djay
 #   --style fred|boris|charlotte|hugel also selects the corresponding inspired style
 #   --background                 keep working while Relay mixes; djay is never brought forward
+#   --hide-window                hide the Relay check window during an automatic background run
+#   --pause-at-end               park the last song after a timed test
+#   --start-test                 verify startup and return both decks to pause (use with --set-current)
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
 if [ "$(uname -s)" != Darwin ]; then echo "A local Mac is required for the live check."; exit 2; fi
+minutes=0
+prev=""
+automatic=0; background=0; hidden=0; startup=0; park=0; source=0; extras=0
+for arg in "$@"; do
+    if [ -n "$prev" ]; then
+        case "$prev" in
+            --minutes)
+                if [[ ! "$arg" =~ ^[1-9][0-9]{0,2}$ ]] || [ "$arg" -gt 120 ]; then echo "Choose a duration from 1 to 120 minutes." >&2; exit 2; fi
+                minutes="$arg" ;;
+            --style)
+                case "$arg" in mainstage|auto|hypnotic|techno|latin|festival|edit|native|cut|charlotte|fred|boris|hugel) ;;
+                    *) echo "Unknown mixing style." >&2; exit 2 ;; esac ;;
+            --set)
+                if [[ -z "$arg" || "$arg" == --* ]]; then echo "Provide a playlist name or use --set-current." >&2; exit 2; fi ;;
+        esac
+        prev=""
+        continue
+    fi
+    case "$arg" in
+        --set) prev="$arg"; source=$((source+1)) ;;
+        --set-current) source=$((source+1)) ;;
+        --minutes|--style) prev="$arg" ;;
+        --autostart) automatic=1 ;;
+        --background) background=1 ;;
+        --hide-window) hidden=1 ;;
+        --start-test) startup=1 ;;
+        --pause-at-end) park=1 ;;
+        --extras) extras=1 ;;
+        --no-drops|--favorites) ;;
+        *) echo "Unrecognised check option. No session started." >&2; exit 2 ;;
+    esac
+done
+if [[ -n "$prev" ]] || (( source + extras > 1 || ((startup || park) && source != 1) || (hidden && (!automatic || !background)) )); then
+    echo "Use one check mode. A hidden check needs --autostart --background. A startup test needs a playlist." >&2
+    exit 2
+fi
 if pgrep -x RelayMac >/dev/null 2>&1; then echo "Quit the running Relay app with Command-Q first. Leave djay open."; exit 2; fi
 bash Build-Relay-Mac.command --build-only
-app="$PWD/Relay Decks 0.4.3.app"
+output="$(cd "${RELAY_BUILD_DIR:-$PWD}" && pwd -P)"
+app="$output/Relay Decks 0.4.3.app"
 token="$(uuidgen | tr '[:lower:]' '[:upper:]')"
-folder="$PWD/Checks/$token"
+folder="$output/Checks/$token"
 mkdir -p "$folder"
 report="$folder/report.json"
 probe="$folder/.trust"
@@ -27,11 +67,12 @@ blocked() {
     exit 2
 }
 quiet=""
-if [[ " $* " == *" --background "* ]]; then quiet="-g"; fi
+if (( background )); then quiet="-g"; fi
 # Deck access belongs either to Relay itself (granted in System Settings) or,
 # when Relay is launched from this terminal, to the terminal app.
 open $quiet -W -n "$app" --args --trust-probe "$probe" 2>/dev/null || true
 own="$(cat "$probe" 2>/dev/null || echo 0)"
+rm -f "$probe"
 "$app/Contents/MacOS/RelayMac" --trust-probe "$probe" 2>/dev/null || true
 inherited="$(cat "$probe" 2>/dev/null || echo 0)"
 rm -f "$probe"
@@ -44,23 +85,20 @@ elif [ "$inherited" = 1 ]; then
     "$app/Contents/MacOS/RelayMac" --verify-session "$token" "$@" >/dev/null 2>&1 &
     direct=$!
 else
+    if (( automatic )); then
+        blocked "No verified Accessibility access to djay from this launch session." "$@"
+    fi
     echo "Relay needs deck access: System Settings → Privacy & Security → Accessibility → Relay Decks 0.4.3."
     open -n "$app" --args --verify-session "$token" "$@" || blocked "Launch Services could not open Relay." "$@"
 fi
-if [[ " $* " == *" --background "* ]]; then
+if (( background )); then
     echo "Relay is mixing in the background. Keep working; leave djay's crossfader and decks to Relay."
-elif [[ " $* " == *" --autostart "* ]]; then
+elif (( automatic )); then
     echo "The check starts automatically. Keep djay in front and leave the keyboard and mouse alone."
 else
     echo "Choose Run live check in Relay when ready."
 fi
 echo "Results will be saved to $report"
-minutes=0
-prev=""
-for a in "$@"; do
-    if [ "$prev" = "--minutes" ]; then minutes="$a"; fi
-    prev="$a"
-done
 limit=$(( minutes * 60 + 420 ))
 [ "$limit" -lt 900 ] && limit=900
 for ((i=0; i<limit; i++)); do
@@ -72,7 +110,7 @@ for ((i=0; i<limit; i++)); do
         expected="$(cat "$app/Contents/Resources/RelaySourceHash")"
         actual="$(plutil -extract buildHash raw -o - "$report" 2>/dev/null || echo none)"
         if [[ "$expected" != "$actual" ]]; then echo "Report belongs to a different build."; exit 2; fi
-        if [[ " $* " == *" --autostart "* ]]; then
+        if (( automatic )); then
             if [ -n "$direct" ]; then kill "$direct" 2>/dev/null || true; else pkill -f "RelayMac --verify-session $token" 2>/dev/null || true; fi
         fi
         case "$verdict" in

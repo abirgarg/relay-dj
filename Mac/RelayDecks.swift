@@ -13,8 +13,8 @@ enum RelayEntry {
         }
         if let i = CommandLine.arguments.firstIndex(of: "--record-runner-block") {
             let reason = CommandLine.arguments.indices.contains(i + 1) ? CommandLine.arguments[i + 1] : "Runner blocked."
-            let kind = setSource != nil ? "set" : CommandLine.arguments.contains("--extras") ? "extras" : "handoff"
-            do { try CheckEvidence.recordBlock(reason, kind: kind, style: kind == "set" ? requestedStyle : nil) } catch {
+            let kind = setSource != nil ? (CommandLine.arguments.contains("--start-test") ? "startup" : "set") : CommandLine.arguments.contains("--extras") ? "extras" : "handoff"
+            do { try CheckEvidence.recordBlock(reason, kind: kind, style: setSource != nil ? requestedStyle : nil) } catch {
                 FileHandle.standardError.write(Data(("Cannot record launch diagnostics. " + error.localizedDescription + "\n").utf8))
                 exit(2)
             }
@@ -25,7 +25,14 @@ enum RelayEntry {
 }
 
 @MainActor
+private final class RelayLifecycle: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+@MainActor
 struct RelayDecksApp: App {
+    @NSApplicationDelegateAdaptor(RelayLifecycle.self) private var lifecycle
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var engine = Engine()
     var body: some Scene {
         Window("Relay", id: "relay") {
@@ -35,10 +42,22 @@ struct RelayDecksApp: App {
             .preferredColorScheme(.dark).tint(relayLime)
             .frame(minWidth: 980, minHeight: 680)
             .background(relayInk)
-            .onDisappear { engine.stop() }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 780)
+        MenuBarExtra("Relay", systemImage: "waveform") {
+            Text(engine.busy ? engine.status : "Relay Decks")
+            Button("Show Relay") {
+                openWindow(id: "relay")
+                NSApp.activate()
+            }
+            Button("Release control") { engine.stop() }.disabled(!engine.busy)
+            Divider()
+            Button("Quit Relay") {
+                engine.stop()
+                NSApp.terminate(nil)
+            }
+        }
     }
 }
 
@@ -47,12 +66,13 @@ private struct StyleChoice: Identifiable {
     var inspiration: String? = nil
 }
 private let styles = [
+    StyleChoice(id: "mainstage", name: "Mainstage techno", detail: "Layer grooves over long phrases, build tension and switch drops on the downbeat."),
     StyleChoice(id: "auto", name: "Auto", detail: "Chooses a move per pair from tempo, key and energy. Never three alike in a row."),
     StyleChoice(id: "edit", name: "Live edits", detail: "Tease a hook twice, leave space between rolls, then let the full phrase play.", inspiration: "Fred again.."),
     StyleChoice(id: "hypnotic", name: "Hypnotic", detail: "Weave a motif through the highs, trade mids and let the bass change on the downbeat.", inspiration: "Boris Brejcha"),
     StyleChoice(id: "techno", name: "Driving techno", detail: "Layer percussion for up to 32 bars. Trade the kick, ride the old hats or build to a tight roll.", inspiration: "Charlotte de Witte"),
     StyleChoice(id: "latin", name: "Latin groove", detail: "Eight bars of percussion, a quick offbeat answer and a clean bass swap.", inspiration: "HUGEL"),
-    StyleChoice(id: "festival", name: "Festival", detail: "Shorten a loop from four beats to half a beat and swap drops.", inspiration: "Martin Garrix"),
+    StyleChoice(id: "festival", name: "Festival", detail: "Build toward the next drop with a phrase loop, echo and a bass swap.", inspiration: "Martin Garrix"),
     StyleChoice(id: "native", name: "djay transition", detail: "djay's own automatic crossfade, finished by Relay if it runs long."),
     StyleChoice(id: "cut", name: "Cut", detail: "Clean cuts on the phrase line.")
 ]
@@ -64,9 +84,9 @@ private func argument(_ name: String) -> String? {
 }
 private var setSource: String? { CommandLine.arguments.contains("--set-current") ? "" : argument("--set") }
 private var requestedStyle: String {
-    let requested = (argument("--style") ?? "auto").lowercased()
+    let requested = (argument("--style") ?? "mainstage").lowercased()
     let aliases = ["charlotte": "techno", "hugel": "latin", "boris": "hypnotic", "fred": "edit"]
-    return aliases[requested] ?? styles.first(where: { $0.id == requested })?.id ?? "auto"
+    return aliases[requested] ?? styles.first(where: { $0.id == requested })?.id ?? "mainstage"
 }
 
 @MainActor
@@ -74,7 +94,7 @@ struct Home: View {
     @ObservedObject var engine: Engine
     @State private var minutes = 15
     @State private var shape = "arc"
-    @State private var style = "auto"
+    @State private var style = "mainstage"
     @State private var eq = true
     @State private var loops = true
     @State private var fx = true
@@ -89,7 +109,7 @@ struct Home: View {
     @State private var showLog = false
 
     private var options: Engine.Options {
-        Engine.Options(minutes: minutes, shape: shape, style: style, eq: eq, loops: loops, fx: fx, sync: sync, favorites: favorites, drops: drops, background: background)
+        Engine.Options(minutes: minutes, shape: shape, style: style, eq: eq, loops: loops, fx: fx, sync: sync, favorites: favorites, drops: drops, userInitiatedSet: true, background: background)
     }
 
     var body: some View {
@@ -100,7 +120,7 @@ struct Home: View {
             VStack(alignment: .leading, spacing: 16) {
                 header
                 if !trusted { permissionBanner }
-                LiveBoard(mix: engine.mix)
+                LiveBoard(mix: engine.displayMix)
                 Picker("", selection: $tab) {
                     Text("Playlists").tag(0)
                     Text("Set plan").tag(1)
@@ -124,7 +144,9 @@ struct Home: View {
             Button("Start with “\(confirm ?? "")”") { if let name = confirm { engine.start(.set(name), options) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(background ? "Relay mixes in djay while you work. Use Release to take over." : "Relay brings djay to the front. Switching apps releases control and leaves the current song playing.")
+            Text("If one deck is playing, leave the crossfader fully on that side to keep the song. " +
+                 (background ? "Close this window any time. Release control from the waveform menu in the menu bar." :
+                  "Relay brings djay forward. Switching apps releases control."))
         }
     }
 
@@ -240,7 +262,7 @@ struct Home: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Get djay ready").font(.title3.bold())
                     Text("1  Open djay in Two Decks with Apple Music → Playlists showing.")
-                    Text("2  Pause both decks and keep the volume comfortable.")
+                    Text("2  Pause both decks or leave one playing with the crossfader fully on its side.")
                     Text("3  Click Read djay, then choose a playlist to start the set.")
                 }.foregroundStyle(.secondary)
             } else {
@@ -269,7 +291,7 @@ struct Home: View {
             if engine.plan.isEmpty { Text("Start a set to see the planned order, keys, tempos and energy curve.").foregroundStyle(.secondary) }
             else {
                 Text(engine.planSummary).font(.callout).foregroundStyle(.secondary)
-                PlanList(plan: engine.plan, now: engine.mix.nowIndex)
+                PlanList(plan: engine.plan, now: engine.displayMix.nowIndex)
             }
         }
     }
@@ -295,7 +317,7 @@ struct Home: View {
 @MainActor
 struct CheckView: View {
     @ObservedObject var engine: Engine
-    @State private var ran = false
+    private var ran: Bool { engine.checkStarted }
     @State private var extras = CommandLine.arguments.contains("--extras")
     @State private var trusted = AXIsProcessTrusted()
     var body: some View {
@@ -310,9 +332,11 @@ struct CheckView: View {
                 Text(extras ? "Plays one song on deck 1 and tests Sync, bass kill, filter, a 4 → 2 → 1 loop build, echo, beat jump, roll, a bass-swap blend and a brake stop, reading each control back."
                             : "Loads three songs from the playlist selected in djay, plays deck 1, blends to deck 2 with Relay's bass-swap fade, reloads deck 1, returns with djay's own transition, then pauses both decks. Every step is measured.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text("Keep djay in front and the volume comfortable. Switching apps stops the check.").font(.callout.bold())
+                Text(CommandLine.arguments.contains("--background")
+                     ? "Pause both decks before the check. Keep the volume comfortable and release control from the menu bar."
+                     : "Keep djay in front and the volume comfortable. Switching apps stops the check.").font(.callout.bold())
             }
-            LiveBoard(mix: engine.mix)
+            LiveBoard(mix: engine.displayMix)
             Text(ran ? engine.status : "Ready.").font(.headline).textSelection(.enabled)
             HStack {
                 if !trusted && !AXIsProcessTrusted() {
@@ -340,26 +364,36 @@ struct CheckView: View {
         .task { await autostart() }
     }
     private func begin() {
-        ran = true
+        guard !ran, !engine.busy, !Task.isCancelled else { return }
+        engine.checkStarted = true
+        if CommandLine.arguments.contains("--hide-window") {
+            // Only this app’s window, never djay or the active workspace.
+            let windows = NSApp.windows.filter { $0.isVisible && !($0 is NSPanel) }
+            for window in windows { window.orderOut(nil) }
+            engine.checkWindowHidden = !windows.isEmpty && windows.allSatisfy { !$0.isVisible }
+        }
         // A timed set can also be started from the terminal runner for testing.
         if let playlist = setSource {
-            var o = Engine.Options(minutes: Int(argument("--minutes") ?? "") ?? 5, shape: argument("--shape") ?? "arc", style: requestedStyle)
+            var o = Engine.Options(minutes: max(1, min(120, Int(argument("--minutes") ?? "") ?? 5)), shape: argument("--shape") ?? "arc", style: requestedStyle)
+            o.startupTest = CommandLine.arguments.contains("--start-test")
+            o.pauseAtEnd = o.startupTest || CommandLine.arguments.contains("--pause-at-end")
             o.drops = !CommandLine.arguments.contains("--no-drops")
             o.favorites = CommandLine.arguments.contains("--favorites")
             o.background = CommandLine.arguments.contains("--background")
             engine.start(.set(playlist), o)
             return
         }
-        engine.start(extras ? .extras : .check, Engine.Options(minutes: 4, shape: "flow", style: "auto"))
+        engine.start(extras ? .extras : .check, Engine.Options(minutes: 4, shape: "flow", style: "auto",
+                                                            background: CommandLine.arguments.contains("--background")))
     }
     private func autostart() async {
         guard CommandLine.arguments.contains("--autostart"), !ran else { return }
         if !AXIsProcessTrusted() {
             DjayApp.requestAccess()
-            for _ in 0..<600 { if AXIsProcessTrusted() { break }; try? await Task.sleep(for: .seconds(1)) }
+            for _ in 0..<600 { if AXIsProcessTrusted() || Task.isCancelled { break }; try? await Task.sleep(for: .seconds(1)) }
         }
         trusted = AXIsProcessTrusted()
-        guard trusted, !ran else { return }
+        guard trusted, !ran, !Task.isCancelled else { return }
         // Wait for Relay's own launch activation to finish before handing djay
         // the focus. A background session never takes the focus at all.
         if !CommandLine.arguments.contains("--background") {

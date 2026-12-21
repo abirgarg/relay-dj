@@ -16,14 +16,16 @@ extension Engine {
         var tempo = ""
         var harmony = ""
         var exit = ""
+        var designedDrop = false
         var keyOffset = 0          // bars into the entry section where the incoming is at the key moment
     }
 
-    func movingCaps() -> [String: Bool] {
+    func movingCaps(from out: Int) -> [String: Bool] {
         var available = caps
+        for (name, enabled) in knobCapabilities(out) { available[name] = enabled }
         // Avoid undoing a user's existing kill, loop, filter or FX setting
         // when the move restores the controls it touched.
-        if !options.eq || decks.contains(where: { $0.eq.contains(where: { ($0 ?? 0) <= 0.01 }) }) { available["eq"] = false }
+        if !options.eq || caps["eqSweep"] == false || decks.contains(where: { $0.eq.contains(where: { ($0 ?? 0) <= 0.01 }) }) { available["eq"] = false }
         if decks.contains(where: { abs(($0.filter ?? 0) - 0.5) > 0.01 }) { available["filter"] = false }
         if decks.contains(where: { $0.loopBeats == nil || $0.loopOn }) { available["loops"] = false }
         if !options.loops { available["loops"] = false; available["rolls"] = false }
@@ -51,16 +53,26 @@ extension Engine {
         outSide["barsLeft"] = pos.barsLeft
         let ctx: [String: Any] = ["out": outSide, "in": side(1 - out, b, index),
                                   "window": ["min": window.min, "target": window.target, "max": window.max],
-                                  "caps": movingCaps(), "style": options.style, "recent": recentMoves, "index": index]
+                                  "caps": movingCaps(from: out), "style": options.style, "recent": recentMoves, "index": index]
         guard let m = try call("planHandoff", [ctx]).toDictionary(), let id = m["id"] as? String else { return nil }
-        let steps = (m["steps"] as? [[String: Any]] ?? []).compactMap(MoveStep.init)
-        guard !steps.isEmpty else { return nil }
+        let steps = try decodeMoveSteps(m["steps"])
         func int(_ k: String) -> Int? { (m[k] as? Int) ?? (m[k] as? Double).map { Int($0) } }
         return HandoffPlan(id: id, name: m["name"] as? String ?? id, steps: steps, target: int("boundary"), entry: int("entry"),
                            entryName: m["entryName"] as? String ?? "", lead: int("lead") ?? 0, tail: int("tail") ?? 1,
                            tempo: m["tempo"] as? String ?? "", harmony: m["harmony"] as? String ?? "",
                            exit: [m["exitFrom"] as? String ?? "", m["exitTo"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: " → "),
+                           designedDrop: m["designedDrop"] as? Bool == true,
                            keyOffset: int("keyOffset") ?? int("lead") ?? 0)
+    }
+
+    func decodeMoveSteps(_ raw: Any?) throws -> [MoveStep] {
+        guard let items = raw as? [[String: Any]], !items.isEmpty, items.count <= 256 else {
+            throw BridgeIssue("The planner didn't provide a bounded transition.")
+        }
+        return try items.map {
+            guard let step = MoveStep($0) else { throw BridgeIssue("Invalid transition step. Nothing started.") }
+            return step
+        }
     }
 
     /// A fixed move (the live check) or the fallback when a song's structure
@@ -70,34 +82,33 @@ extension Engine {
         let a = decks[out], b = decks[1 - out]
         let raw: [String: Any]
         if let id {
-            raw = try call("moveSteps", [id, ["sync": caps["sync"] == true && options.sync, "eq": caps["eq"] == true && options.eq,
-                                              "fx": caps["fx"] == true, "rolls": caps["rolls"] == true]]).toDictionary() as? [String: Any] ?? [:]
+            raw = try call("moveSteps", [id, movingCaps(from: out)]).toDictionary() as? [String: Any] ?? [:]
         } else {
             let ctx: [String: Any] = ["bpm": a.tempo ?? a.bpm ?? outgoing.bpm, "nextBpm": b.tempo ?? b.bpm ?? incoming.bpm,
                                       "key": a.key.isEmpty ? outgoing.key : a.key, "nextKey": b.key.isEmpty ? incoming.key : b.key,
                                       "energy": plan.indices.contains(index - 1) ? plan[index - 1].energy : 0.5,
                                       "nextEnergy": plan.indices.contains(index) ? plan[index].energy : 0.5,
-                                      "index": index, "caps": movingCaps(), "style": options.style, "room": a.remaining ?? 120, "recent": recentMoves]
+                                      "index": index, "caps": movingCaps(from: out), "style": options.style, "room": a.remaining ?? 120, "recent": recentMoves]
             raw = try call("chooseMove", [ctx]).toDictionary() as? [String: Any] ?? [:]
         }
-        let move = id ?? (raw["id"] as? String ?? "cut")
-        let steps = (raw["steps"] as? [[String: Any]] ?? []).compactMap(MoveStep.init)
-        guard !steps.isEmpty else { throw BridgeIssue("No transition planned.") }
+        let move = (raw["id"] as? String) ?? id ?? "emergency"
+        let steps = try decodeMoveSteps(raw["steps"])
         let names = ["native": "djay transition", "blend": "Bass-swap blend", "longBlend": "Hypnotic bass-swap blend"]
         let pos = position(out)
         var target = pos?.index
         if let c = target, let left = pos?.barsLeft, left < 2, c + 1 < maps[out].count { target = c + 1 }
         // Cuts land on the incoming song's drop; blends start on its first downbeat.
         var entry = maps[1 - out].firstIndex { $0.name.lowercased() != "trim" && $0.bars > 0 }
-        if options.drops, ["skipBeat", "loopBuild", "rollCut", "echoOut", "brakeDrop", "cut", "switchUp"].contains(move), !maps[1 - out].isEmpty,
+        if options.drops, raw["designedDrop"] as? Bool == true, !maps[1 - out].isEmpty,
            let shape = try? call("songShape", [maps[1 - out].map { ["name": $0.name, "bars": $0.bars] }]).toDictionary() {
             let index = { (k: String) -> Int? in ((shape[k] as? [String: Any])?["index"] as? Int) ?? ((shape[k] as? [String: Any])?["index"] as? Double).map { Int($0) } }
             entry = index("drop") ?? entry
         }
         let tail = (raw["tail"] as? Int) ?? (raw["tail"] as? Double).map { Int($0) } ?? 9
         return HandoffPlan(id: move, name: raw["name"] as? String ?? names[move] ?? move, steps: steps, target: target,
-                           entry: entry, entryName: entry.map { maps[1 - out][$0].name } ?? "", lead: 0, tail: tail,
-                           tempo: raw["tempo"] as? String ?? "", harmony: raw["harmony"] as? String ?? "", exit: "")
+                           entry: entry, entryName: entry.map { maps[1 - out][$0].name } ?? "", lead: raw["lead"] as? Int ?? 0, tail: tail,
+                           tempo: raw["tempo"] as? String ?? "", harmony: raw["harmony"] as? String ?? "", exit: "",
+                           designedDrop: raw["designedDrop"] as? Bool == true, keyOffset: raw["keyOffset"] as? Int ?? raw["lead"] as? Int ?? 0)
     }
 
     /// Bars from now to the plan's key moment.
@@ -123,19 +134,19 @@ extension Engine {
     func runMove(_ p: HandoffPlan, from out: Int, spb: Double) async throws -> MoveTiming {
         guard let djay, let link else { throw CancellationError() }
         let into = 1 - out
-        let runner = MoveRunner(ops: self, from: out, beat: spb)
+        var beatSeconds = spb
         let bar = spb * 4
         func count(_ deck: Int) -> Int? {
-            djay.value(djay.deckName("Current Section", deck)).flatMap { Int($0.replacingOccurrences(of: "−", with: "-")) }.map(abs)
+            djay.value(djay.deckName("Current Section", deck)).flatMap { Int($0.replacingOccurrences(of: "−", with: "-")) }.flatMap { (-10000...10000).contains($0) ? abs($0) : nil }
         }
         // Loop lengths are set ahead so engaging a loop is a single press on the beat.
         for step in p.steps where step.action == "loopSet" {
             try await loopSize(step.deck == "out" ? out : into, step.number ?? 4)
         }
         let endBar = p.target.flatMap { startBar(out, $0 + 1) }
-        let byGrid = grids[out] != nil && endBar != nil
+        let byGrid = flowState.emergencyKey == nil && grids[out] != nil && endBar != nil
         let corrections0 = grids[out]?.corrections ?? 0, moved0 = grids[out]?.moved ?? 0
-        var key: ContinuousClock.Instant? = byGrid ? grids[out]!.time(ofBar: endBar!) : nil
+        var key: ContinuousClock.Instant? = flowState.emergencyKey ?? (byGrid ? grids[out]!.time(ofBar: endBar!) : nil)
         // Fallback: djay's countdown, averaged over the bar lines it shows.
         var index = locate(out, djay.read(out))
         var lastOut = count(out)
@@ -150,18 +161,25 @@ extension Engine {
             if estimates.count > 3 { estimates.removeFirst() }
             key = origin.advanced(by: .seconds(estimates.reduce(0, +) / Double(estimates.count)))
         }
-        var pendingStart: (deck: Int, at: ContinuousClock.Instant)?
+        var pendingStart: (deck: Int, at: ContinuousClock.Instant, downbeat: ContinuousClock.Instant)?
         var lastRefresh = ContinuousClock.now
         var lastPoll = ContinuousClock.now
+        var lastGridSample = ContinuousClock.now.advanced(by: .seconds(-1))
         func poll() {
             let now = ContinuousClock.now
             let fresh = seconds(since: lastPoll) < 0.03
             lastPoll = now
             let before = key.map { now < $0.advanced(by: .seconds(-0.25)) } ?? true
+            if seconds(since: lastGridSample) < 0.012 { return }
+            lastGridSample = now
+            if movesState.incomingStartSeconds != nil { sampleGrid(into) }
             if byGrid {
                 sampleGrid(out)
-                if before, let g = grids[out] { key = g.time(ofBar: endBar!) }
-            } else if let v = count(out) {
+                if let g = grids[out] {
+                    beatSeconds = g.period / 4
+                    if before { key = g.time(ofBar: endBar!) }
+                }
+            } else if flowState.emergencyKey == nil, let v = count(out) {
                 if let l = lastOut, v != l {
                     if fresh && before { anchor(v, previous: l, at: now) } else if v > l, index != nil { index! += 1 }
                 }
@@ -171,7 +189,11 @@ extension Engine {
         func confirmStart(wait: Bool) async throws {
             guard let ps = pendingStart else { return }
             repeat {
-                if playing(ps.deck) {
+                if djay.toggleState("Play / Pause", ps.deck) == true {
+                    movesState.incomingStartSeconds = seconds(since: started)
+                    if let entry = p.entry {
+                        anchorIncomingGrid(into, entry: entry, at: ps.downbeat, period: 4 * beatSeconds)
+                    }
                     pendingStart = nil
                     setDeckState(ps.deck, "Playing")
                     note("Deck \(ps.deck + 1) playing")
@@ -189,9 +211,10 @@ extension Engine {
         }
         let ordered = p.steps.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }
         var slamMs: Int?
+        defer { releaseUI() }
         for (n, item) in ordered.enumerated() {
             let (offset, step) = item
-            func due(_ s: MoveStep) -> ContinuousClock.Instant { key!.advanced(by: .seconds(s.beat * spb - s.lead(spb))) }
+            func due(_ s: MoveStep) -> ContinuousClock.Instant { key!.advanced(by: .seconds(s.beat * beatSeconds - s.lead(beatSeconds))) }
             while ContinuousClock.now < due(step) {
                 let wait = -seconds(since: due(step))
                 if wait > 1.2 { if holdUI { releaseUI() } } else { holdUI = true }
@@ -202,40 +225,101 @@ extension Engine {
                 if wait > 1.5, seconds(since: lastRefresh) > 0.5 { refresh(); lastRefresh = .now; poll() }
             }
             let late = seconds(since: due(step))
-            if late > (step.action == "roll" ? 0.75 : 0.5) * spb, ["roll", "loopHalf"].contains(step.action) { note("Skipped a late \(step.label.lowercased())"); continue }
+            movesState.maxLateMs = max(movesState.maxLateMs, max(0, late) * 1000)
+            if late > 0.5 * beatSeconds {
+                if ["roll", "loopHalf", "loop.roll", "pad.stab", "pad.juggle", "eq.stab", "jog.check"].contains(step.action) {
+                    note("Skipped a late \(step.label.lowercased())")
+                    movesState.skipped += 1
+                    continue
+                }
+                if ["play", "xf.slam", "slam"].contains(step.action) {
+                    throw BridgeIssue("The entry beat passed during a redraw. Relay held the live deck.")
+                }
+            }
             let holdLimit = n + 1 < ordered.count ? max(0, -seconds(since: due(ordered[n + 1].element)) - 0.05) : nil
             if step.action == "play" {
-                // Press on time and move on: the slam on the 1 must not wait for
-                // djay to report the start. It is confirmed right after.
+                // One guarded press. No fader motion can precede its readback.
                 let deck = step.deck == "out" ? out : into
                 stepStarted(offset, step.label)
-                if !playing(deck) {
-                    setDeckState(deck, "Starting")
-                    try djay.press(djay.deckName("Play / Pause", deck))
-                    pendingStart = (deck, .now)
+                guard deck == into, !movesState.startedIncoming,
+                      djay.toggleState("Play / Pause", deck) == false,
+                      djay.toggleState("Play / Pause", out) == true,
+                      (faderToward(out) ?? 0) >= 0.995,
+                      ownsPair() else {
+                    flowState.hasControl = false
+                    throw BridgeIssue("Deck or transport changed before the start. Control released.")
                 }
+                setDeckState(deck, "Starting")
+                let at = ContinuousClock.now
+                lastPress[deck] = at
+                try djay.press(djay.deckName("Play / Pause", deck))
+                movesState.startedIncoming = true
+                pendingStart = (deck, at, key!.advanced(by: .seconds(step.beat * beatSeconds)))
                 continue
             }
-            if step.action == "fade" || (step.action == "xfade" && step.beat < 0 && p.lead > 0) {
+            if step.action == "fade" || step.action == "xfade" || step.action == "slam" || step.namespace == "xf" ||
+               (step.namespace == "lane" && ["xf", "crossfader"].contains(step.strings["lane"] ?? "")) {
                 try await confirmStart(wait: true)
                 guard playing(into) else { throw BridgeIssue("The incoming deck stopped before the layer.") }
                 if step.action == "fade" { releaseUI() }
             }
+            if step.action == "pause" {
+                guard step.deck == "out" else { throw BridgeIssue("Unexpected pause step.") }
+                try await confirmStart(wait: true)
+                try await verifyArrival(into)
+            }
+            let runner = MoveRunner(ops: self, from: out, beat: beatSeconds)
             try await runner.perform(step, index: offset, holdLimit: holdLimit)
-            if step.action == "slam", let sent = slamSent, let k = key { slamMs = Int(((seconds(since: k) - seconds(since: sent)) * 1000).rounded()) }
+            if step.action == "tempo.check" {
+                let actual = djay.read(out)
+                if let bpm = TempoState.live(actual), (40...250).contains(bpm) {
+                    beatSeconds = 60 / bpm
+                    grids[out]?.retime(4 * beatSeconds, at: .now)
+                }
+            }
+            if step.action == "pause" {
+                movesState.outgoingPauseSeconds = seconds(since: started)
+                flowState.live = into
+            }
+            if ["slam", "xf.slam"].contains(step.action), let sent = slamSent, let k = key { slamMs = Int(((seconds(since: k) - seconds(since: sent)) * 1000).rounded()) }
             poll()
         }
         try await confirmStart(wait: true)
+        try await finishCrossfader()
         releaseUI()
         // The new live deck inherits the grid: at the key moment it sits on a
         // known bar of its own song (its entry section start plus the lead).
-        if let k = key, let entry = p.entry, let sb = startBar(into, entry), playing(into) {
-            let period = (p.steps.contains { $0.action == "sync" } ? grids[out]?.period : nil) ?? barPeriod(into)
+        if grids[into] == nil || p.keyOffset != p.lead,
+           let k = key, let entry = p.entry, let sb = startBar(into, entry), playing(into) {
+            let period = (p.steps.contains { ["sync", "tempo.sync"].contains($0.action) } ? grids[out]?.period : nil) ?? barPeriod(into)
             grids[into] = BarGrid(anchor: k, bar: sb + Double(p.keyOffset), period: period)
         }
         return MoveTiming(key: key ?? .now, slamMs: slamMs, byGrid: byGrid,
                           corrections: (grids[out]?.corrections ?? corrections0) - corrections0,
                           movedMs: Int((((grids[out]?.moved ?? moved0) - moved0) * 1000).rounded()))
+    }
+
+    func ownsPair() -> Bool {
+        guard let djay, flowState.hasControl else { return false }
+        return (0...1).allSatisfy { d in
+            guard let title = flowState.loadedTitles[d], !title.isEmpty,
+                  let actual = djay.value(djay.deckName("Title", d)) else { return false }
+            return normalized(actual) == title
+        }
+    }
+
+    /// The audience must have a live destination before we stop the source.
+    /// A planned endpoint, a shortcut sent, or a missing reading cannot count.
+    func verifyArrival(_ into: Int) async throws {
+        try await finishCrossfader()
+        guard let djay, ownsPair() else {
+            flowState.hasControl = false
+            throw BridgeIssue("The decks changed during the mix. Control released.")
+        }
+        guard djay.toggleState("Play / Pause", into) == true,
+              (laneValue(.volume(into)) ?? 0) > 0, (faderToward(into) ?? 0) >= 0.995 else {
+            throw BridgeIssue("Incoming playback and fader travel were not confirmed. Pause withheld.")
+        }
     }
 
     /// Plays one planned transition from deck `out` to the other deck.
@@ -255,6 +339,7 @@ extension Engine {
         }
         stepDisplay = display
         var m = mix
+        markMove(p, from: out, in: &m)
         m.technique = p.name; m.detail = detail; m.steps = labels; m.stepIndex = -1; m.toKey = nil
         mix = m
         say("\(p.name) · deck \(out + 1) → \(into + 1)" + (detail.isEmpty ? "" : " · " + detail))
@@ -267,40 +352,73 @@ extension Engine {
         faderPath = []
         slamSent = nil
         let began = ContinuousClock.now
+        try validateTempoLane(from: out)
+        try await checkLive(out)
+        movesState = MovesState(out: out)
         let timing = try await runMove(p, from: out, spb: spb)
-        for band in Band.allCases where originalEQ[into][Band.allCases.firstIndex(of: band)!] != nil { try? await eq(into, band, false) }
-        if filterTouched.contains(into) { try? await filterReset(into) }
-        if ownedLoop.contains(into) { try? await loopOff(into) }
+        try await finishEQMoves()
+        try await verifyArrival(into)
+        for band in Band.allCases where originalEQ[into][Band.allCases.firstIndex(of: band)!] != nil { try await eq(into, band, false) }
+        if filterTouched.contains(into) { try await filterReset(into) }
+        if ownedLoop.contains(into) { try await loopOff(into) }
         await restoreLoopLength(into)
         // Every move ends with only the incoming deck playing, fader across.
-        if let f = faderToward(into), f < 0.99 { try await jump(to: into) }
-        if playing(out) { try await pause(out) }
+        guard let active = djay?.toggleState("Play / Pause", out) else { throw BridgeIssue("Lost outgoing transport state.") }
+        if active {
+            guard movesState.outgoingPauseSeconds == nil else {
+                flowState.hasControl = false
+                throw BridgeIssue("The outgoing deck restarted. Control released.")
+            }
+            try await verifyArrival(into)
+            try await pause(out)
+        }
+        if movesState.outgoingPauseSeconds == nil { movesState.outgoingPauseSeconds = seconds(since: started) }
+        flowState.live = into
         await tidy(out)
         _ = try await confirmMotion(live: into)
+        guard let start = movesState.incomingStartSeconds, let stop = movesState.outgoingPauseSeconds,
+              let djay, djay.toggleState("Play / Pause", out) == false,
+              djay.toggleState("Play / Pause", into) == true else { throw BridgeIssue("Missing transition readback.") }
         recentMoves.append(p.id)
         var sample = HandoffSample(from: out + 1, to: into + 1, move: p.id, seconds: seconds(since: began),
-                                   paths: faderPath, outgoingPaused: !playing(out), incomingPlaying: playing(into))
+                                   paths: faderPath, outgoingPaused: true, incomingPlaying: true)
         var info: [String: Any] = ["style": options.style, "keyOffset": p.keyOffset, "tail": p.tail,
                                    "bpm": [a.tempo ?? a.bpm ?? 0, b.tempo ?? b.bpm ?? 0], "key": [a.key, b.key], "tempo": p.tempo,
                                    "harmony": p.harmony, "outgoingSection": a.section, "exit": p.exit, "entry": p.entryName, "lead": p.lead]
+        info["incomingStartSeconds"] = start
+        info["outgoingPauseSeconds"] = stop
+        info["keySeconds"] = seconds(since: started) - seconds(since: timing.key)
+        info["designedDrop"] = p.designedDrop
+        info["loadCount"] = evidence?.loads.count ?? 0
+        info["maxStepLatenessMs"] = movesState.maxLateMs
+        info["skippedSteps"] = movesState.skipped
+        info["nativeBpm"] = [a.bpm ?? 0, b.bpm ?? 0]
+        info["schedule"] = p.steps.map { ["beat": $0.beat, "do": $0.action, "deck": $0.deck,
+            "arg": $0.options, "options": $0.strings] as [String: Any] }
         if let s = timing.slamMs { info["slamMs"] = s }
-        info["timing"] = timing.byGrid ? "grid" : "countdown"
+        info["timing"] = flowState.emergencyKey != nil ? "runway" : (timing.byGrid ? "grid" : "countdown")
         info["gridCorrections"] = timing.corrections
         info["gridMovedMs"] = timing.movedMs
         sample.info = info
         evidence?.handoffs.append(sample)
+        movesState = MovesState()
         if timing.byGrid { note("Timed on the bar grid" + (timing.corrections > 0 ? " · refined \(timing.corrections)× by \(timing.movedMs) ms" : "")) }
         var done = mix; done.handoffs += 1; done.stepIndex = done.steps.count; mix = done
         say("\(p.name) done · deck \(into + 1) playing, deck \(out + 1) paused")
-        if options.sync, let pitch = djay?.read(into).pitch, abs(pitch) >= 0.0005 {
+        if options.sync, let pitch = djay.read(into).pitch, abs(pitch) >= 0.0005 {
             glideDeck = into
             note("Deck \(into + 1) glides back to its own tempo (\(String(format: "%+.1f", -pitch * 100)) %)")
         }
     }
 
-    /// One step of the tempo glide: 0.1 % toward the live song's own tempo. The
-    /// first nudge releases SYNC without a jump; djay keeps the current tempo.
 }
 
-/// Transition designer state (part 12 adds fields here).
-struct MovesState {}
+/// Ownership and measured timing for an in-flight handoff.
+struct MovesState {
+    var out: Int?
+    var startedIncoming = false
+    var incomingStartSeconds: Double?
+    var outgoingPauseSeconds: Double?
+    var maxLateMs = 0.0
+    var skipped = 0
+}

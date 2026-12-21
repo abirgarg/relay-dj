@@ -13,7 +13,12 @@ final class DjayLink {
     let pid: pid_t
     let root: AXUIElement
     private(set) var window: AXUIElement
+    private let windowNumber: Double?
     private var deadline: ContinuousClock.Instant
+    private(set) var windowRecoveries = 0
+    var windowRebound: (() -> Void)?
+    var automationPulse: (() throws -> Void)?
+    var automationActive: (() -> Bool)?
     private(set) var cancelled = false
     /// Mixing while djay sits behind other apps: djay isn't brought forward
     /// and needn't be in front. Every other check still applies.
@@ -24,12 +29,14 @@ final class DjayLink {
 
     private init(app: NSRunningApplication, root: AXUIElement, window: AXUIElement, seconds: Double, background: Bool) {
         self.app = app; pid = app.processIdentifier; self.root = root; self.window = window; self.background = background
+        windowNumber = number(window, "AXWindowNumber")
         deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
     }
 
     /// Finds the single running djay and binds to its main window, bringing it
     /// forward unless the session runs in the background.
     static func connect(seconds: Double, background: Bool = false) async throws -> DjayLink {
+        try Task.checkCancellation()
         guard AXIsProcessTrusted() else {
             throw BridgeIssue("Relay needs deck access. Enable Relay Decks in System Settings → Privacy & Security → Accessibility.")
         }
@@ -41,10 +48,15 @@ final class DjayLink {
         if background {
             // djay keeps its main window reachable through accessibility even
             // full screen in another space; nothing is brought forward.
-            guard let w = currentWindow(root, djay.processIdentifier) else {
-                throw BridgeIssue("Close any djay dialog and leave its main window open.")
+            for _ in 0..<20 {
+                try Task.checkCancellation()
+                guard !djay.isTerminated, AXIsProcessTrusted() else { break }
+                if let w = currentWindow(root, djay.processIdentifier) {
+                    return DjayLink(app: djay, root: root, window: w, seconds: seconds, background: true)
+                }
+                try await Task.sleep(for: .milliseconds(100))
             }
-            return DjayLink(app: djay, root: root, window: w, seconds: seconds, background: true)
+            throw BridgeIssue("Close any djay dialog and leave its main window open.")
         }
         if djay.isHidden { _ = djay.unhide() }
         NSApplication.shared.yieldActivation(to: djay)
@@ -65,15 +77,36 @@ final class DjayLink {
     func extend(by seconds: Double) { deadline = deadline.advanced(by: .seconds(seconds)) }
     func cancel() { cancelled = true }
 
-    /// Re-binds after djay rebuilt its window, only if it is the same process (and still frontmost unless in the background).
-    func refreshWindow() throws {
-        if !background {
-            guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == pid else {
-                throw BridgeIssue("djay is no longer in front. Control released.")
+    private struct WindowUnavailable: LocalizedError {
+        var errorDescription: String? { "Control released. djay showed a dialog or changed its window." }
+    }
+
+    /// Wait only for a transient window error. The body must have at most
+    /// one dispatch, last, so a delivered shortcut can never be replayed.
+    /// All other errors (including user input, timeout and cancellation) exit.
+    func recoveringWindow<T>(_ body: () throws -> T) async throws -> T {
+        let limit = min(deadline, .now.advanced(by: .seconds(2.5)))
+        var waiting = false
+        while true {
+            do {
+                try ensureControl()
+                let result = try body()
+                if waiting {
+                    windowRecoveries += 1
+                    log?("djay window verified · resumed")
+                }
+                return result
+            } catch is WindowUnavailable {
+                guard ContinuousClock.now < limit else { throw WindowUnavailable() }
+                if !waiting { log?("Waiting for djay’s main window"); waiting = true }
+                try await Task.sleep(for: .milliseconds(60))
+                if let same = mainWindowRebuilt(root, pid: pid, number: windowNumber), !CFEqual(same, window) {
+                    window = same
+                    windowRebound?()
+                }
+                // No pulse, input or extension of the session while waiting.
             }
         }
-        guard let w = currentWindow(root, pid) else { throw BridgeIssue("djay showed a dialog or closed its window. Control released.") }
-        window = w
     }
 
     private static let blockingRoles: Set<String> = ["AXSheet", "AXDialog", "AXPopover", "AXTextField", "AXTextArea",
@@ -92,16 +125,19 @@ final class DjayLink {
             }
         }
         guard let current = currentWindow(root, pid), CFEqual(current, window) else {
-            throw BridgeIssue("Control released. djay showed a dialog or changed its window.")
+            throw WindowUnavailable()
         }
         if let element {
             guard ownerIs(element, pid), let host = containingWindow(element, pid: pid), CFEqual(host, window) else {
                 throw BridgeIssue("Cannot confirm this control belongs to the djay window.")
             }
         }
-        if let focus = asElement(axValue(root, "AXFocusedUIElement")),
-           Self.blockingRoles.contains(axText(focus, "AXRole")) {
-            throw BridgeIssue("Control released. Close the menu or leave the djay search field.")
+        if let focus = asElement(axValue(root, "AXFocusedUIElement")) {
+            let role = axText(focus, "AXRole")
+            if role == "AXSheet" || role == "AXDialog" || role == "AXSystemDialog" { throw WindowUnavailable() }
+            if Self.blockingRoles.contains(role) {
+                throw BridgeIssue("Control released. Close the menu or leave the djay search field.")
+            }
         }
     }
 
@@ -142,8 +178,11 @@ final class DjayLink {
         defer { up.postToPid(pid) }
         let end = ContinuousClock.now.advanced(by: .seconds(max(0.05, seconds)))
         while ContinuousClock.now < end {
-            try await Task.sleep(for: .milliseconds(20))
-            if cancelled || (!background && NSWorkspace.shared.frontmostApplication?.processIdentifier != pid) { break }
+            let active = automationActive?() == true
+            try await ContinuousClock().sleep(until: min(end, .now.advanced(by: .milliseconds(active ? 8 : 20))))
+            guard ContinuousClock.now < end else { break }
+            try ensureControl()
+            if active { try automationPulse?() }
         }
     }
 
@@ -185,8 +224,14 @@ final class DjayLink {
             try Task.checkCancellation()
             if cancelled { throw BridgeIssue("Control released. Music may still be playing in djay.") }
             if remaining <= 0 { throw BridgeIssue("Time is up. Control released. The current deck may keep playing.") }
-            try await ContinuousClock().sleep(until: min(goal, .now.advanced(by: .milliseconds(50))))
+            let active = automationActive?() == true
+            try await ContinuousClock().sleep(until: min(goal, .now.advanced(by: .milliseconds(active ? 8 : 50))))
+            if active {
+                try await recoveringWindow {}
+                try automationPulse?()
+                if ContinuousClock.now >= goal { return }
+            }
         }
-        try ensureControl()
+        try await recoveringWindow {}
     }
 }

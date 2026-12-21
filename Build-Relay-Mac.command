@@ -3,11 +3,17 @@ set -euo pipefail
 cd "$(dirname "$0")"
 if [ "$(uname -s)" != Darwin ]; then echo "Build Relay Decks 0.4.3 on macOS 14 or later."; exit 1; fi
 if ! xcrun --find swiftc >/dev/null 2>&1; then echo "Install Apple's Xcode Command Line Tools first with xcode-select --install."; exit 1; fi
-destination="$PWD/Relay Decks 0.4.3.app"
+output="${RELAY_BUILD_DIR:-$PWD}"
+mkdir -p "$output"
+output="$(cd "$output" && pwd -P)"
+destination="$output/Relay Decks 0.4.3.app"
 option="${1:-open}"
+previous_signed=0
 stamp="$(shasum -a 256 Mac/*.swift Mac/Aspects/*.swift Mac/*.js Mac/techniques/*.js Mac/Info.plist Mac/Relay.png Build-Relay-Mac.command | shasum -a 256 | awk '{ print $1 }')"
 if [ -e "$destination" ]; then
-    if [ -f "$destination/Contents/Resources/RelaySourceHash" ] && [ "$(cat "$destination/Contents/Resources/RelaySourceHash")" = "$stamp" ]; then
+    if codesign -dv "$destination" 2>&1 | grep -q 'Signature size='; then previous_signed=1; fi
+    if [ -f "$destination/Contents/Resources/RelaySourceHash" ] && [ "$(cat "$destination/Contents/Resources/RelaySourceHash")" = "$stamp" ] &&
+       { [ "$previous_signed" = 1 ] || [ "${RELAY_ADHOC:-0}" = 1 ]; }; then
         codesign --verify --strict "$destination"
         if [ "$option" != "--build-only" ]; then open "$destination"; fi
         exit 0
@@ -16,9 +22,9 @@ if [ -e "$destination" ]; then
         echo "An unrelated app exists at $destination. Move it aside first."
         exit 1
     fi
-    if pgrep -x RelayMac >/dev/null; then echo "Quit Relay Decks before rebuilding."; exit 1; fi
+    if [ "$output" = "$PWD" ] && pgrep -x RelayMac >/dev/null 2>&1; then echo "Quit Relay Decks before rebuilding."; exit 1; fi
 fi
-stage=$(mktemp -d "$PWD/.relay-build.XXXXXXXX")
+stage=$(mktemp -d "$output/.relay-build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Relay Decks 0.4.3.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -101,15 +107,23 @@ if [ "${RELAY_ADHOC:-0}" != 1 ]; then
     fi
 fi
 if [ "$signed" != 1 ]; then
+    if [ "$previous_signed" = 1 ]; then
+        echo "The local signing identity is unavailable. The signed Relay app has been left in place." >&2
+        echo "For an isolated test build, set RELAY_BUILD_DIR to a separate folder and RELAY_ADHOC=1." >&2
+        exit 2
+    fi
     echo "Using an ad-hoc signature. macOS will ask for deck access again after every rebuild."
     codesign --force --sign - "$app"
 fi
 codesign --verify --strict "$app"
 if [ -e "$destination" ]; then
-    backup="$PWD/Checks/earlier-builds/$(uuidgen)"
+    backup="$output/Checks/earlier-builds/$(uuidgen)"
     mkdir -p "$backup"
     mv "$destination" "$backup/"
 fi
-mv "$app" "$destination"
+if ! mv "$app" "$destination"; then
+    if [ -n "${backup:-}" ] && [ ! -e "$destination" ]; then mv "$backup/Relay Decks 0.4.3.app" "$destination"; fi
+    exit 1
+fi
 echo "Relay Decks 0.4.3 compiled and signed locally."
 if [ "$option" != "--build-only" ]; then open "$destination"; fi

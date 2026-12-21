@@ -11,19 +11,29 @@ final class Engine: ObservableObject, DeckOps {
     struct Options {
         var minutes = 10
         var shape = "arc"
-        var style = "auto"          // auto, hypnotic, techno, latin, festival, edit, native, cut
+        var style = "mainstage"
         var eq = true
         var loops = true
         var fx = true
         var sync = true
         var favorites = false
         var drops = true
+        var userInitiatedSet = false // only the Start button may adopt an already playing deck
+        var startupTest = false
+        var pauseAtEnd = false
         var background = false      // keep mixing while djay sits behind other apps
     }
 
     @Published var busy = false
     @Published var status = "Ready."
-    @Published var mix = LiveMix()
+    // The runner always sees the latest state. SwiftUI and the HUD get one
+    // coalesced snapshot, even when several lanes move on the same tick.
+    var mix = LiveMix() { didSet { if mix != oldValue { scheduleDisplay() } } }
+    @Published private(set) var displayMix = LiveMix()
+    private var displayTask: Task<Void, Never>?
+    var checkStarted = false
+    var checkWindowHidden = false
+    private var activity: NSObjectProtocol?
     @Published var plan = [PlanStep]()
     @Published var planSummary = ""
     @Published var log = [String]()
@@ -94,6 +104,13 @@ final class Engine: ObservableObject, DeckOps {
     func start(_ mode: Mode, _ options: Options) {
         guard !busy else { return }
         self.options = options
+        started = .now
+        if mode != .scan {
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
+                reason: "Keep Relay's DJ controls on the beat during a performance")
+        }
+        holdUI = false; heldStep = nil; heldStates = [:]; heldLog = []; lastStepLabel = ""
+        decks = [DeckReading(), DeckReading()]
         busy = true; result = ""; log = []; mix = LiveMix(); evidence = nil
         originalEQ = [[nil, nil, nil], [nil, nil, nil]]; filterTouched = []; maps = [[], []]; glideDeck = nil; initialQuantize = [nil, nil]
         grids = [nil, nil]; lastPress = [nil, nil]
@@ -105,23 +122,27 @@ final class Engine: ObservableObject, DeckOps {
         switch mode {
         case .check: evidence = CheckEvidence(kind: "handoff")
         case .extras: evidence = CheckEvidence(kind: "extras")
-        case .set: evidence = CheckEvidence(kind: "set", style: options.style)
+        case .set: evidence = CheckEvidence(kind: options.startupTest ? "startup" : "set", style: options.style)
         case .scan: break
         }
+        evidence?.extra["startedUnixSeconds"] = Date().timeIntervalSince1970 - seconds(since: started)
+        evidence?.extra["background"] = options.background
+        evidence?.extra["requestedSeconds"] = options.minutes * 60
         if case .set = mode {
             plan = []; planSummary = ""; recentArtists = []; favoriteArtists = []; favoriteRows = []
             analysed = [:]
         }
         say("Connecting to djay…")
-        task = Task { [weak self] in
+        task = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             do {
+                try Task.checkCancellation()
                 try await self.run(mode)
             } catch {
                 let cancelled = self.link?.cancelled == true || error is CancellationError
                 self.say(cancelled ? "Control released. Music may still be playing in djay." : error.localizedDescription)
                 self.evidence?.failure = cancelled ? "released" : error.localizedDescription
-                if !cancelled { await self.cleanUp(after: true) }
+                if !cancelled, self.flowState.hasControl { await self.cleanUp(after: true) }
             }
             self.finish()
         }
@@ -132,13 +153,21 @@ final class Engine: ObservableObject, DeckOps {
     }
 
     func finish() {
+        if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
+        holdUI = false
+        flushDisplay()
         for o in observers { NSWorkspace.shared.notificationCenter.removeObserver(o) }
         observers = []
         if var e = evidence {
             e.history = log
+            e.extra["windowRecoveries"] = link?.windowRecoveries ?? 0
+            e.extra["loadSkips"] = flowState.loadSkips
+            e.extra["runwayMoves"] = flowState.runwayMoves
+            e.extra["hiddenWindow"] = checkWindowHidden
+            e.extra["elapsedSeconds"] = seconds(since: started)
             let jitter = tickJitter()
             if !jitter.isEmpty { e.extra["tickJitterMs"] = jitter }
-            e.extra["lanes"] = ["finished": automation.finished, "corrected": automation.corrected]
+            e.extra["lanes"] = ["finished": automation.finished, "corrected": automation.corrected, "failed": automation.failed]
             e.djayVersion = link?.app.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String } ?? ""
             e.sent = link?.sent ?? []
             let verdict = e.verdict(js)
@@ -148,6 +177,7 @@ final class Engine: ObservableObject, DeckOps {
             say(verdict + " · " + status)
             evidence = e
         }
+        flushDisplay()
         hud.finish(status)
         busy = false; until = nil; link = nil; djay = nil; task = nil
     }
@@ -162,14 +192,34 @@ final class Engine: ObservableObject, DeckOps {
         let s = Double(t.components.seconds) + Double(t.components.attoseconds) / 1e18
         let line = String(format: "%6.1f  ", s) + text
         if (heldLog.last ?? log.last)?.hasSuffix(text) == true { return }
-        if holdUI { heldLog.append(line); return }
-        log.append(line)
-        if log.count > 400 { log.removeFirst(log.count - 400) }
+        heldLog.append(line)
+        scheduleDisplay()
+    }
+    private func scheduleDisplay() {
+        guard !holdUI, displayTask == nil else { return }
+        displayTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            guard let self else { return }
+            self.displayTask = nil
+            if !self.holdUI { self.flushDisplay() }
+        }
+    }
+    private func flushDisplay() {
+        displayTask?.cancel()
+        displayTask = nil
+        if !heldLog.isEmpty {
+            log = Array((log + heldLog).suffix(400))
+            heldLog.removeAll(keepingCapacity: true)
+        }
+        if displayMix != mix {
+            displayMix = mix
+            hud.update(mix)
+        }
     }
     /// Shows what was held back during a timing-critical moment.
     func releaseUI() {
         holdUI = false
-        if !heldLog.isEmpty { log.append(contentsOf: heldLog); heldLog = []; if log.count > 400 { log.removeFirst(log.count - 400) } }
+        scheduleDisplay()
         if heldStep != nil || !heldStates.isEmpty {
             var m = mix
             if let index = heldStep {
@@ -211,6 +261,11 @@ final class Engine: ObservableObject, DeckOps {
     }
 
     // MARK: live readout
+    func gridSnapshot(_ deck: Int) -> (bar: Double, period: Double)? {
+        guard let grid = grids[deck] else { return nil }
+        return (grid.bar(at: .now), grid.period)
+    }
+
     @discardableResult
     func refresh() -> [DeckReading] {
         guard let djay else { return decks }
@@ -231,18 +286,21 @@ final class Engine: ObservableObject, DeckOps {
             view.loop = d.loopOn ? (d.loopBeats.map { $0 >= 1 ? "\(Int($0))" : "1/\(Int((1 / $0).rounded()))" } ?? "ON") : ""
             view.eq = d.eq
             if grids[i] != nil {
-                if !d.playing { grids[i] = nil } else if let t = d.tempo, t > 40 { grids[i]!.retime(240 / t, at: .now) }
+                // A transient redraw is not a pause. Explicit pauses, loads
+                // and confirmed standstills invalidate a grid.
+                if d.playing, let t = d.tempo, t > 40 { grids[i]!.retime(240 / t, at: .now) }
             }
+            observeLiveSection(i, reading: d)
             view.sections = maps[i]
             view.section = position(i)?.index
             view.sectionName = d.section
             view.barsLeft = d.sectionBars
             view.filter = d.filter
             if let x = m.crossfader { view.live = i == 0 ? x < 0.5 : x >= 0.5 }
+            view.updateGrid(gridSnapshot(i))
             m.decks[i] = view
         }
         if mix != m { mix = m }
-        hud.update(mix)
         return decks
     }
     func setDeckState(_ deck: Int, _ state: String) {
@@ -265,12 +323,13 @@ final class Engine: ObservableObject, DeckOps {
     }
     func waitUntil(_ instant: ContinuousClock.Instant) async throws {
         guard let link else { throw CancellationError() }
+        var lastRefresh = ContinuousClock.now
         while ContinuousClock.now < instant {
             let left = ContinuousClock.now.duration(to: instant)
             let s = Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18
             try await link.wait(min(rampsActive ? 0.008 : 0.05, max(0, s)))
             try automationTick()
-            if s > 0.3 && !rampsActive { refresh() }
+            if s > 0.3 && !rampsActive && self.seconds(since: lastRefresh) >= 0.24 { refresh(); lastRefresh = .now }
         }
     }
     func stepStarted(_ index: Int, _ label: String) {

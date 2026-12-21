@@ -14,7 +14,7 @@ struct HUDView: View {
                 Text(mix.technique.isEmpty ? "djay only" : mix.technique).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Spacer()
                 if let c = mix.countdown { Text("\(c)s").font(.system(size: 12, weight: .semibold).monospacedDigit()) }
-                Text("⌘⇥ releases").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text("Waveform menu · Release").font(.system(size: 10)).foregroundStyle(.secondary)
             }
             Text(message).font(.system(size: 13, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
@@ -49,8 +49,8 @@ final class StatusPanel {
 
     func begin(_ pid: pid_t) {
         hide()
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
         owner = pid
+        mix = LiveMix()
         let frame = NSRect(x: 0, y: 0, width: 400, height: 170)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isReleasedWhenClosed = false
@@ -70,12 +70,17 @@ final class StatusPanel {
             p.setFrameOrigin(NSPoint(x: screen.maxX - frame.width - 16, y: screen.minY + 16))
         }
         panel = p
-        p.orderFrontRegardless()
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { p.orderFrontRegardless() }
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
                 guard let self else { return }
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { self.hide(); return }
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+                    if self.panel?.isVisible == true { self.panel?.orderOut(nil) }
+                } else if self.panel?.isVisible == false {
+                    self.render()
+                    self.panel?.orderFrontRegardless()
+                }
             }
         }
     }
@@ -84,7 +89,7 @@ final class StatusPanel {
         host?.rootView = HUDView(mix: mix, message: message)
     }
     func show(_ text: String) { message = text; render() }
-    func update(_ reading: LiveMix) { mix = reading; render() }
+    func update(_ reading: LiveMix) { if mix != reading { mix = reading; render() } }
     func finish(_ text: String) {
         guard panel != nil else { return }
         show(text)

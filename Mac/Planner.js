@@ -957,6 +957,10 @@ function clockOK(c, live) {
     return c.live === live && c.moving[i] === true && c.playing[i] === true && c.moving[1 - i] === false && c.playing[1 - i] === false;
 }
 function checkVerdict(r) {
+    if (r && r.schemaVersion >= 2) {
+        const evidence = typeof module !== "undefined" ? require("./techniques/evidence.js") : globalThis.RelayTechniques.evidence;
+        return evidence.verdict(r);
+    }
     if (r && r.kind === "set") return setVerdict(r);
     if (!r || r.kind !== "handoff") return r && r.kind === "extras" ? extrasVerdict(r) : "FAILED";
     if (!r.completed || r.failure || !r.finalPaused || !Array.isArray(r.loads) || r.loads.length !== 3 ||

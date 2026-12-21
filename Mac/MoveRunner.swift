@@ -45,7 +45,9 @@ struct MoveStep {
 
     init?(_ raw: [String: Any]) {
         guard let beat = raw["beat"] as? Double ?? (raw["beat"] as? Int).map(Double.init),
-              let action = raw["do"] as? String, let deck = raw["deck"] as? String else { return nil }
+              beat.isFinite, abs(beat) <= 4096,
+              let action = raw["do"] as? String, !action.isEmpty, !action.hasPrefix("."), !action.hasSuffix("."),
+              let deck = raw["deck"] as? String, ["in", "out", "mix"].contains(deck) else { return nil }
         self.beat = beat; self.action = action; self.deck = deck
         if let n = raw["arg"] as? Double { number = n } else if let n = raw["arg"] as? Int { number = Double(n) } else { number = nil }
         text = raw["arg"] as? String
@@ -57,10 +59,13 @@ struct MoveStep {
                 else if let b = v as? Bool { o[k] = b ? 1 : 0 } else if let x = v as? String { t[k] = x }
             }
         }
+        guard o.values.allSatisfy({ $0.isFinite && abs($0) <= 4096 }),
+              number.map({ $0.isFinite && abs($0) <= 4096 }) ?? true else { return nil }
         options = o
         strings = t
         customLabel = (raw["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         leadBeats = raw["lead"] as? Double ?? (raw["lead"] as? Int).map(Double.init)
+        guard leadBeats.map({ $0.isFinite && abs($0) <= 4 }) ?? true else { return nil }
     }
 
     /// "xf" for "xf.ramp"; empty for the classic single-word actions.

@@ -14,17 +14,18 @@ enum Parse {
         s = s.replacingOccurrences(of: "−", with: "-")
         let remaining = s.hasPrefix("-")
         if remaining || s.hasPrefix("+") { s.removeFirst() }
-        let parts = s.split(separator: ":").map { Double($0) }
-        guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 }) else { return nil }
+        let parts = s.split(separator: ":", omittingEmptySubsequences: false).map { Double($0) }
+        guard (2...3).contains(parts.count), parts.allSatisfy({ $0?.isFinite == true && $0! >= 0 }) else { return nil }
         let v = parts.map { $0! }
         guard v.last! < 60.5, parts.count == 2 || v[1] < 60 else { return nil }
-        return (v.reduce(0) { $0 * 60 + $1 }, remaining)
+        let total = v.reduce(0) { $0 * 60 + $1 }
+        return total.isFinite && total <= 7 * 86400 ? (total, remaining) : nil
     }
     /// "45%" → 0.45 · "-0.7%" → -0.007
     static func percent(_ raw: String?) -> Double? {
         guard let s = raw?.trimmingCharacters(in: .whitespaces), s.hasSuffix("%"),
               let n = Double(s.dropLast().replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-")) else { return nil }
-        return n / 100
+        return n.isFinite ? n / 100 : nil
     }
     /// "122 BPM" or "122.0" → 122 · "-- BPM" → nil
     static func bpm(_ raw: String?) -> Double? {
@@ -36,9 +37,11 @@ enum Parse {
     static func beats(_ raw: String?) -> Double? {
         guard let s = raw?.lowercased().replacingOccurrences(of: "beats", with: "").replacingOccurrences(of: "beat", with: "")
             .trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
-        let f = s.split(separator: "/").compactMap { Double($0) }
-        if f.count == 2, f[1] > 0 { return f[0] / f[1] }
-        return f.count == 1 ? f[0] : nil
+        let parts = s.split(separator: "/", omittingEmptySubsequences: false)
+        let f = parts.compactMap { Double($0) }
+        guard f.count == parts.count, f.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        let length = f.count == 2 ? f[0] / f[1] : f.count == 1 ? f[0] : 0
+        return length > 0 && length <= 1024 ? length : nil
     }
     /// djay speaks keys as "d flat", "f sharp minor", "Eb", "Am" → "Db", "F#m", "Eb", "Am"
     static func key(_ raw: String?) -> String {
@@ -55,8 +58,8 @@ enum Parse {
         else if rest.hasPrefix("#") { out += "#"; rest = String(rest.dropFirst()) }
         else if rest.hasPrefix("b") { out += "b"; rest = String(rest.dropFirst()) }
         rest = rest.trimmingCharacters(in: .whitespaces)
-        if rest.hasPrefix("m") { out += "m" }          // "m", "min", "minor"
-        return out
+        if ["m", "min", "minor", "-"].contains(rest) { return out + "m" }
+        return ["", "maj", "major"].contains(rest) ? out : ""
     }
 }
 
@@ -170,6 +173,28 @@ final class DjayControls {
     func title(_ name: String) -> String? { element(name).map { axText($0, "AXTitle") } }
     func deckName(_ base: String, _ deck: Int) -> String { "\(base), Deck \(deck + 1)" }
 
+    /// A timed-out AX request is unknown, never a paused or inactive button.
+    /// djay reports either no value, an empty string or "Inactive" when unlit,
+    /// and "Active" when lit.
+    func toggleState(_ base: String, _ deck: Int) -> Bool? {
+        guard let button = element(deckName(base, deck)) else { return nil }
+        var raw: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(button, "AXValue" as CFString, &raw)
+        if result == .noValue {
+            var names: CFArray?
+            guard AXUIElementCopyAttributeNames(button, &names) == .success,
+                  let list = names as? [String], list.contains("AXValue") else { return nil }
+            return false
+        }
+        guard result == .success else { return nil }
+        let value = (raw as? String) ?? (raw as? NSAttributedString)?.string
+        switch value {
+        case "Active": return true
+        case "", "Inactive": return false
+        default: return nil
+        }
+    }
+
     // MARK: reading
     func read(_ deck: Int) -> DeckReading {
         var r = DeckReading()
@@ -185,9 +210,9 @@ final class DjayControls {
         }
         r.section = v("Section") ?? ""
         if let s = v("Current Section"), let n = Int(s.replacingOccurrences(of: "−", with: "-")) { r.sectionBars = abs(n) }
-        if let play = element(deckName("Play / Pause", deck)) {
+        if let active = toggleState("Play / Pause", deck) {
             r.playKnown = true
-            r.playing = axText(play, "AXValue") == "Active"
+            r.playing = active
         }
         r.sync = v("Sync") == "Active"
         r.pitch = Parse.percent(v("Tempo"))
@@ -215,42 +240,46 @@ final class DjayControls {
         for _ in 0..<max(0, times) { try link.perform(e, up ? "AXIncrement" : "AXDecrement") }
     }
 
-    /// Presses a djay menu item such as Deck 2 ▸ Go to Beginning without opening the menu.
-    func menu(_ path: [String]) throws {
-        guard let bar = asElement(axValue(link.root, "AXMenuBar")) else { throw BridgeIssue("djay's menu bar is unavailable.") }
+    // Never navigate arbitrary app menus. Only leaf items on the verified
+    // deck paths are eligible. A locked, disabled or ambiguous item is absent.
+    private func menuNode(_ path: [String]) -> AXUIElement? {
+        guard path.count >= 2, ["Deck 1", "Deck 2"].contains(path[0]),
+              let bar = asElement(axValue(link.root, "AXMenuBar")), ownerIs(bar, link.pid) else { return nil }
         var node = bar
-        for name in path {
-            var hit: AXUIElement?
-            func find(_ e: AXUIElement, _ depth: Int) {
-                if hit != nil || depth > 3 { return }
-                for c in elements(e, "AXChildren") where axText(c, "AXTitle") == name { hit = c; return }
-                for c in elements(e, "AXChildren") where axText(c, "AXRole") == "AXMenu" { find(c, depth + 1) }
-            }
-            find(node, 0)
-            guard let h = hit else { throw BridgeIssue("djay has no “\(path.joined(separator: " ▸ "))” command.") }
-            node = h
+        for title in path {
+            let children = elements(node, "AXChildren")
+            let candidates = children + children.filter { axText($0, "AXRole") == "AXMenu" }
+                .flatMap { elements($0, "AXChildren") }
+            let matches = candidates.filter { axText($0, "AXTitle") == title }
+            guard matches.count == 1, let item = matches.first, ownerIs(item, link.pid),
+                  ["AXMenuBarItem", "AXMenuItem"].contains(axText(item, "AXRole")),
+                  axValue(item, "AXEnabled") as? Bool == true else { return nil }
+            let description = [title, axText(item, "AXDescription"), axText(item, "AXHelp")].joined(separator: " ").lowercased()
+            guard description.range(of: #"\b(pro|unlock|locked|subscribe|purchase|upgrade|trial)\b|🔒"#,
+                                    options: .regularExpression) == nil else { return nil }
+            node = item
         }
+        return node
+    }
+    func menuAvailable(_ path: [String]) -> Bool { menuNode(path) != nil }
+
+    func menu(_ path: [String]) throws {
+        guard let node = menuNode(path) else { throw BridgeIssue("The requested djay menu control is unavailable.") }
         try link.ensureControl()
         guard AXUIElementPerformAction(node, "AXPress" as CFString) == .success else {
             throw BridgeIssue("djay declined “\(path.last ?? "")”.")
         }
     }
-    /// Reads a checkmark from a djay menu item, e.g. Deck 1 ▸ FX ▸ FX 1 Enabled.
+
+    /// djay omits the mark on a disabled toggle. AX errors such as a
+    /// timeout are not proof of an unchecked item.
     func menuChecked(_ path: [String]) -> Bool? {
-        guard let bar = asElement(axValue(link.root, "AXMenuBar")) else { return nil }
-        var node = bar
-        for name in path {
-            var hit: AXUIElement?
-            func find(_ e: AXUIElement, _ depth: Int) {
-                if hit != nil || depth > 3 { return }
-                for c in elements(e, "AXChildren") where axText(c, "AXTitle") == name { hit = c; return }
-                for c in elements(e, "AXChildren") where axText(c, "AXRole") == "AXMenu" { find(c, depth + 1) }
-            }
-            find(node, 0)
-            guard let h = hit else { return nil }
-            node = h
-        }
-        return !axText(node, "AXMenuItemMarkChar").isEmpty
+        guard let node = menuNode(path) else { return nil }
+        var raw: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(node, "AXMenuItemMarkChar" as CFString, &raw)
+        if status == .noValue { return false }
+        guard status == .success, let text = raw as? String else { return nil }
+        return !text.isEmpty
     }
 
     // MARK: library

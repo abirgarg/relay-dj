@@ -10,7 +10,9 @@ struct ClockSample {
     let after: [Double]
     let playing: [Bool]
     let moving: [Bool]
-    var json: [String: Any] { ["live": live, "before": before, "after": after, "playing": playing, "moving": moving] }
+    let capturedSeconds: Double
+    var json: [String: Any] { ["live": live, "before": before, "after": after, "playing": playing, "moving": moving,
+                               "capturedSeconds": capturedSeconds] }
 }
 struct LoadSample {
     let deck: Int
@@ -18,7 +20,9 @@ struct LoadSample {
     let autoPlayed: Bool
     let paused: Bool
     let atStart: Bool
-    var json: [String: Any] { ["deck": deck, "titleMatched": titleMatched, "autoPlayed": autoPlayed, "paused": paused, "atStart": atStart] }
+    let capturedSeconds: Double
+    var json: [String: Any] { ["deck": deck, "titleMatched": titleMatched, "autoPlayed": autoPlayed, "paused": paused,
+                               "atStart": atStart, "capturedSeconds": capturedSeconds] }
 }
 struct HandoffSample {
     let from: Int
@@ -71,7 +75,7 @@ struct CheckEvidence {
     }
 
     var json: [String: Any] {
-        var j: [String: Any] = ["version": "0.5.0", "kind": kind, "result": result, "completed": completed,
+        var j: [String: Any] = ["version": "0.5.0", "schemaVersion": 2, "kind": kind, "result": result, "completed": completed,
                                 "loads": loads.map { $0.json }, "handoffs": handoffs.map { $0.json },
                                 "clocks": clocks.map { $0.json }, "features": features, "assisted": assisted,
                                 "finalPaused": finalPaused, "history": history, "djayVersion": djayVersion,

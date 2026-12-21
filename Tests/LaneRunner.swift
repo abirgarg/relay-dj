@@ -1,0 +1,95 @@
+// Virtual time, genuine ramp code. A "send" only schedules a change. Readback
+// can be delayed, missing, frozen or inconsistent with the predicted increment.
+import Foundation
+
+@main
+struct LaneRunner {
+    struct Sim {
+        var ramp: Ramp
+        var q: Double
+        var learn: Bool
+        let hardware: Double
+        var position: Double
+        var completed = false
+        var lastRead = -1
+        var sends = 0
+        var deliveries = [(Int, Double)]()
+
+        init(_ lane: Lane, _ start: ContinuousClock.Instant, _ from: Double, _ to: Double, _ seconds: Double,
+             _ hardware: Double, _ curve: Curve, learn: Bool = false) {
+            self.ramp = Ramp(lane: lane, from: from, to: to, start: start, seconds: seconds,
+                             curve: curve, sent: from, lastRead: start)
+            self.hardware = hardware
+            q = learn ? 0.05 : hardware
+            position = from
+            self.learn = learn
+        }
+
+        mutating func tick(_ ms: Int, delay: Int = 16, frozen: Bool = false, unavailable: Bool = false) throws {
+            if completed { return }
+            while let event = deliveries.first, event.0 <= ms {
+                position = min(1, max(ramp.lane.kind == "tempo" ? -0.5 : 0, position + event.1))
+                deliveries.removeFirst()
+            }
+            let gap = ramp.lane == .crossfader ? 0.012 : ramp.lane.kind == "tempo" ? 0.04 : 0.015
+            let target = ramp.start.advanced(by: .milliseconds(ms))
+            var slice = ramp
+            let result = try slice.advance(at: target, quantum: q, learn: learn, gap: gap, read: {
+                lastRead = ms
+                return unavailable ? nil : position
+            }, send: { up in
+                sends += 1
+                if !frozen { deliveries.append((ms + delay, up ? hardware : -hardware)) }
+            })
+            ramp = slice
+            if let step = result.quantum { q = step; learn = false }
+            if result.finished {
+                precondition(lastRead == ms, "finished without fresh readback")
+                precondition(abs(position - ramp.to) <= hardware * 0.501, "wrong final reading")
+                precondition(deliveries.isEmpty, "finished while steps were still queued")
+                completed = true
+            }
+        }
+    }
+
+    static func main() throws {
+        let start = ContinuousClock.now
+        for curve in [Curve.linear, .constantPower, .sCurve, .easeIn, .easeOut, .exp, .log] {
+            precondition(curve.at(0) == 0 && abs(curve.at(1) - 1) < 0.000001)
+            for latency in [8, 16, 48, 96, 160] {
+                var live = [
+                    Sim(.crossfader, start, 0, 1, 4, 0.02, curve),
+                    Sim(.crossfader, start, 1, 0, 4, 0.02, curve),
+                    Sim(.eq(0, .low), start, 0.5, 0.13, 2, 0.05, curve, learn: true),
+                    Sim(.eq(1, .mid), start, 0.25, 0.5, 3, 0.025, curve, learn: true),
+                    Sim(.volume(1), start, 1, 0.87, 1, 0.01, curve, learn: true),
+                    Sim(.gain(0), start, 0.42, 0.52, 1, 0.02, curve, learn: true),
+                    Sim(.filter(0), start, 0.5, 0.7, 2, 0.05, curve, learn: true),
+                    Sim(.tempo(1), start, -0.022, 0, 3, 0.001, curve)
+                ]
+                for ms in stride(from: 0, through: 5200, by: 8) {
+                    for i in live.indices { try live[i].tick(ms, delay: latency) }
+                }
+                precondition(live.allSatisfy { $0.completed && $0.sends > 0 })
+            }
+            print("PASS \(curve) · 8 concurrent lanes · 5 readback delays")
+        }
+        for learning in [true, false] {
+            for unreadable in [true, false] {
+                var sim = Sim(.volume(1), start, 1, 0.5, 0.6, 0.05, .sCurve, learn: learning)
+                var failed = false
+                do {
+                    for ms in stride(from: 0, through: 5000, by: 8) {
+                        try sim.tick(ms, frozen: true, unavailable: unreadable)
+                    }
+                } catch is BridgeIssue { failed = true }
+                precondition(failed && !sim.completed, "unconfirmed ramp must not pass")
+            }
+        }
+        var hist = TickHistogram()
+        for _ in 0..<20000 { hist.insert(milliseconds: 8) }
+        for _ in 0..<300 { hist.insert(milliseconds: 22) }
+        precondition(hist.percentiles["p99"] == 22)
+        print("PASS · frozen and unreadable controls rejected, late jitter retained")
+    }
+}
