@@ -111,3 +111,18 @@ At 23:45 both decks were playing:
 - gain 43 % / 42 %, line volume 100 %, Quantize on, Key Lock on, crossfade curve Default.
 
 The active probe waits until both decks are paused.
+
+## Probe results, 21 Dec 2026 12:35 (`Tools/probe/probe active`, deck 2, both decks paused)
+
+- **AX slider step = exactly 5 %** for Line volume, Gain, Low/Mid/High EQ and Filter. Each was moved one step and restored, both read back.
+- **Beat jump size is a user setting:**
+  - Deck 2 showed `Loop Size` (deck 1 showed `Phrase` on 20 Dec).
+  - Beat Jump ▸ Decrease Length gave `128 Beats`; Increase Length restored `Loop Size`.
+  - Relay's song mapping needs `Phrase`. It must switch to Phrase for the session and restore the owner's size at the end.
+- **Cue pads 1–8 can be off screen:**
+  - Deck 2's `Cue 1…8` buttons were absent: its pad area showed another mode.
+  - Cue shortcuts (Jump W/E/R/T, Set ⌥W…) work through djay's menus regardless.
+  - Reading or pressing pads 5–8 needs the Cue Points pad view, which must be restored afterwards.
+- Visible on deck 2: Pitch Bend ±, Raise/Lower/Match Key, Toggle Key Lock, Quantize Cues. The FX 1/2/3 Enabled menu items were readable.
+- Not measured by this probe, by design: anything that starts audio, moves the crossfader, sets or clears cues, or changes key. Those run in the production `--extras` feature check after integration.
+

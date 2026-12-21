@@ -80,8 +80,11 @@ struct Probe {
             measurements[name] = ["before": original, "moved": moved, "restored": restored, "increment": abs(moved - original)]
         }
         let jump = c.deckName("Beat Jump Forward", d)
-        if let before = c.value(jump), !before.isEmpty {
-            let path = ["Deck \(d + 1)", "Beat Jump"]
+        let jumpPath = ["Deck \(d + 1)", "Beat Jump"]
+        if !c.menuAvailable(jumpPath + ["Decrease Length"]) {
+            measurements["beatJump"] = ["status": "menu unavailable", "length": c.value(jump) ?? ""]
+        } else if let before = c.value(jump), !before.isEmpty {
+            let path = jumpPath
             try check()
             try c.menu(path + ["Decrease Length"])
             try await c.link.wait(0.25)
