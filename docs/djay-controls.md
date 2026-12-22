@@ -159,3 +159,15 @@ The controls exist only while the FX bar is open (toolbar switch with help text 
 - When a song starts aligned to the beat, the whole-second clock may turn back by one second once.
 - One tempo key press is **0.1 BPM**, whatever the song's tempo. The display rounds to 0.1 %.
 - Beat jump lengths: Phrase ↔ Loop Size ↔ 128 Beats (through the menu, proven), then 64 and 32 Beats (expected, not measured yet). A Phrase jump inside the last section does nothing.
+
+## Learned while mixing live, 22 Dec 2026
+
+- djay rebuilds a deck's controls when a song loads. Old accessibility references go blank; a new scan takes 50 to 66 ms.
+- A song that streams for the first time can start several seconds late. It ignores beat jumps until then.
+- `Current Section` counts down in negative bars, exists twice, and repaints about once a second: it can be up to 1 s late, never early.
+- A section label can be empty at first and arrive late. That is not a new section.
+- `Tempo, Deck N` is a rounded percentage. The exact playing tempo is a button whose description is `<bpm>, Deck N`. `BPM, Deck N` is the song's own tempo.
+- SYNC: press it on the silent deck only.
+- The FX slots can hold effects other than Echo, Flanger and Gate. Alarm and Bit Crusher were seen on one deck, so look an effect up by name, never by slot.
+- Beat jumps: 21 to 34 ms typical, 192 ms at most. 1 to 2 % of the keys are ignored; a second press recovered every one.
+- While the screen is locked djay has no accessible window at all. The music plays on.

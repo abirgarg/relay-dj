@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 21:37 IST. Bounded playlist redraw recovery.
+[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 22:40 IST. Playlist error fixed live, faster song changes built.
 
 ## App flow
 
@@ -18,6 +18,9 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | A9 A failed mix or load doesn't end the set | Offline tested | `recoverMix`: one song plays on, settings return, the mix is tried again (`Tests/TransportReplay.swift`). `skipSong`: a song that can't be prepared is replaced (`Tests/AuditionReplay.swift`). |
 | A10 Songs that arrive late at the start | Offline tested | 970 simulated starts (`Tests/StartReplay.swift`). |
 | A8 Live board and smooth updates | Built, live pending | Clock uses the music deadline. The board and HUD show real levels and unknown states. Confirm redraw effort and readable progress under load. |
+
+| A11 Playlists where one artist is on every song | Live-verified | Five mixes on the owner's playlist without "No verified song fits". `Tests/AuditionReplay.swift` covers the choice. |
+| A12 Hands-off sets with nobody at the Mac | Built | The display stays on during a session. A locked screen still ends Relay's control, and the message says so. Live pending. |
 
 ## Performance controls
 
@@ -46,14 +49,14 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | C4 Variety | Offline style rotation passed | 323 plans and 8,322 simulated steps in both directions: 93 use effects, 34 build into a drop with fast loops. Exits rotate between echo, dotted echo, chops and swirl. No listening verdict. |
 | C6 Performance inside a song | Offline tested | Accents on phrase lines and builds into the song's own drops, with effects and fast loops. Live pending. |
 | C7 Drops on real section starts | Offline tested | Every labelled section start counts as a phrase line. Before, only 9 of 40 measured starts were usable. |
-| C8 Set pace and musical contrast | Pacing replay passed | Tests/pace.test.js covers the two reported openings, tempo range, delayed planning and compact Techno variation. Verify real timing and sound after integration. |
+| C8 Set pace and musical contrast | Pacing replay passed, live pending | Faster since `b6bc393`: about a minute per song in simulation (Hypnotic 90 s). Tests/pace.test.js covers the two reported openings, tempo range, delayed planning and compact Techno variation. Verify real timing and sound after integration. |
 | C5 Energy progression | Offline tested | Estimate relative energy across the set, use native and playing BPM in ranking and honor both during silent audition. Verify the audible tempo and energy progression live. |
 
 ## Evidence
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| D1 Offline checks | Passed 22 Dec | Full suite in one run: 249 JavaScript and Swift replay tests, lanes, styles, runtime, probe, mix QA. |
+| D1 Offline checks | Passed 22 Dec | Full suite in one run on `15fcff9`: 253 JavaScript and Swift replay tests, lanes, styles, runtime, probe, mix QA. |
 | D2 Live feature check | Inconclusive | 837E06A7 before mapping fixes had 15 verified items, three unavailable and two failures. New signed check required. |
 | D3 Ten starts and four hidden 12-minute sets | Open | Starts: 3 of 3. Sets: Mainstage passed once (set 15). Techno failed three times (sets 18 to 20) for causes that are now fixed offline. Hypnotic and Festival not run yet. |
 | D4 Listening session | Pending | Only measured runs and actual listener choices count |
