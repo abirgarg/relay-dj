@@ -11,7 +11,10 @@ option="${1:-open}"
 previous_signed=0
 stamp="$(shasum -a 256 Mac/*.swift Mac/Aspects/*.swift Mac/*.js Mac/techniques/*.js Mac/Info.plist Mac/Relay.png Build-Relay-Mac.command | shasum -a 256 | awk '{ print $1 }')"
 if [ -e "$destination" ]; then
-    if codesign -dv "$destination" 2>&1 | grep -q 'Signature size='; then previous_signed=1; fi
+    # Read the signature first, then match. With pipefail, grep -q can close the
+    # pipe early and make a signed app look unsigned, which rebuilt it every time.
+    signature="$(codesign -dv "$destination" 2>&1 || true)"
+    case "$signature" in *'Signature size='*) previous_signed=1;; esac
     if [ -f "$destination/Contents/Resources/RelaySourceHash" ] && [ "$(cat "$destination/Contents/Resources/RelaySourceHash")" = "$stamp" ] &&
        { [ "$previous_signed" = 1 ] || [ "${RELAY_ADHOC:-0}" = 1 ]; }; then
         codesign --verify --strict "$destination"
