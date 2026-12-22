@@ -1597,15 +1597,17 @@ extension Engine {
         defer { flowState.emergencyKey = nil }
         try await checkLive(live)
         refresh()
-        let share = (try? call("trackShare", [total, estimate, decks[live].duration ?? outgoing.seconds, options.style]).toDouble()) ?? 120
-        // Leave the whole lead, tempo preparation and cue verification in
-        // front of the intended exchange. A long blend needs 32 bars.
-        if flowState.observeDeck == live {
-            let lead = options.style == "hypnotic" ? 42.0 : 32.0
-            let wait = min(share - seconds(since: liveFrom) - lead * barPeriod(live),
-                           preparationTimeAvailable() - 15)
-            if wait > 0 { try await ride(live, until: .now.advanced(by: .seconds(wait))) }
-        }
+        let initialBar = barPeriod(live)
+        let share = try call("turnSeconds", [total, estimate, decks[live].duration ?? outgoing.seconds, options.style,
+            240 / initialBar, index, max(0, 1 - musicRemaining / total), options.shape, recentMoves]).toDouble()
+        guard share.isFinite, share > 0 else { throw UnavailableWindow() }
+        // Give the first eight-bar answer a real slot before seeking the
+        // parked song. A late load or short runway always takes priority.
+        let firstPhrase = index == 1 && options.style != "native" ? min(10.5 * initialBar, share - 14 * initialBar) : 0
+        let lead = options.style == "hypnotic" ? 42.0 : 32.0
+        let scanAt = flowState.observeDeck == live ? share - lead * initialBar : 0
+        let wait = min(max(firstPhrase, scanAt) - seconds(since: liveFrom), preparationTimeAvailable() - 15)
+        if wait > 0 { try await ride(live, until: .now.advanced(by: .seconds(wait))) }
         // A scan made before analysis can consist entirely of plain phrases.
         // Give later labels one chance, on the masked deck only.
         if !mapIsComplete(into) || maps[into].allSatisfy({ ["phrase", "trim"].contains(normalized($0.name)) }),
@@ -1625,11 +1627,13 @@ extension Engine {
             let lived = seconds(since: liveFrom)
             let latest = runway(live) / bar - 12
             guard runway(live) > FlowPolicy.reserve(bar: bar), latest > 2 else { break }
-            let window = (min: max(2, (share * 0.6 - lived) / bar), target: max(4, (share - lived) / bar),
-                          max: min(max(6, (share * 1.7 - lived) / bar), latest))
+            guard let budget = try call("turnWindow", [share, lived, bar, latest]).toDictionary() as? [String: Double],
+                  let earliest = budget["min"], let target = budget["target"], let last = budget["max"],
+                  let retry = budget["retry"], earliest <= target, target <= last, last <= retry, retry <= latest else { break }
+            let window = (min: earliest, target: target, max: last)
             var chosen = try planNext(out: live, index: index, window: window)
             if chosen == nil {
-                chosen = try planNext(out: live, index: index, window: (min: 2, target: window.target, max: latest))
+                chosen = try planNext(out: live, index: index, window: (min: max(2, earliest - 4), target: target, max: retry))
             }
             if chosen == nil {
                 do { chosen = try fixedPlan(nil, out: live, outgoing: outgoing, incoming: incoming, index: index, window: window) }
@@ -1663,7 +1667,10 @@ extension Engine {
             shown.detail = [p.entryText, p.lead > 0 ? "\(p.lead)-bar lead" : "", p.harmony, p.tempo].filter { !$0.isEmpty }.joined(separator: " · ")
             markMove(p, from: live, in: &shown)
             mix = shown
-            note("Next: \(p.name)" + (p.exit.isEmpty ? "" : " on \(p.exit)") + (p.entryName.isEmpty ? "" : " · incoming \(p.entryText)"))
+            let toKey = (barsToKey(p, deck: live) ?? 0) * barPeriod(live)
+            let planned = Int((seconds(since: liveFrom) + toKey).rounded())
+            note("Next: \(p.name)" + (p.exit.isEmpty ? "" : " on \(p.exit)") + (p.entryName.isEmpty ? "" : " · incoming \(p.entryText)") +
+                 " · swap at \(planned) s of this turn (aim \(Int(share.rounded())) s)")
             try await ride(live, plan: p)
         }
         try await checkLive(live)

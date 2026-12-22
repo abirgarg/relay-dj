@@ -146,28 +146,28 @@ function artistList(name) {
 // `rise` is the move intensity at the start and end of the set (the energy
 // arc); `pace` is seconds per song.
 const STYLES = {
-    mainstage: { name: "Mainstage techno", leads: [16, 8, 32], rise: [0.45, 0.92], pace: [75, 150], curve: "mainstage",
+    mainstage: { name: "Mainstage techno", leads: [16, 8, 32], rise: [0.45, 0.92], pace: [62, 90], curve: "mainstage",
         moves: { dropSwap: 3, doubleDrop: 2.6, switchUp: 2.8, tensionSwitch: 2.5, layerBlend: 2.6, filterBlend: 2.1, rollingSwap: 2.3, echoBlend: 1.9, breathingBlend: 1.2 },
         fallback: ["layerBlend", "echoBlend", "filterBlend", "rollingSwap", "phraseCut"] },
-    techno: { name: "Hard techno", leads: [16, 32, 8], rise: [0.55, 0.85], pace: [60, 120], curve: "techno",
+    techno: { name: "Hard techno", leads: [16, 32, 8], rise: [0.55, 0.85], pace: [60, 88], curve: "techno",
         moves: { rollingSwap: 3, percussionTrade: 2.45, pressureSwap: 2.8, drumLayer: 2.6, echoBlend: 2.4, tensionSwitch: 1.8, switchUp: 1.3 },
         fallback: ["rollingSwap", "pressureSwap", "drumLayer", "percussionTrade", "echoBlend"] },
-    hypnotic: { name: "Hypnotic", leads: [32, 64, 16], rise: [0.3, 0.5], pace: [150, 330], curve: "hypnotic",
+    hypnotic: { name: "Hypnotic", leads: [32, 64, 16], rise: [0.3, 0.5], pace: [104, 150], curve: "hypnotic",
         moves: { hypnoticWeave: 3, pulseLayer: 2.6, breathingBlend: 2.8, filterBlend: 2.4, layerBlend: 1.9 },
         fallback: ["hypnoticWeave", "breathingBlend", "pulseLayer", "filterBlend", "layerBlend"] },
-    festival: { name: "Festival", leads: [8, 16], rise: [0.53, 0.96], pace: [55, 110], curve: "festival",
+    festival: { name: "Festival", leads: [8, 16], rise: [0.53, 0.96], pace: [50, 76], curve: "festival",
         moves: { anthemRise: 2.4, dropSwap: 3, doubleDrop: 3, switchUp: 3, tensionSwitch: 2.6, echoBlend: 1.6, layerBlend: 1.4, filterBlend: 1, phraseCut: 1.5 },
         fallback: ["anthemRise", "echoBlend", "phraseCut", "filterBlend", "layerBlend"] },
-    auto: { name: "Auto", leads: [16, 8, 32], rise: [0.4, 0.9], pace: [70, 170], curve: "mainstage",
+    auto: { name: "Auto", leads: [16, 8, 32], rise: [0.4, 0.9], pace: [64, 96], curve: "mainstage",
         moves: { anthemRise: 1.4, hookReveal: 1.6, drumAnswer: 1.6, callResponse: 1.6, percussionTrade: 1.8, pulseLayer: 1.5, dropSwap: 2.4, doubleDrop: 2, switchUp: 2.2, tensionSwitch: 2, layerBlend: 2.4, filterBlend: 2, rollingSwap: 2, echoBlend: 1.8, breathingBlend: 1.6, hypnoticWeave: 1.2, drumLayer: 1.4 },
         fallback: ["layerBlend", "echoBlend", "filterBlend", "breathingBlend", "phraseCut"] },
-    edit: { name: "Live edits", leads: [8, 16], rise: [0.38, 0.88], pace: [45, 90], curve: "edit",
+    edit: { name: "Live edits", leads: [8, 16], rise: [0.38, 0.88], pace: [48, 72], curve: "edit",
         moves: { hookReveal: 3, callResponse: 3, layerBlend: 1.9, switchUp: 3, echoBlend: 2.6, phraseCut: 2.4, dropSwap: 2.2, tensionSwitch: 1.8 },
         fallback: ["hookReveal", "callResponse", "phraseCut", "echoBlend", "layerBlend"] },
-    latin: { name: "Latin groove", leads: [8, 16], rise: [0.45, 0.72], pace: [75, 145], curve: "latin",
+    latin: { name: "Latin groove", leads: [8, 16], rise: [0.45, 0.72], pace: [62, 94], curve: "latin",
         moves: { percussionTrade: 3, drumAnswer: 2.8, layerBlend: 2.4, drumLayer: 2.2, filterBlend: 2.4, echoBlend: 2.2, dropSwap: 1.6 },
         fallback: ["percussionTrade", "drumAnswer", "layerBlend", "drumLayer", "filterBlend", "echoBlend"] },
-    cut: { name: "Cuts", leads: [8], rise: [0.7, 0.7], pace: [45, 270], curve: null,
+    cut: { name: "Cuts", leads: [8], rise: [0.7, 0.7], pace: [45, 66], curve: null,
         moves: { phraseCut: 3, switchUp: 2.6, callResponse: 1.8, echoBlend: 1, layerBlend: 1 },
         fallback: ["phraseCut", "callResponse", "echoBlend", "layerBlend"] },
     native: { name: "djay transitions", leads: [8], rise: [0.5, 0.5], pace: [45, 270], curve: null, moves: {}, fallback: ["native"] }
@@ -618,7 +618,7 @@ const exitRamp = (from, to, curve = "sCurve") => tech().crossfader.ramp({ at: fr
 // Fast loops (1, 1/2 and 1/4 beat) on the old song, let go exactly on the new
 // song's drop. Never into a slower song and never near the old song's end.
 function fastLoops(m, beats = 8) {
-    if (!m.intoDrop || m.caps.rolls !== true || m.caps.quantize !== true || !(m.inBpm >= m.bpm * 0.985)) return [];
+    if (!m.intoDrop || !outFilter(m) || m.caps.rolls !== true || m.caps.quantize !== true || !(m.inBpm >= m.bpm)) return [];
     return tech().loops.rollBuild({ deck: "out", drop: 0, beats, intoDrop: true, outEndBeat: m.outEndBeat });
 }
 // The same under a layer that plays on after the 1: thin while it loops.
@@ -1246,6 +1246,8 @@ function validateMove(plan, ctx = {}) {
         else if (nextBpm / ref - 1 <= -0.06 + 1e-10) add("tempo", 0, "Switch to a song 6 % or more slower");
         else if (!T.inLane(ref, nextBpm)) add("tempo", 0, "Tempo outside the lane");
     }
+    if (knownBpm(o.bpm) && nextBpm < o.bpm && sorted.some(s => s.do === "loop.rollTo"))
+        add("loop", 0, "No fast loops into a slower song");
 
     if (!inTempoLane(o.bpm, n.bpm)) add("tempo", 0, "Incoming playback tempo outside the lane");
     const tempo = sorted.filter(s => /^tempo\./.test(s.do));
@@ -1494,6 +1496,21 @@ function contrastScore(style, recent, id, want) {
     return 0;
 }
 
+// Listen for the new bass across the whole first phrase. Section names
+// are hints, never a level measurement. Count contiguous strong sections
+// together and give no credit for bars beyond the known prefix.
+function landingScore(profile, bar) {
+    let strong = 0, quiet = 0;
+    for (const s of profile) {
+        if (s.start >= bar + 8) break;
+        const bars = Math.min(s.end, bar + 8) - Math.max(s.start, bar);
+        if (bars <= 0) continue;
+        if (["drop", "groove", "hook"].includes(s.role)) strong += bars;
+        if (["intro", "build", "break", "outro"].includes(s.role)) quiet += bars;
+    }
+    return strong / 8 - quiet / 2;
+}
+
 // Plans one transition from both songs' structure. s = {
 //   out: {map, index, barsLeft, bpm, nativeBpm, key, energy, complete, originBar, provisional},
 //   in: {map, bpm, nativeBpm, key, energy},
@@ -1525,9 +1542,9 @@ function planHandoff(s, options = {}) {
     const outVocals = t.structure.vocalSections(out.map);
     const inVocals = t.structure.vocalSections(inc.map);
     const inProfile = t.structure.profile(inc.map);
+    const inComplete = inc.complete === true || t.structure.complete(inc.map);
     const lastEnd = outSections.length ? outSections[outSections.length - 1].end : 0;
     const complete = out.complete === true || (t.structure && t.structure.complete(out.map));
-    const role = name => t.structure ? t.structure.role(name) : sectionRole(name);
     const ids = options.only ? [options.only] : Object.keys(S.moves);
     const cache = new Map();
     const pairs = (opts) => {
@@ -1547,19 +1564,24 @@ function planHandoff(s, options = {}) {
         if (!options.only && recent.at(-1) === id) continue;                      // never the same move twice in a row
         if ((mv.landingDrop || mv.dropCut) && caps.drops === false) continue;
         if (mv.dropCut && caps.quantize !== true) continue;
+        const prepBars = Math.ceil((Math.max(mv.dropCut ? 20 : 12, matchLead) + 4) / 4);
         const leads = mv.dropCut ? [0] : mv.leads.filter(l => S.leads.includes(l) || options.only);
+        // A close, mapped boundary has the same eight-bar options as the
+        // grid fallback. Use only recipes with a compact trade sequence.
+        const compact = !mv.dropCut && !leads.includes(8) && (mv.compact || mv.leads.includes(8));
+        if (compact) leads.push(8);
         for (const lead of leads) {
             const tail = mv.exit / 4 + 2;
-            const prepBars = Math.ceil((Math.max(mv.dropCut ? 20 : 12, matchLead) + 4) / 4);
             const loops = !mv.dropCut && !mv.landingDrop && caps.loops === true && caps.quantize === true && lead >= 16 ? [null, { bars: 8, passes: 2 }] : [null];
             for (const loop of loops) {
                 const list = pairs(mv.dropCut ? { dropCut: true, tail, prepBars } : loop ? { lead, tail, prepBars, loop } : { lead, tail, prepBars });
                 for (const pair of list.slice(0, 24)) {
+                    if (compact && lead === 8 && pair.bars >= prepBars + 16) continue;
                     const context = sectionContext(out.map, pair.boundary);
                     const fit = mv.contexts[context];
                     if (fit === undefined) continue;
-                    const landing = pair.landing !== null && pair.landing !== undefined ? role(inc.map[pair.landing].name) : null;
-                    if (mv.landingDrop && t.phrase.role(inc.map[pair.landing]?.name) !== "drop") continue;
+                    const landing = t.phrase.role(inc.map[pair.landing]?.name);
+                    if (mv.landingDrop && landing !== "drop") continue;
                     const nextOut = outSections.find(x => x.start === pair.outBar);
                     if (mv.outDrop && (nextOut?.role !== "drop" || (key && key.score < 0.85))) continue;
                     let score = pair.score * 0.6 + (S.moves[id] || 0) + fit - Math.abs(mv.intensity - want) * 4 - variety(recent, id);
@@ -1575,6 +1597,19 @@ function planHandoff(s, options = {}) {
                         score -= 0.4;
                     }
                     const arrival = inProfile.find(x => x.start <= pair.inBar && x.end > pair.inBar);
+                    // A strong next phrase matters more than a label on the
+                    // exact swap. Keep enough of the tune left to play it.
+                    score += landingScore(inProfile, pair.inBar);
+                    const barsRemaining = (inProfile.at(-1)?.end ?? 0) - pair.inBar;
+                    if (inComplete) {
+                        score -= Math.max(0, (40 - barsRemaining) / 4);
+                    }
+                    // A drop an entire section late must not crowd out an
+                    // on-time answer. Give the first four bars room to breathe.
+                    const target = base.window.target;
+                    if (Number.isFinite(target)) {
+                        score -= Math.max(0, pair.bars - target - 4) * 0.32;
+                    }
                     const clash = vocalOverlap(outVocals, inVocals, pair, mv.exit / 4);
                     if (clash && mv.outDrop) continue;
                     // Favour one clear lead, especially when revealing a hook.
@@ -1731,13 +1766,42 @@ function exitPoint(s) {
     }
     return { at: Math.max(elapsed + 4, Math.min(latest, wanted)), bars: 0 };
 }
-// Seconds each song gets. Hard techno 60–120 s, festival and edits move
-// fast like a main-stage set, hypnotic sets let songs breathe.
+// Estimate the pool of songs before a tempo is known. The actual exchange
+// is chosen in bars once the live deck has a clock and a measured tempo.
 function trackShare(totalSeconds, trackCount, duration, style) {
     const even = totalSeconds / Math.max(1, trackCount);
     const cap = Number.isFinite(duration) && duration > 0 ? duration * 0.82 : 240;
     const pace = STYLES[resolveStyle(style)].pace;
     return Math.max(pace[0], Math.min(cap, even, pace[1]));
+}
+
+// Times are measured from the last confirmed Play, including the incoming
+// layer. An opening deserves its own shape, even in a long set. Later turns
+// alternate a shorter answer with room to hear a new hook after a big drop.
+function turnSeconds(total, count, duration, style, bpm, index, progress, shape, recent = []) {
+    const s = resolveStyle(style), even = trackShare(total, count, duration, s);
+    if (!validBpm(bpm) || s === "native") return even;
+    const bar = 240 / bpm;
+    const opening = { mainstage: 32, auto: 32, festival: 24, edit: 24, techno: 32, hypnotic: 56, latin: 32, cut: 24 };
+    const target = Math.round(even / (8 * bar)) * 8;
+    const last = MOVES[recent.at(-1)];
+    const breathe = last && last.intensity >= 0.8;
+    const push = !breathe && (intensityTarget(s, progress, shape) >= 0.78 || index % 3 === 0);
+    const floor = s === "hypnotic" ? 48 : ["edit", "cut", "festival"].includes(s) ? 24 : 32;
+    const bars = index <= 1 ? Math.min(opening[s], target)
+        : Math.max(floor, target + (breathe ? 8 : push ? -8 : 0));
+    const durationCap = Number.isFinite(duration) && duration > 0 ? duration * 0.82 : Infinity;
+    return Math.min(durationCap, STYLES[s].pace[1] + (breathe ? bar * 4 : 0), Math.max(16, bars) * bar);
+}
+
+// Constrain the exchange to a nearby phrase. If preparation ran late, leave
+// a fresh compact layer and its full tempo setup. A retry can widen by four
+// bars for odd section lengths, never to the entire rest of the song.
+function turnWindow(share, lived, bar, latest) {
+    if (![share, lived, bar, latest].every(Number.isFinite) || bar <= 0 || latest < 2) return null;
+    const target = Math.min(latest, Math.max(16, (share - lived) / bar));
+    const min = Math.max(2, target - 8);
+    return { min, target, max: Math.min(latest, target + 8), retry: Math.min(latest, target + 12) };
 }
 
 // ------------------------------------------------------------- verdict
@@ -1806,4 +1870,4 @@ function extrasVerdict(r) {
     return f.length ? "PASS" : "INCONCLUSIVE";
 }
 
-if (typeof module !== "undefined") module.exports = { camelot, camelotLabel, keyRelation, tempoRelation, inTempoLane, estimateEnergy, energyTarget, artistList, planSet, chooseMove, moveSteps, exitPoint, trackShare, MOVES, STYLES, resolveStyle, intensityTarget, checkVerdict, gradual, rankNext, sectionRole, songShape, boundariesAhead, sectionContext, planHandoff, auditionReason, validateMove, buildSteps, moveContext, simulateMix };
+if (typeof module !== "undefined") module.exports = { camelot, camelotLabel, keyRelation, tempoRelation, inTempoLane, estimateEnergy, energyTarget, artistList, planSet, chooseMove, moveSteps, exitPoint, trackShare, turnSeconds, turnWindow, MOVES, STYLES, resolveStyle, intensityTarget, checkVerdict, gradual, rankNext, sectionRole, songShape, boundariesAhead, sectionContext, planHandoff, auditionReason, validateMove, buildSteps, moveContext, simulateMix };

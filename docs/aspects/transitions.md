@@ -226,16 +226,20 @@ Latin groove brings percussion to 38% then to centre. At −24 the hats trade. A
 
 ## Styles
 
-| id | Name | Moves (weight) | Leads | Pace (s/song) |
+The planning range estimates how many songs to prepare. A measured tempo turns that estimate into a phrase target from the verified Play, including the overlap. The first target is 32 bars for Mainstage, Auto, Hard techno or Latin groove, 24 for Festival, Live edits or Cuts and 56 for Hypnotic. The runner leaves time for an opening gesture. A strong drop earns room for an answer before the next swap. A peak or every third turn can bring it forward.
+
+A mapped exchange can move one eight-bar phrase either side of the target. An odd-length section gets another four bars on retry. Slow loads reserve fresh tempo preparation and a verified layer. If the map has no appropriate change in that window, prefer a guarded phrase blend. A bass landing earns credit for a sustained groove, hook or drop and loses it for eight bars of break or an entry too near the end. These are section-label heuristics. Loudness still needs a recording.
+
+| id | Name | Moves (weight) | Leads | Planning range (s) |
 |---|---|---|---|---|
-| `mainstage` (default) | Mainstage techno | dropSwap, doubleDrop, switchUp, tensionSwitch, layerBlend, filterBlend, rollingSwap, echoBlend, breathingBlend | 16, 8, 32 | 75–150 |
-| `techno` | Hard techno | rollingSwap, pressureSwap, percussionTrade, drumLayer, echoBlend, tensionSwitch, switchUp | 16, 32, 8 | 60–120 |
-| `hypnotic` | Hypnotic | hypnoticWeave, pulseLayer, breathingBlend, filterBlend, layerBlend | 32, 64, 16 | 150–330 |
-| `festival` | Festival | anthemRise, dropSwap, doubleDrop, switchUp, tensionSwitch, echoBlend, layerBlend, filterBlend, phraseCut | 8, 16 | 55–110 |
-| `auto` | Auto | all library moves | 16, 8, 32 | 70–170 |
-| `edit` | Live edits | hookReveal, callResponse, switchUp, echoBlend, phraseCut, layerBlend, dropSwap, tensionSwitch | 8, 16 | 45–90 |
-| `latin` | Latin groove | drumAnswer, percussionTrade, layerBlend, drumLayer, filterBlend, echoBlend, dropSwap | 8, 16 | 75–145 |
-| `cut` | Cuts | phraseCut, switchUp, callResponse, echoBlend, layerBlend | 8 | 45–270 |
+| `mainstage` (default) | Mainstage techno | dropSwap, doubleDrop, switchUp, tensionSwitch, layerBlend, filterBlend, rollingSwap, echoBlend, breathingBlend | 16, 8, 32 | 62–90 |
+| `techno` | Hard techno | rollingSwap, pressureSwap, percussionTrade, drumLayer, echoBlend, tensionSwitch, switchUp | 16, 32, 8 | 60–88 |
+| `hypnotic` | Hypnotic | hypnoticWeave, pulseLayer, breathingBlend, filterBlend, layerBlend | 32, 64, 16 | 104–150 |
+| `festival` | Festival | anthemRise, dropSwap, doubleDrop, switchUp, tensionSwitch, echoBlend, layerBlend, filterBlend, phraseCut | 8, 16 | 50–76 |
+| `auto` | Auto | all library moves | 16, 8, 32 | 64–96 |
+| `edit` | Live edits | hookReveal, callResponse, switchUp, echoBlend, phraseCut, layerBlend, dropSwap, tensionSwitch | 8, 16 | 48–72 |
+| `latin` | Latin groove | drumAnswer, percussionTrade, layerBlend, drumLayer, filterBlend, echoBlend, dropSwap | 8, 16 | 62–94 |
+| `cut` | Cuts | phraseCut, switchUp, callResponse, echoBlend, layerBlend | 8 | 45–66 |
 | `native` | djay transitions | djay's own | n/a | 45–270 |
 
 `planHandoff` scores each phrase-aligned pair from `phrase.candidates` (per lead, plus the drop-cut and intro-loop variants) for every style move that fits the section context. The score combines:
