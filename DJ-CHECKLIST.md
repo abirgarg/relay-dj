@@ -14,7 +14,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | A4 Closing the board leaves the set running | Built | Window close keeps session, menu bar Release remains. Live interaction pending. |
 | A5 Adopt one live deck only from the UI | Built | Automatic runs require pause. Adoption is reserved for the UI. |
 | A6 Monitor remaining time and confirm a stall | Built, live retest required | Active with an unchanged counter for 2.5 s over at least three samples halts the set. Replacement songs and manual fader movement release control. Tests/flow.test.js exercises the production monitor. |
-| A7 Recover from an unavailable stream | Live-verified | The owner's 18:27 set: "Could not load track" closed, another song loaded, eight mixes to the end. The sheet form of the alert has only offline tests. |
+| A7 Recover from an unavailable stream | Live-verified | The owner's 18:27 set: "Could not load track" closed, another song loaded, eight mixes to the end. The sheet form of the alert has only offline tests. Set 22 (FCBA8511) closed two more alerts; refused songs are now remembered and tried last. |
 | A9 A failed mix or load doesn't end the set | Offline tested | `recoverMix`: one song plays on, settings return, the mix is tried again (`Tests/TransportReplay.swift`). `skipSong`: a song that can't be prepared is replaced (`Tests/AuditionReplay.swift`). |
 | A10 Songs that arrive late at the start | Offline tested | 970 simulated starts (`Tests/StartReplay.swift`). |
 | A8 Live board and smooth updates | Built, live pending | Clock uses the music deadline. The board and HUD show real levels and unknown states. Confirm redraw effort and readable progress under load. |
@@ -56,7 +56,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 
 | Requirement | Status | Evidence or next check |
 |---|---|---|
-| D1 Offline checks | Passed 22 Dec | Full suite in one run on `15fcff9`: 253 JavaScript and Swift replay tests, lanes, styles, runtime, probe, mix QA. |
+| D1 Offline checks | Passed 22 Dec | Full suite in one run on `d75d3c2`: 255 JavaScript and Swift replay tests, lanes, styles, runtime, probe, mix QA. |
 | D2 Live feature check | Inconclusive | 837E06A7 before mapping fixes had 15 verified items, three unavailable and two failures. New signed check required. |
 | D3 Ten starts and four hidden 12-minute sets | Open | Starts: 3 of 3. Sets: Mainstage passed once (set 15). Techno failed three times (sets 18 to 20) for causes that are now fixed offline. Hypnotic and Festival not run yet. |
 | D4 Listening session | Pending | Only measured runs and actual listener choices count |
