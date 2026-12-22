@@ -17,6 +17,11 @@ extension Engine {
         link.windowRebound = { [weak controls] in controls?.rescan() }
         link.automationActive = { [weak self] in self?.rampsActive == true || self?.crossfaderState.pending != nil }
         link.automationPulse = { [weak self] in try self?.automationTick() }
+        link.mixing = { [weak self] in
+            guard let moves = self?.movesState else { return true }
+            return moves.running && !moves.solo
+        }
+        link.resumed = { [weak self] pause in self?.holdTempoRide(for: pause) }
         link.loadExpected = { [weak self] in
             guard let flow = self?.flowState else { return false }
             return flow.hasControl && (flow.loadingTitle != nil || flow.pendingStream != nil)
@@ -100,6 +105,26 @@ extension Engine {
     }
 
     // MARK: library and loading
+    /// The owner may look around in djay's library while a song plays. The
+    /// next load needs the set's playlist, so wait for it as long as the song
+    /// allows. Nothing is pressed or selected for them.
+    func waitForPlaylist() async throws {
+        guard let djay, let link, let live = flowState.live, let name = selectedPlaylist else { return }
+        var asked = false
+        while djay.sourceSelection == false || djay.playlistMatches(name) == false {
+            guard runway(live) > FlowPolicy.reserve(bar: barPeriod(live)) else { return }    // load() says what is missing
+            if !asked {
+                asked = true
+                evidence?.feature("library.wait", live, "another view is open")
+                note("Another library view is open · waiting for the set's playlist")
+            }
+            say("Open the set's playlist in djay again, so Relay can load the next song")
+            try await link.wait(0.4)
+            try await checkLive(live)
+        }
+        if asked { note("The set's playlist is back"); djay.rescan() }
+    }
+
     func waitForTable(_ playlist: String, limit: Int = 240) async throws -> [TrackRow] {
         guard let djay, let link else { throw CancellationError() }
         let reading = ContinuousClock.now
@@ -196,6 +221,7 @@ extension Engine {
     func load(_ requested: TrackRow, on deck: Int) async throws {
         guard let djay, let link else { throw CancellationError() }
         try await link.recoveringWindow {}
+        try await waitForPlaylist()
         if flowState.pendingStream == deck { try yieldToLateSong() }
         guard !playing(deck) else {
             flowState.hasControl = false
@@ -379,10 +405,9 @@ extension Engine {
         let loaded = djay.read(deck)
         let source = djay.read(other)
         guard let muted = faderToward(deck), muted <= 0.005, source.playKnown,
-              source.playing == before[other].playing, normalized(source.title) == normalized(before[other].title),
-              djay.sourceIsAppleMusic, djay.selectedPlaylist() == name else {
+              source.playing == before[other].playing, normalized(source.title) == normalized(before[other].title) else {
             flowState.hasControl = false
-            throw BridgeIssue("The mixer or library changed. Control released.")
+            throw BridgeIssue("The mixer changed while a song loaded. Control released.")
         }
         guard stable >= 2, loaded.playKnown, normalized(loaded.title) == want,
               loaded.duration == duration, (loaded.remaining ?? 0) > 0 else {
@@ -1557,6 +1582,7 @@ extension Engine {
             if !expanded, index > 1, preparationTimeAvailable() > 45, glideDeck == nil {
                 let shortlisted = try ranked(rows, against: live, used: used, progress: progress)
                 if shortlisted.count < 6 {
+                    try await waitForPlaylist()
                     rows = try await waitForTable(name)
                     recallAnalysis(rows)
                     expanded = true

@@ -66,6 +66,12 @@ extension Engine {
     func ramp(_ lane: Lane, to target: Double, beats: Double, beat: Double, curve: Curve = .sCurve) {
         ramp(lane, to: target, seconds: beats * beat, curve: curve)
     }
+    /// A song that plays alone goes on with its tempo ride where it stopped.
+    /// In a mix every control stays tied to the beat.
+    func holdTempoRide(for pause: Double) {
+        guard link?.mixing?() == false else { return }
+        for lane in Array(automation.ramps.keys) where lane.kind == "tempo" { automation.ramps[lane]?.hold(for: pause) }
+    }
     var rampsActive: Bool { !automation.ramps.isEmpty }
     func rampActive(_ lane: Lane) -> Bool { automation.ramps[lane] != nil }
 

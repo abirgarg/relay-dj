@@ -10,7 +10,12 @@ struct BridgeIssue: LocalizedError {
 /// djay shows a dialog or is redrawing its main window. Input waits until the
 /// same window is back, for a short time only (DjayLink.recoveringWindow).
 struct WindowUnavailable: LocalizedError {
-    var errorDescription: String? { "Control released. djay showed a dialog or changed its window." }
+    /// The owner has a menu or djay's search open. Keys would land in it.
+    var inUse = false
+    var errorDescription: String? {
+        inUse ? "Control released. Close the menu or leave the djay search field."
+              : "Control released. djay showed a dialog or changed its window."
+    }
 }
 
 // The one external process Relay addresses.

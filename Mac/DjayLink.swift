@@ -108,11 +108,19 @@ final class DjayLink {
     func extend(by seconds: Double) { deadline = deadline.advanced(by: .seconds(seconds)) }
     func cancel() { cancelled = true; releaseKeys() }
 
+    /// True while two songs overlap or are about to. Unknown counts as mixing.
+    var mixing: (() -> Bool)?
+    /// Called with the seconds that Relay had to wait for djay.
+    var resumed: ((Double) -> Void)?
+
     /// Wait only for a transient window error. The body must have at most
     /// one dispatch, last, so a delivered shortcut can never be replayed.
     /// All other errors (including user input, timeout and cancellation) exit.
     func recoveringWindow<T>(_ body: () throws -> T) async throws -> T {
-        var limit = min(deadline, .now.advanced(by: .seconds(2.5)))
+        // A song that plays alone needs no input for a while. In a mix every
+        // second counts, so give up soon and let the set recover from there.
+        var limit = min(deadline, .now.advanced(by: .seconds(mixing?() == false ? 20 : 2.5)))
+        let began = ContinuousClock.now
         var waiting = false, closedAlert = false
         while true {
             do {
@@ -121,15 +129,20 @@ final class DjayLink {
                 if waiting {
                     windowRecoveries += 1
                     log?("djay window verified · resumed")
+                    let gone = began.duration(to: .now).components
+                    resumed?(Double(gone.seconds) + Double(gone.attoseconds) / 1e18)
                 }
                 return result
-            } catch is WindowUnavailable {
+            } catch let lost as WindowUnavailable {
                 if !closedAlert, try closeLoadAlert() {
                     closedAlert = true          // one press; a second alert here releases
                     limit = min(deadline, .now.advanced(by: .seconds(2.5)))
                 }
-                guard ContinuousClock.now < limit else { throw WindowUnavailable() }
-                if !waiting { log?("Waiting for djay’s main window"); waiting = true }
+                guard ContinuousClock.now < limit else { throw lost }
+                if !waiting {
+                    log?(lost.inUse ? "A djay menu or its search is open · Relay waits" : "Waiting for djay’s main window")
+                    waiting = true
+                }
                 try await Task.sleep(for: .milliseconds(60))
                 if let same = mainWindowRebuilt(root, pid: pid, number: windowNumber), !CFEqual(same, window) {
                     window = same
@@ -210,9 +223,7 @@ final class DjayLink {
             let role = axText(focus, "AXRole")
             guard !role.isEmpty else { throw WindowUnavailable() }
             if role == "AXSheet" || role == "AXDialog" || role == "AXSystemDialog" { throw WindowUnavailable() }
-            if Self.blockingRoles.contains(role) {
-                throw BridgeIssue("Control released. Close the menu or leave the djay search field.")
-            }
+            if Self.blockingRoles.contains(role) { throw WindowUnavailable(inUse: true) }
         }
         try sessionGate?()
     }

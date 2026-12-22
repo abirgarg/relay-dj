@@ -51,6 +51,7 @@ final class Engine: DeckOps {
     let options = (style: "test", pauseAtEnd: false, userInitiatedSet: true)
     var djay: Engine? { self }
     var link: Engine? { self }
+    var mixing: (() -> Bool)?, resumed: ((Double) -> Void)?
     var cancelled = false
     var automationActive: (() -> Bool)?
     var loadExpected: (() -> Bool)?

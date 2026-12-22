@@ -341,6 +341,7 @@ extension Engine {
             if first != nil {
                 // Reconcile only this gesture's own settings, never any deck
                 // controls after a takeover or an unconfirmed identity.
+                try await link.recoveringWindow {}
                 try await checkLive(live)
                 if let lane, rampActive(lane) { try await settle(lane, timeout: 2) }
                 if accent.kinds.contains("loop") { await tidyLoops(live) }

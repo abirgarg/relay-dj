@@ -170,6 +170,26 @@ enum RuntimeRunner {
         precondition(!LoadAlert.matches(role: "AXPopover", subrole: "", modal: true, attached: true, nodes: [title, ok]))
         precondition(!alert([title, ok], modal: false) && !alert([title, ok], role: "AXSheet"))
         precondition(!alert([title, ok], subrole: "AXStandardWindow") && !alert([title, ok], subrole: "AXSystemDialog"))
+        // A tempo ride that had to wait goes on at its own rate. Without the
+        // hold it would make up for the lost time at once.
+        for held in [true, false] {
+            let zero = ContinuousClock.now
+            var ride = Ramp(lane: .tempo(0), from: 0, to: 0.02, start: zero, seconds: 40, curve: .linear, sent: 0, lastSend: nil, lastRead: zero)
+            func run(_ range: Range<Int>) -> Int {
+                var keys = 0
+                for tick in range {
+                    let now = zero.advanced(by: .milliseconds(tick * 20)), sent = ride.sent
+                    _ = try? ride.advance(at: now, quantum: 0.0008, learn: false, gap: 0.04, sentAt: { now }, read: { sent }, send: { _ in keys += 1 })
+                }
+                return keys
+            }
+            precondition(run(0..<500) > 3)                  // 10 s of the ride
+            if held { ride.hold(for: 15) }                  // then 15 s without djay
+            let burst = run(1250..<1300)                    // the first second back
+            precondition(held ? burst <= 2 : burst > 5, "\(held) \(burst)")
+        }
+        precondition(WindowUnavailable(inUse: true).localizedDescription.contains("search field"))
+        precondition(!WindowUnavailable().inUse && WindowUnavailable().localizedDescription.contains("dialog"))
         // Song accents: every four bars in the loud styles, a whole bar before
         // the ride's end, and now and then a full phrase for a bigger one.
         func line(_ current: Double, _ style: String, last: Double? = nil, bars: Double = 40, long: Bool = false) -> Double? {

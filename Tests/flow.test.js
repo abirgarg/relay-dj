@@ -174,9 +174,12 @@ test("load checks the real selection, transport, clock and silence after the sel
 
 test("redraw recovery is bounded, rechecks control and never accepts a different main window", () => {
     const retry = link.split("func recoveringWindow")[1].split("private static let blockingRoles")[0];
-    assert.match(retry, /min\(deadline, .*seconds\(2\.5\)/);
+    // Short while two songs overlap or if that isn't known, longer for a song that plays alone.
+    assert.match(retry, /min\(deadline, .*seconds\(mixing\?\(\) == false \? 20 : 2\.5\)/);
+    assert.match(retry, /closedAlert = true[^}]*min\(deadline, .*seconds\(2\.5\)/);
     assert.match(retry, /try ensureControl\(\)\s+let result = try body\(\)/);
-    assert.match(retry, /catch is WindowUnavailable/);
+    assert.match(retry, /catch let lost as WindowUnavailable/);
+    assert.match(link, /blockingRoles\.contains\(role\) \{ throw WindowUnavailable\(inUse: true\) \}/);
     assert.doesNotMatch(retry, /postToPid|automationPulse|extend\(/);
     assert.match(ax, /CFEqual\(w, main\)/);
     assert.match(ax, /number\(w, "AXWindowNumber"\) == expected/);

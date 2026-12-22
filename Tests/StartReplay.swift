@@ -169,6 +169,9 @@ final class Engine {
     @discardableResult func refresh() -> [DeckReading] { decks = [sim.read(0), sim.read(1)]; return decks }
     func preparationTimeAvailable() -> Double { flowState.live == nil ? .infinity : 120 }
     func note(_ s: String) { notes.append(s) }
+    func say(_ s: String) {}
+    func barPeriod(_ d: Int) -> Double { 2 }
+    func runway(_ d: Int) -> Double { sim.decks[d].length - sim.decks[d].at }
     func setDeckState(_ d: Int, _ s: String) {}
     func recoverPads(_ d: Int) async {}
     var caps = [String: Bool]()
@@ -268,14 +271,12 @@ for fault in ["source", "playlist", "table", "row", "after selection"] {
     precondition(s.scans == 1 && s.selections == 1 && s.loads == 1 && s.selected == 102, fault)
     precondition(e.flowState.hasControl && s.decks[1].song?.title == "Song 2" && !s.decks[1].playing)
 }
-for fault in ["other source", "other playlist", "artist", "title", "unreadable", "fader", "playing", "release", "after selection", "live changed", "changed on scan"] {
+for fault in ["artist", "title", "unreadable", "fader", "playing", "release", "after selection", "live changed", "changed on scan"] {
     let e = fresh(), s = e.sim
     s.decks[0] = Deck(song: s.library[0], at: 20, playing: true)
     _ = try await e.verifyStart(allowAdoption: true)
     let target = e.row(2), began = s.time
     switch fault {
-    case "other source": s.sourceSelection = false; s.playlist = nil
-    case "other playlist": s.sourceSelection = nil; s.playlist = "different"
     case "artist": s.artistOverride = "different"
     case "title": s.library.swapAt(2, 3)
     case "after selection": s.events = [(s.time + 0.08, { $0.selected = 3 })]
@@ -296,6 +297,29 @@ for fault in ["other source", "other playlist", "artist", "title", "unreadable",
         precondition(!e.flowState.hasControl && s.loads == 0 && s.selections == (fault == "after selection" ? 1 : 0), fault)
         let scans = fault == "unreadable" ? 2 : ["playing", "fader", "release", "live changed", "changed on scan"].contains(fault) ? 1 : 0
         precondition(s.scans == scans && s.time - began < 0.5, fault)
+    }
+}
+
+// Live 22 Dec: the owner opened another playlist, or another music source,
+// right after a mix. Relay presses nothing, waits, and loads the next song as
+// soon as the set's playlist is back. If the song that plays is nearly over,
+// it stops waiting.
+for view in ["playlist", "source"] {
+    for back in [true, false] {
+        let e = fresh(), s = e.sim
+        s.decks[0] = Deck(song: s.library[0], at: 20, playing: true)
+        _ = try await e.verifyStart(allowAdoption: true)
+        if view == "playlist" { s.playlist = "different" } else { s.sourceSelection = false }
+        let away = s.time
+        if back { s.events = [(away + 25, { $0.playlist = "set"; $0.sourceSelection = true })] }
+        do {
+            try await e.load(e.row(2), on: 1)
+            precondition(back && s.time >= away + 25 && s.loads == 1 && s.decks[1].song?.title == "Song 2", view)
+            precondition(e.flowState.hasControl && e.notes.contains { $0.contains("playlist is back") }, view)
+        } catch let error as BridgeIssue {
+            precondition(!back && s.loads == 0 && s.selections == 0 && s.toggles.isEmpty, "\(view) \(error)")
+            precondition(s.decks[0].playing && e.runway(0) >= 40, "\(e.runway(0))")
+        }
     }
 }
 

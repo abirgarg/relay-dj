@@ -129,7 +129,7 @@ struct Ramp {
     let lane: Lane
     let from: Double
     let to: Double
-    let start: ContinuousClock.Instant
+    private(set) var start: ContinuousClock.Instant
     let seconds: Double
     let curve: Curve
     var sent: Double                     // the value Relay has commanded so far
@@ -155,6 +155,13 @@ struct Ramp {
         lastUp = old.lastUp
         reversedAt = old.reversedAt
         lostSteps = old.lostSteps
+    }
+
+    /// Nothing could be sent for a while: go on from the same point instead
+    /// of catching up at once.
+    mutating func hold(for pause: Double) {
+        guard pause.isFinite, pause > 0 else { return }
+        start = start.advanced(by: .seconds(pause))
     }
 
     /// Advance one slice. The simulated clock uses this exact algorithm.
