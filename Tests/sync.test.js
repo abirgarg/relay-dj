@@ -40,6 +40,7 @@ test("Swift replays consecutive tempo links, native SYNC, interrupted glides, ta
         "extension Engine {",
         part("Engine+Flow", "    func requirePausedDecks(", "    /// Remembers"),
         part("Engine+Transport", "    func playing(", "    func play("),
+        part("Engine+Flow", "    func finishTempoForPlanning(", "    func mixNext("),
         "}",
         'let plansJSON = #"' + JSON.stringify(plans) + '"#',
         fs.readFileSync(path.join(__dirname, "SyncReplay.swift"), "utf8")

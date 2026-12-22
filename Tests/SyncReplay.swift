@@ -105,6 +105,7 @@ final class Engine {
     func laneValue(_ lane: Lane) -> Double? { mixer.read(lane.deck!).pitch }
     func note(_ line: String) {}
     var replaced = false
+    func checkLive(_ d: Int) async throws { precondition(mixer.decks[d].playing) }
     func ownsPair() -> Bool { flowState.hasControl && !replaced }
     func refresh() -> [DeckReading] { (0...1).map(mixer.read) }
     func seconds(since instant: ContinuousClock.Instant) -> Double {
@@ -244,6 +245,26 @@ blend.mixer.decks[0].bpm = 124
 try await blend.handoff("blend", finish: false)
 try await blend.handoff("blend")
 await blend.park()
+
+// Set 16: planning interrupts a tempo ride. Every real position must be
+// confirmed through djay's rounded display; a lost press must not be.
+for k in -48...48 {
+    let sent = Double(k) * Lane.tempoStep
+    for lost in [false, true] {
+        let e = Engine()
+        e.mixer.decks[0].playing = true
+        e.mixer.decks[0].pitch = lost ? sent - 2 * Lane.tempoStep : sent
+        e.automation.ramps[.tempo(0)] = Ramp(lane: .tempo(0), from: 0, to: sent, start: e.mixer.now, seconds: 1,
+                                             curve: .linear, sent: sent, lastSend: nil, lastRead: e.mixer.now)
+        e.tempoState.gliding = 0
+        e.glideDeck = 0
+        do {
+            try await e.finishTempoForPlanning(0)
+            precondition(!lost, "accepted two missing presses at step \(k)")
+            precondition(e.glideDeck == nil && !e.rampsActive && e.mixer.nudges == 0)
+        } catch let issue as BridgeIssue { precondition(lost, "refused real step \(k): \(issue)") }
+    }
+}
 
 let manual = Engine()
 manual.options.sync = false

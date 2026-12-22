@@ -1291,7 +1291,7 @@ extension Engine {
         retireGlide()
         for i in 0...55 {
             try Task.checkCancellation()
-            if let value = laneValue(.tempo(live)), abs(value - ramp.sent) < 0.0005 {
+            if let value = laneValue(.tempo(live)), abs(value - ramp.sent) < Lane.tempo(live).displayError + 0.0001 {
                 try await checkLive(live)
                 guard ownsPair() else { throw BridgeIssue("The song changed during the tempo ride.") }
                 tempoState.targets[live] = value
