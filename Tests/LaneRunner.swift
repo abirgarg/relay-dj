@@ -6,6 +6,7 @@ import Foundation
 struct LaneRunner {
     struct Sim {
         var ramp: Ramp
+        let origin: ContinuousClock.Instant     // a retargeted ramp starts later
         var q: Double
         var learn: Bool
         let hardware: Double
@@ -19,6 +20,7 @@ struct LaneRunner {
              _ hardware: Double, _ curve: Curve, learn: Bool = false) {
             self.ramp = Ramp(lane: lane, from: from, to: to, start: start, seconds: seconds,
                              curve: curve, sent: from, lastRead: start)
+            self.origin = start
             self.hardware = hardware
             q = learn ? 0.05 : hardware
             position = from
@@ -32,7 +34,7 @@ struct LaneRunner {
                 deliveries.removeFirst()
             }
             let gap = ramp.lane == .crossfader ? 0.012 : ramp.lane.kind == "tempo" ? 0.04 : 0.015
-            let target = ramp.start.advanced(by: .milliseconds(ms))
+            let target = origin.advanced(by: .milliseconds(ms))
             var slice = ramp
             let result = try slice.advance(at: target, quantum: q, learn: learn, gap: gap, read: {
                 lastRead = ms
@@ -112,6 +114,41 @@ struct LaneRunner {
             for ms in stride(from: 0, through: 1000, by: 8) { try missing.tick(ms, frozen: true) }
             fatalError("Missing dispatch accepted")
         } catch is BridgeIssue { precondition(missing.sends == 1 && !missing.completed) }
+
+        // A step learned too small (a rounded display): adopt the reading and
+        // never travel more than the presses of one read interval past the goal.
+        for up in [true, false] {
+            let goal = up ? 0.8 : 0.2
+            var sim = Sim(.eq(0, .low), start, 0.5, goal, 3, 0.05, .linear)
+            sim.q = 0.03
+            var past = 0.0
+            for ms in stride(from: 0, through: 6500, by: 8) {
+                try sim.tick(ms)
+                past = max(past, (sim.position - goal) * (up ? 1 : -1))
+            }
+            precondition(sim.completed && past <= 0.051, "small learned step overshot by \(past)")
+        }
+        // Retarget mid-flight, onwards and backwards, with late readings and
+        // with the step size still being measured.
+        for latency in [16, 96, 160, 320] {
+            for learn in [true, false] {
+                for turn in stride(from: 24, through: 1000, by: 40) {
+                    for goal in [0.2, 0.9] {
+                        var sim = Sim(.volume(1), start, 0.4, 0.8, 1.5, 0.025, .linear, learn: learn)
+                        for ms in stride(from: 0, to: turn, by: 8) { try sim.tick(ms, delay: latency) }
+                        let old = sim.ramp
+                        sim.ramp = Ramp(lane: old.lane, from: old.sent, to: goal,
+                                        start: start.advanced(by: .milliseconds(turn)), seconds: 1.5, curve: .linear,
+                                        sent: old.sent, lastRead: start.advanced(by: .milliseconds(turn)))
+                        sim.ramp.inherit(old)
+                        for ms in stride(from: turn, through: turn + 5000, by: 8) { try sim.tick(ms, delay: latency) }
+                        precondition(sim.completed && abs(sim.position - goal) < 0.013,
+                                     "retarget lost: \(latency) \(learn) \(turn) \(goal)")
+                    }
+                }
+            }
+        }
+        print("PASS · small learned step and mid-flight retargets")
 
         func instant(_ ms: Int) -> ContinuousClock.Instant { start.advanced(by: .milliseconds(ms)) }
         var slow = Ramp(lane: .tempo(0), from: 0, to: 0.006, start: start, seconds: 0,

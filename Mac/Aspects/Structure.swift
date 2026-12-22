@@ -258,7 +258,9 @@ extension Engine {
         let key = track.key
         let cached = structureState.cache[key].flatMap { $0.sections.first == opening ? $0 : nil }
         if cached == nil { structureState.cache[key] = nil }
-        let hit = cached?.complete == true
+        // A map scanned before djay's labels (all plain phrases) is re-scanned.
+        let plain = cached?.sections.allSatisfy { ["phrase", "trim"].contains($0.name.lowercased()) } ?? true
+        let hit = cached?.complete == true && !plain
         var complete = hit
         var usedPrefix = false
         if hit, let cached {
@@ -469,7 +471,8 @@ extension Engine {
         for (i, s) in map.enumerated() {
             defer { if s.name.lowercased() != "trim" { start += s.bars } }
             guard s.bars >= left else { continue }
-            if !r.section.isEmpty && s.name != r.section { continue }
+            // A section scanned before djay labelled it is a plain "Phrase".
+            if !r.section.isEmpty && s.name != r.section && s.name != "Phrase" { continue }
             let at = Double(start + s.bars - left)
             // Never match a later, identically named section back into a
             // truncated map. Trim and whole-second clocks add some skew.

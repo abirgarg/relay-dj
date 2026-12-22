@@ -248,6 +248,8 @@ private final class FXUse {
 }
 
 struct SongFXState {
+    var occupied: Bool { use != nil || panel != nil }
+    var active: Bool { use?.switchedOn == true }
     fileprivate var discovering = false
     fileprivate var panel: FXPanel?
     fileprivate var use: FXUse?

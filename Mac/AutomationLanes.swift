@@ -122,8 +122,21 @@ struct Ramp {
     var steps = 0
     private(set) var learningFrom: Double? = nil
     private(set) var learningUp = false
+    private(set) var lastUp: Bool?                       // direction of the last press
+    private(set) var reversedAt: ContinuousClock.Instant? // when the presses last changed direction
     private(set) var stalledSince: ContinuousClock.Instant? = nil
     private(set) var lastMeasured: Double? = nil
+
+    /// A retarget continues from the commanded position: AX can trail the
+    /// last press, and a step still being measured must not be measured twice.
+    mutating func inherit(_ old: Ramp) {
+        learningFrom = old.learningFrom
+        learningUp = old.learningUp
+        lastMeasured = old.lastMeasured
+        lastSend = old.lastSend
+        lastUp = old.lastUp
+        reversedAt = old.reversedAt
+    }
 
     /// Advance one slice. The simulated clock uses this exact algorithm.
     /// A scheduled press only predicts the value. Finish requires a fresh
@@ -173,7 +186,16 @@ struct Ramp {
             // Retain the projected position until confirmed or fail closed.
             let moved = abs(actual - (lastMeasured ?? from)) > q * 0.25
             lastMeasured = actual
-            if abs(actual - sent) > q * 0.6 && learned == nil {
+            // A lagging display can only trail the commands. A reading past
+            // them means the learned step is too small: adopt it, send no more.
+            // Just after a reversal, a late reading looks the same: wait it out.
+            let settledDirection = reversedAt.map { elapsed($0) >= 0.5 } ?? true
+            let ahead = lane != .crossfader && settledDirection &&
+                (lastUp.map { (actual - sent) * ($0 ? 1 : -1) > q * 0.6 } ?? false)
+            if ahead && learned == nil {
+                stalledSince = nil
+                sent = actual
+            } else if abs(actual - sent) > q * 0.6 && learned == nil {
                 if moved || stalledSince == nil { stalledSince = now }
                 if let stalledSince, elapsed(stalledSince) >= 0.6 {
                     throw BridgeIssue("The \(lane) stopped following its automation.")
@@ -194,6 +216,8 @@ struct Ramp {
             let burst = needsMeasurement ? 1 : min(due, lane == .crossfader ? 3 : 2)
             if needsMeasurement { learningFrom = sent; learningUp = up }
             for _ in 0..<burst { try send(up) }
+            if let lastUp, lastUp != up { reversedAt = now }
+            lastUp = up
             sent += Double(burst) * q * (up ? 1 : -1)
             steps += burst
             // Guards and AX actions may have consumed the entire gap.

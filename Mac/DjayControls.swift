@@ -111,6 +111,7 @@ struct TrackRow {
 final class DjayControls {
     let link: DjayLink
     private var named = [String: [AXUIElement]]()
+    private var lastMissRescan: ContinuousClock.Instant?
     private var tempoButtons: [AXUIElement?] = [nil, nil]
     private(set) var playlistTable: AXUIElement?
     private(set) var playlistOutline: AXUIElement?
@@ -165,7 +166,14 @@ final class DjayControls {
     func element(_ name: String) -> AXUIElement? {
         if named.isEmpty { rescan() }
         var list = named[name] ?? []
-        if list.isEmpty || !list.contains(where: { axValue($0, "AXRole") != nil }) { rescan(); list = named[name] ?? [] }
+        // Stale elements (a redraw) rescan at once. A name djay isn't showing
+        // rescans at most twice a second: a full walk is thousands of AX calls.
+        let stale = !list.isEmpty && !list.contains(where: { axValue($0, "AXRole") != nil })
+        let absentDue = list.isEmpty && lastMissRescan.map { $0.duration(to: .now) > .milliseconds(500) } ?? true
+        if stale || absentDue {
+            if list.isEmpty { lastMissRescan = .now }
+            rescan(); list = named[name] ?? []
+        }
         return list.first(where: visible) ?? list.first(where: { axValue($0, "AXRole") != nil })
     }
     func indexedElements() -> [String: [AXUIElement]] { named }

@@ -149,6 +149,9 @@ extension Engine {
                 if left < 2, pos.index + 1 < maps[out].count { left += Double(maps[out][pos.index + 1].bars) }
                 ctx["barsLeft"] = left
             }
+            // Past the mapped prefix: djay's own countdown is what the runway
+            // check (barsToKeyFromLabels) measures, so size the move from it.
+            if ctx["barsLeft"] == nil, let left = a.sectionBars, left >= 2 { ctx["barsLeft"] = Double(left) }
             guard ctx["barsLeft"] != nil else { throw UnavailableWindow() }
             raw = try call("chooseMove", [ctx]).toDictionary() as? [String: Any] ?? [:]
         }
@@ -252,6 +255,10 @@ extension Engine {
             }
             if byGrid {
                 sampleGrid(out)
+                // djay plays the commanded pitch at once; its display trails.
+                if let ramp = automation.ramps[.tempo(out)], let native = decks[out].bpm, native > 40 {
+                    grids[out]?.retime(240 / (native * (1 + ramp.sent)), at: now)
+                }
                 if let g = grids[out] {
                     beatSeconds = g.period / 4
                     if before { key = g.time(ofBar: endBar!) }
@@ -524,6 +531,12 @@ extension Engine {
             flowState.hasControl = false
             throw BridgeIssue("Transport or song changed while mixing. Control released.")
         }
+        if movesState.solo {
+            guard flowState.live == out, (faderToward(out) ?? 0) >= 0.995, (laneValue(.volume(out)) ?? 0) > 0.1 else {
+                flowState.hasControl = false
+                throw BridgeIssue("The mixer changed during the song. Control released.")
+            }
+        }
         try sampleIncomingClock(into)
     }
 
@@ -662,6 +675,7 @@ struct MovesState {
     var out: Int?
     var dispatchDeadline: ContinuousClock.Instant?
     var running = false
+    var solo = false
     var startedIncoming = false
     var incomingStartSeconds: Double?
     var incomingClockBefore: Double?

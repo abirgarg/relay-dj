@@ -103,6 +103,7 @@ final class Engine: ObservableObject, DeckOps {
     var fadersState = FadersState()
     var flowState = FlowState()
     var movesState = MovesState()
+    var soloState = SoloState()
     var automation = Automation()
 
     // MARK: lifecycle
@@ -127,7 +128,7 @@ final class Engine: ObservableObject, DeckOps {
         recentMoves = []; caps = [:]; initialSync = nil
         crossfaderState = CrossfaderState(); eqState = EQState(); knobsState = KnobsState(); songFXState = SongFXState(); phraseState = PhraseState()
         structureState = StructureState(); loopsState = LoopsState(); tempoState = TempoState(); padsState = PadsState()
-        jogState = JogState(); fadersState = FadersState(); flowState = FlowState(); movesState = MovesState(); automation = Automation()
+        jogState = JogState(); fadersState = FadersState(); flowState = FlowState(); movesState = MovesState(); soloState = SoloState(); automation = Automation()
         switch mode {
         case .check: evidence = CheckEvidence(kind: "handoff")
         case .extras: evidence = CheckEvidence(kind: "extras")

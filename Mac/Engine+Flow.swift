@@ -677,10 +677,15 @@ extension Engine {
         if previous.map({ !r.section.isEmpty && maps[deck][$0].name != label }) ?? true || reset {
             let next = previous.map { $0 + 1 } ?? maps[deck].count
             if next == maps[deck].count {
+                // An unlocated reading on a mapped song is not a new section.
+                guard previous != nil || maps[deck].isEmpty else { flowState.lastBars = left; return }
                 if maps[deck].isEmpty { flowState.observedBoundary[deck] = Double(left) }
                 maps[deck].append(SongSection(name: label, bars: left))
                 flowState.observedIndex = next
-            } else if maps[deck][next].name == label || r.section.isEmpty {
+            } else if maps[deck][next].name == label || r.section.isEmpty || maps[deck][next].name == "Phrase" {
+                if maps[deck][next].name == "Phrase", !r.section.isEmpty {
+                    maps[deck][next] = SongSection(name: label, bars: maps[deck][next].bars)
+                }
                 flowState.observedIndex = next
             } else {
                 flowState.observedIndex = locate(deck, r)
@@ -1147,6 +1152,7 @@ extension Engine {
                 throw BridgeIssue("The last song has too little time left to finish the requested interval.")
             }
             if glideDeck != nil { await glideStep() }
+            try await performSoloIfReady(live, window: musicRemaining)
             try await idle(min(0.9, max(0, musicRemaining)))
         }
         _ = try await confirmMotion(live: live)
@@ -1198,12 +1204,20 @@ extension Engine {
     func ride(_ live: Int, plan p: HandoffPlan? = nil, until end: ContinuousClock.Instant? = nil) async throws {
         guard let link else { throw CancellationError() }
         var lastCheck = ContinuousClock.now.advanced(by: .seconds(-1)), lastGlide = ContinuousClock.now
+        var lastRefresh = ContinuousClock.now.advanced(by: .seconds(-3))
         while true {
             if seconds(since: lastCheck) >= 0.5 {
                 lastCheck = .now
                 try await checkLive(live)
-                refresh()
+                // A full snapshot is ~200 AX calls: every 2 s while ramps tick.
+                if !rampsActive || seconds(since: lastRefresh) >= 2 { refresh(); lastRefresh = .now }
                 if runway(live) <= FlowPolicy.reserve(bar: barPeriod(live)) { return }
+                var window = end.map { -seconds(since: $0) } ?? 0
+                if let p, let toKey = barsToKey(p, deck: live) {
+                    let lead = max(Double(p.lead), -(p.steps.map(\.beat).min() ?? 0) / 4)
+                    window = (toKey - lead - 3) * barPeriod(live)
+                }
+                try await performSoloIfReady(live, window: window)
             }
             if let end, ContinuousClock.now >= end { return }
             if let p {

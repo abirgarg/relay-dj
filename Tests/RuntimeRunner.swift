@@ -102,6 +102,15 @@ enum RuntimeRunner {
         r.sectionBars = 16
         engine.observeLiveSection(0, reading: r)
         precondition(engine.maps[0].count == 2 && engine.maps[0].last?.bars == 16)
+        // Scanned before djay's labels: a plain phrase takes the live label.
+        engine.maps[0] = [SongSection(name: "Intro", bars: 8), SongSection(name: "Phrase", bars: 16)]
+        engine.flowState.observedIndex = 0
+        engine.flowState.lastBars = 1
+        r.section = "Drop"
+        r.sectionBars = 16
+        engine.observeLiveSection(0, reading: r)
+        precondition(engine.flowState.observedIndex == 1)
+        precondition(engine.maps[0] == [SongSection(name: "Intro", bars: 8), SongSection(name: "Drop", bars: 16)])
         engine.options.minutes = 12
         engine.flowState.musicDeadline = .now.advanced(by: .seconds(540))
         let quarter = engine.setProgress(1)["progress"] as? Double ?? -1
@@ -110,7 +119,9 @@ enum RuntimeRunner {
         for module in ["tempo", "structure", "eq", "crossfader", "evidence"] {
             precondition(names.contains(module), "Missing \(module) from \(names)")
         }
-        let raw = try engine.call("moveSteps", ["blend", ["eq":true,"sync":true,"step":true]]).toDictionary()
+        // A move is refused without a verified tempo lane, so give it one.
+        let lane: [String: Any] = ["bpm": 128, "nextBpm": 128, "nativeBpm": 128, "nextNativeBpm": 128]
+        let raw = try engine.call("moveSteps", ["blend", ["eq":true,"sync":true,"step":true], lane]).toDictionary()
         let steps = try engine.decodeMoveSteps(raw?["steps"])
         precondition(steps.contains { $0.action == "play" } && steps.contains { $0.action == "pause" })
         var e = CheckEvidence(kind:"startup", style:"mainstage")

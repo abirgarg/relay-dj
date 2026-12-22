@@ -17,7 +17,7 @@ struct HUDView: View {
                 if !finished, let timing = mix.timing { Text(timing).font(.caption.monospacedDigit()) }
                 Text("Waveform menu · Release").font(.system(size: 10)).foregroundStyle(.secondary)
             }
-            Text(message).foregroundStyle(message.hasPrefix("FAILED") ? Color.orange : .primary).font(.system(size: 13, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Text(!finished && !mix.accent.isEmpty ? mix.detail : message).foregroundStyle(message.hasPrefix("FAILED") ? Color.orange : .primary).font(.system(size: 13, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 ForEach(0..<2, id: \.self) { i in
                     let d = mix.decks[i]

@@ -63,10 +63,13 @@ struct LiveMix: Equatable {
     var stepIndex = -1
     var countdown: Int?
     var handoffs = 0
+    var accent = ""
+    var accentCount = 0
     var nowIndex = -1
     var next = ""               // the planned move and where it lands
-    var moveFinished: Bool { !technique.isEmpty && stepIndex >= steps.count }
+    var moveFinished: Bool { accent.isEmpty && !technique.isEmpty && stepIndex >= steps.count }
     var moveTitle: String {
+        if !accent.isEmpty { return accent }
         if moveFinished { return "Last mix · " + technique }
         if !technique.isEmpty { return technique }
         return next.isEmpty ? "" : "Next · " + next
@@ -541,12 +544,16 @@ struct TechniquePanel: View {
                 if active, let timing = mix.timing {
                     Text(timing).font(.callout.monospacedDigit()).fixedSize()
                 }
+                if mix.accentCount > 0 {
+                    Text("\(mix.accentCount) accent\(mix.accentCount == 1 ? "" : "s")")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
                 Text("\(mix.handoffs) handoff\(mix.handoffs == 1 ? "" : "s")").font(.caption.monospaced()).foregroundStyle(.secondary)
             }
             if active && !mix.moveFinished && !mix.detail.isEmpty {
                 Text(mix.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).help(mix.detail)
             }
-            if active && !mix.moveFinished && !mix.steps.isEmpty {
+            if active && mix.accent.isEmpty && !mix.moveFinished && !mix.steps.isEmpty {
                 ScrollViewReader { scroll in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {

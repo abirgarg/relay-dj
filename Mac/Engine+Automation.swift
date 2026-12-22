@@ -56,8 +56,12 @@ extension Engine {
         let now = laneValue(lane)
         guard let now else { note("Can't read the \(lane) · move skipped"); return }
         if !rampsActive { automation.lastTick = nil }
-        automation.ramps[lane] = Ramp(lane: lane, from: now, to: goal, start: .now, seconds: max(0, seconds),
-                                      curve: curve, sent: now, lastSend: nil, lastRead: .now)
+        let old = automation.ramps[lane]
+        let base = old?.sent ?? now
+        var next = Ramp(lane: lane, from: base, to: goal, start: .now, seconds: max(0, seconds),
+                        curve: curve, sent: base, lastSend: nil, lastRead: .now)
+        if let old { next.inherit(old) }
+        automation.ramps[lane] = next
     }
     func ramp(_ lane: Lane, to target: Double, beats: Double, beat: Double, curve: Curve = .sCurve) {
         ramp(lane, to: target, seconds: beats * beat, curve: curve)
