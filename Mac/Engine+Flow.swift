@@ -1755,9 +1755,13 @@ extension Engine {
         if !rampActive(.tempo(live)) { await glideStep() }
         guard let ramp = automation.ramps[.tempo(live)], tempoState.gliding == live else { return }
         retireGlide()
+        var shown: Double?, still = 0
         for i in 0...55 {
             try Task.checkCancellation()
-            if let value = laneValue(.tempo(live)), abs(value - ramp.sent) < Lane.tempo(live).displayError + 0.0001 {
+            let reading = laneValue(.tempo(live))
+            still = reading != nil && reading == shown ? still + 1 : 0
+            shown = reading
+            if let value = reading, abs(value - ramp.sent) < Lane.tempo(live).displayError + 0.0001 {
                 try await checkLive(live)
                 guard ownsPair() else { throw BridgeIssue("The song changed during the tempo ride.") }
                 tempoState.targets[live] = value
@@ -1765,6 +1769,15 @@ extension Engine {
                 return
             }
             if i < 55 { try await link.wait(0.02) }
+        }
+        // djay ignores 1 to 2 % of keys. After a second the display is right:
+        // plan from the tempo it shows if only the last presses are missing.
+        if let value = shown, still >= 25, FlowPolicy.missedPresses(shown: value, sent: ramp.sent, bpm: djay?.read(live).bpm) {
+            try await checkLive(live)
+            guard ownsPair() else { throw BridgeIssue("The song changed during the tempo ride.") }
+            tempoState.targets[live] = value
+            evidence?.feature("glide", live, "held at the shown tempo")
+            return
         }
         throw BridgeIssue("The final pitch step was not confirmed. Entry withheld.")
     }
@@ -2054,6 +2067,12 @@ enum FlowPolicy {
     static func inLane(_ current: Double, _ incoming: Double) -> Bool {
         (40...250).contains(current) && (40...250).contains(incoming)
             && incoming > current * 0.94 + 1e-8 && incoming <= current * 1.06 + 1e-8
+    }
+
+    /// One press is 0.1 BPM. Up to two that djay ignored explain the gap.
+    static func missedPresses(shown: Double, sent: Double, bpm: Double?) -> Bool {
+        guard let bpm, (40...250).contains(bpm), shown.isFinite, sent.isFinite else { return false }
+        return abs(shown - sent) <= 0.2 / bpm + 0.0006
     }
 
     /// Songs of this set that may be played again once nothing new fits,

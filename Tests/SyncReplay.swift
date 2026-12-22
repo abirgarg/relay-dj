@@ -249,22 +249,25 @@ try await blend.handoff("blend")
 await blend.park()
 
 // Set 16: planning interrupts a tempo ride. Every real position must be
-// confirmed through djay's rounded display; a lost press must not be.
+// confirmed through djay's rounded display. Set 25: djay ignored a press, so
+// one or two missing ones leave the plan with the tempo that is shown.
 for k in -48...48 {
     let step = Lane.tempoStep(bpm: Engine().mixer.decks[0].bpm), sent = Double(k) * step
-    for lost in [false, true] {
+    for lost in [0, 1, 2, 4] {
         let e = Engine()
         e.mixer.decks[0].playing = true
-        e.mixer.decks[0].pitch = lost ? sent - 2 * step : sent
+        e.mixer.decks[0].pitch = sent - Double(lost) * step
         e.automation.ramps[.tempo(0)] = Ramp(lane: .tempo(0), from: 0, to: sent, start: e.mixer.now, seconds: 1,
                                              curve: .linear, sent: sent, lastSend: nil, lastRead: e.mixer.now)
         e.tempoState.gliding = 0
         e.glideDeck = 0
         do {
             try await e.finishTempoForPlanning(0)
-            precondition(!lost, "accepted two missing presses at step \(k)")
+            precondition(lost < 4, "accepted four missing presses at step \(k)")
+            precondition(abs(e.tempoState.targets[0]! - e.mixer.decks[0].pitch!) <= Lane.tempo(0).displayError + 0.0001 + step * 0.01,
+                         "planned from a tempo that djay doesn't play: \(k), \(lost) lost")
             precondition(e.glideDeck == nil && !e.rampsActive && e.mixer.nudges == 0)
-        } catch let issue as BridgeIssue { precondition(lost, "refused real step \(k): \(issue)") }
+        } catch let issue as BridgeIssue { precondition(lost == 4, "refused real step \(k): \(issue)") }
     }
 }
 

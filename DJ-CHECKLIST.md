@@ -58,7 +58,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 |---|---|---|
 | D1 Offline checks | Passed 22 Dec | Full suite in one run on `d75d3c2`: 255 JavaScript and Swift replay tests, lanes, styles, runtime, probe, mix QA. |
 | D2 Live feature check | Inconclusive | 837E06A7 before mapping fixes had 15 verified items, three unavailable and two failures. New signed check required. |
-| D3 Ten starts and four hidden 12-minute sets | Open | Starts: 3 of 3. Sets: Mainstage passed once (set 15). Techno failed three times (sets 18 to 20) for causes that are now fixed offline. Hypnotic and Festival not run yet. |
+| D3 Ten starts and four hidden 12-minute sets | Open | Starts: 3 of 3. Auto: set 25 (DC016AB2) played its 12 minutes with 12 transitions, one of them on the second try. Sets: Mainstage passed once (set 15). Techno failed three times (sets 18 to 20) for causes that are now fixed offline. Hypnotic and Festival not run yet. |
 | D4 Listening session | Pending | Only measured runs and actual listener choices count |
 
 The prior recording and reports provide comparison material. No earlier success is carried forward to this build.

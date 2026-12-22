@@ -362,6 +362,9 @@ try await playlistSearch()
 try await replay()
 try await skips()
 try await openings()
+// One or two ignored tempo keys are no reason to drop a mix. More are.
+precondition(FlowPolicy.missedPresses(shown: 0.010, sent: 0.0108, bpm: 128) && FlowPolicy.missedPresses(shown: -0.021, sent: -0.0194, bpm: 128))
+precondition(!FlowPolicy.missedPresses(shown: 0.010, sent: 0.0135, bpm: 128) && !FlowPolicy.missedPresses(shown: 0.01, sent: 0.01, bpm: nil))
 // A dry playlist brings back the songs played longest ago, never a recent one.
 do {
     func again(_ played: String, _ blocked: String? = nil) -> String {
