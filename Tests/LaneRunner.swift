@@ -50,7 +50,9 @@ struct LaneRunner {
             if let step = result.quantum { q = step; learn = false }
             if result.finished {
                 precondition(lastRead == ms, "finished without fresh readback")
-                let slack = max(hardware * 0.501, ramp.lane.displayError + 0.000001)
+                // Under 100 BPM a press is wider than what the display can tell.
+                let coarse = ramp.lane.kind == "tempo" && hardware > 0.001
+                let slack = coarse ? hardware * 0.501 + ramp.lane.displayError : max(hardware * 0.501, ramp.lane.displayError + 0.000001)
                 precondition(abs(position - ramp.to) <= slack, "wrong final reading")
                 precondition(deliveries.isEmpty, "finished while steps were still queued")
                 completed = true
@@ -124,7 +126,7 @@ struct LaneRunner {
         precondition(abs(60 * Lane.tempoStep(bpm: 134) - 0.0448) < 0.0001)
         precondition(abs(60 * Lane.tempoStep(bpm: 140) - 0.0429) < 0.0001)
         precondition([nil, 0, -5, .nan, 900].allSatisfy { Lane.tempoStep(bpm: $0) == 0.0008 })
-        for bpm in [100.0, 110, 120, 128, 134, 140, 150, 174] {
+        for bpm in [62.0, 70, 80, 87, 90, 95, 98, 99, 100, 110, 120, 128, 134, 140, 150, 174] {
             let step = Lane.tempoStep(bpm: bpm)
             for goal in [-0.043, -0.022, -0.001, 0.001, 0.021, 0.042] {
                 for hidden in [-0.00045, -0.0002, 0, 0.0003, 0.00049] {

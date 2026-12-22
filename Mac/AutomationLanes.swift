@@ -252,7 +252,10 @@ struct Ramp {
                 // look the same: correct only once the last press has landed.
                 if rounding == 0 || sinceSend >= 0.25 { sent = nearest }
             }
-            if t >= 1 && abs(actual - to) <= q * 0.501 && abs(nearest - sent) <= q * 0.501,
+            // Below 100 BPM one tempo press is wider than the display's step, so
+            // the rounded reading can look off although no press would bring it
+            // closer. `nearest` is the reading itself on an exact display.
+            if t >= 1 && abs(nearest - to) <= q * 0.501 && abs(nearest - sent) <= q * 0.501,
                // A rounded display can already show the goal while the last
                // press is still on its way.
                rounding == 0 || sinceSend >= 0.2 { return (true, learned) }
