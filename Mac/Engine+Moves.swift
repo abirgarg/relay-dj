@@ -169,12 +169,13 @@ extension Engine {
         let pos = position(out)
         var target = gridTarget == nil ? pos?.index : nil
         if let c = target, let left = pos?.barsLeft, left < 2, c + 1 < maps[out].count { target = c + 1 }
-        let entry = maps[1 - out].firstIndex { $0.name.lowercased() != "trim" && $0.bars > 0 }
+        let keyOffset = (raw["keyOffset"] as? Int) ?? (raw["lead"] as? Int) ?? 0
+        let entry = FlowPolicy.entry(maps[1 - out], offset: keyOffset)
         let tail = (raw["tail"] as? Int) ?? (raw["tail"] as? Double).map { Int($0) } ?? 9
         return HandoffPlan(id: move, name: raw["name"] as? String ?? names[move] ?? move, steps: steps, target: target,
                            entry: entry, entryName: entry.map { maps[1 - out][$0].name } ?? "", lead: raw["lead"] as? Int ?? 0, tail: tail,
                            tempo: raw["tempo"] as? String ?? "", harmony: raw["harmony"] as? String ?? "", exit: "",
-                           designedDrop: false, keyOffset: raw["keyOffset"] as? Int ?? raw["lead"] as? Int ?? 0,
+                           designedDrop: false, keyOffset: keyOffset,
                            context: gridTarget == nil ? "fallback" : "phrase", controls: raw["controls"] as? [String] ?? [],
                            caps: capsNow, gridTarget: gridTarget)
     }
@@ -645,6 +646,8 @@ extension Engine {
                                    paths: faderPath, outgoingPaused: true, incomingPlaying: true)
         var info: [String: Any] = ["style": options.style, "move": p.id, "moveName": p.name, "context": p.context,
                                    "controls": p.controls, "stepCount": p.steps.count,
+                                   "landing": p.entry.flatMap { FlowPolicy.landing(maps[into], entry: $0, offset: p.keyOffset) }
+                                       .map { maps[into][$0].name } ?? "unmapped",
                                    "capabilities": p.caps.filter { $0.value }.keys.sorted(),
                                    "keyOffset": p.keyOffset, "tail": p.tail,
                                    "bpm": [a.tempo ?? a.bpm ?? 0, b.tempo ?? b.bpm ?? 0], "key": [a.key, b.key], "tempo": p.tempo,

@@ -19,6 +19,7 @@ function declaration(text, marker) {
 // types are compiled, with no AppKit, accessibility bridge or application.
 test("offline Swift simulation of starts, stop signals, tempo edges and phrase runway", t => {
     const program = [
+        declaration(source("DjayControls"), "struct SongSection"),
         declaration(flow, "enum FlowPolicy {"),
         declaration(transport, "struct StopEvidence {"),
         declaration(transport, "struct PlaybackProgress {"),

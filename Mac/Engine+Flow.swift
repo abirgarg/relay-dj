@@ -1467,6 +1467,40 @@ struct FlowState {
 enum FlowPolicy {
     enum Opening: Equatable { case paused, adopt(Int), refuse }
 
+    /// The section a song is in `offset` bars after `entry` starts, or nil past the map.
+    static func landing(_ map: [SongSection], entry: Int, offset: Int) -> Int? {
+        guard map.indices.contains(entry), offset >= 0 else { return nil }
+        var bar = 0
+        for i in entry..<map.count {
+            if i > entry, map[i].name.lowercased() == "trim" { return nil }
+            bar += map[i].bars
+            if offset < bar { return i }
+        }
+        return nil
+    }
+
+    private static func has(_ name: String, _ words: [String]) -> Bool {
+        words.contains { name.lowercased().hasPrefix($0) }
+    }
+
+    /// Where the incoming song starts. The bass is handed over `offset` bars
+    /// later, so don't let that land in a mapped break when a nearby section
+    /// lands on the beat. An unmapped landing is no reason to move.
+    static func entry(_ map: [SongSection], offset: Int, maxSkip: Int = 32) -> Int? {
+        guard let first = map.firstIndex(where: { $0.name.lowercased() != "trim" && $0.bars > 0 }) else { return nil }
+        guard let normal = landing(map, entry: first, offset: offset),
+              has(map[normal].name, ["break", "bridge", "interlude", "build", "outro"]) else { return first }
+        var skipped = 0
+        for i in first..<map.count {
+            guard map[i].name.lowercased() != "trim", skipped <= maxSkip else { break }
+            // Eight more bars of the same section, so the new bass can settle.
+            if skipped % 8 == 0, let l = landing(map, entry: i, offset: offset), landing(map, entry: i, offset: offset + 7) == l,
+               has(map[l].name, ["drop", "chorus", "hook", "peak", "groove", "drum", "percussion", "instrumental"]) { return i }
+            skipped += map[i].bars
+        }
+        return first
+    }
+
     static func start(playing: [Bool?], fader: Double?, allowAdoption: Bool) -> Opening {
         guard playing.count == 2, playing.allSatisfy({ $0 != nil }) else { return .refuse }
         if playing == [false, false] { return .paused }

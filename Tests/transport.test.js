@@ -24,6 +24,7 @@ test("Swift transport replay checks both handoff directions, clock proof and sin
         source("LiveCheck", "struct ClockSample", "struct CheckEvidence"),
         source("AutomationLanes"), source("Engine+Router", "struct StepContext"),
         source("Engine+Flow", "struct FlowState", "enum FlowPolicy"),
+        "enum FlowPolicy {", source("Engine+Flow", "    static func landing(", "    private static func has("), "}",
         source("BarGrid"), source("MoveRunner"),
         source("Engine+Transport", "struct PlaybackProgress"),
         source("Engine+Moves", "extension Engine", "    func movingCaps"),

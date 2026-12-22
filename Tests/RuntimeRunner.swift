@@ -139,5 +139,23 @@ enum RuntimeRunner {
         e.failure = "released"
         precondition(e.verdict(js) == "FAILED")
         precondition(engine.link == nil && engine.djay == nil)
+        // The bass is handed over `offset` bars after the entry starts.
+        func entry(_ s: [(String, Int)], _ offset: Int) -> Int? {
+            FlowPolicy.entry(s.map { SongSection(name: $0.0, bars: $0.1) }, offset: offset)
+        }
+        // Lands in a break: start 16 bars later, so it lands on the drop.
+        precondition(entry([("Trim",1),("Intro",16),("Breakdown",16),("Drop",16)], 16) == 2)
+        // A good, unknown or unmapped landing keeps the first section.
+        precondition(entry([("Trim",1),("Intro",16),("Groove",16),("Drop",16)], 16) == 1)
+        precondition(entry([("Intro",16),("Verse",16),("Drop",16)], 16) == 0)
+        precondition(entry([("Intro",8),("Intro",8)], 16) == 0)
+        // No better start: too far on, off the 8-bar line, or too short a groove.
+        precondition(entry([("Intro",16),("Breakdown",32),("Buildup",16),("Drop",16)], 16) == 0)
+        precondition(entry([("Intro",12),("Breakdown",16),("Drop",16)], 12) == 0)
+        precondition(entry([("Intro",16),("Breakdown",16),("Drop",4)], 16) == 0)
+        precondition(entry([("Trim",1)], 16) == nil && entry([], 16) == nil)
+        let m = [SongSection(name:"Intro",bars:16), SongSection(name:"Drop",bars:8), SongSection(name:"Trim",bars:1)]
+        precondition(FlowPolicy.landing(m, entry:0, offset:15) == 0 && FlowPolicy.landing(m, entry:0, offset:16) == 1)
+        precondition(FlowPolicy.landing(m, entry:0, offset:24) == nil && FlowPolicy.landing(m, entry:5, offset:0) == nil)
     }
 }
