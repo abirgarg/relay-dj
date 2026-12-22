@@ -161,7 +161,7 @@ extension Engine {
     /// Only a runner check can park its own remaining track on failure.
     private func parkFailedCheck() async {
         guard CheckEvidence.token != nil, options.pauseAtEnd, !options.userInitiatedSet,
-              flowState.hasControl, let live = flowState.live, ownsPair(), let djay,
+              flowState.hasControl, let live = flowState.live, ownsPair(orEmpty: 1 - live), let djay,
               !flowState.pausePending.contains(live),
               evidence?.finalPaused == false, (faderToward(live) ?? 0) >= 0.995,
               djay.toggleState("Play / Pause", live) == true,

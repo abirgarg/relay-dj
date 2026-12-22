@@ -72,3 +72,24 @@ test("mapped techno has multiple safe short trades even on a 16-bar deadline", (
     }
     a.ok(new Set(recent).size >= 4,recent.join(" "));
 });
+test("a new song comes in with room to load the one after it", () => {
+    // The only drop of the next song is 28 bars from its end. Coming in there
+    // left 51 s, and one refused song ended a live set (22 Dec, set 22).
+    const out = { map:map([["Groove",32],["Drop",32],["Groove",32],["Outro",16]]), index:0,barsLeft:20,bpm:130,complete:true };
+    const inc = { map:map([["Intro",8],["Groove",16],["Chorus",16],["Groove",16],["Buildup",8],["Drop",16],["Outro",12]]),bpm:131,complete:true };
+    const total = 92;
+    for (const style of ["auto","mainstage","festival","techno","edit","cut","latin"]) for (let i=0;i<6;i++) {
+        const p = P.planHandoff({style,out,in:inc,caps,recent:[],index:i+1,progress:i/6,cueSeconds:3.5,window:{min:5,target:16,max:24}});
+        a.ok(p, style);
+        const start = inc.map.slice(0,p.entry).reduce((s,x)=>s+x.bars,0)+(p.entryOffset||0)+(p.keyOffset||0);
+        a.ok(total-start >= 36, `${style} ${p.id} leaves ${total-start} bars`);
+    }
+});
+test("a plan leaves time to cue the parked song first", () => {
+    const out = { map:map([["Buildup",16],["Drop",32],["Groove",32],["Outro",16]]), index:0,barsLeft:7,bpm:130,complete:true };
+    const inc = { map:map([["Intro",8],["Drop",32],["Groove",32],["Drop",32],["Outro",16]]),bpm:131,complete:true };
+    const at = cueSeconds => P.planHandoff({style:"cut",out,in:inc,caps,recent:[],cueSeconds,window:{min:2,target:8,max:12}});
+    for (const p of [at(0), at(3.5)]) if (p) a.ok(p.bars + p.steps[0].beat/4 >= 1);
+    const slow = at(3.5);
+    if (slow) a.ok((slow.bars + slow.steps[0].beat/4) * 240/130 >= 3.5, `${slow.id} ${slow.bars} ${slow.steps[0].beat}`);
+});

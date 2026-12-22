@@ -160,6 +160,7 @@ final class Engine {
     var grids: [Int?] = [nil, nil], lastPress: [ContinuousClock.Instant?] = [nil, nil]
     var ownedLoop = Set<Int>(), notes = [String](), mix = Board()
     var selectedPlaylist: String? = "set"
+    var refusals = [Int]()
     let started = ContinuousClock.now
     @discardableResult func refresh() -> [DeckReading] { decks = [sim.read(0), sim.read(1)]; return decks }
     func preparationTimeAvailable() -> Double { flowState.live == nil ? .infinity : 120 }
@@ -179,8 +180,11 @@ final class Engine {
     func idle(_ s: Double) async throws { try await sim.wait(s) }
     enum Channel { case volume(Int) }
     func laneValue(_ c: Channel) -> Double? { 1 }
-    func ownsPair() -> Bool {
+    func rememberLoad(_ t: TrackRow, refused: Bool) { if refused { refusals.append(t.index) } }
+    func ownsPair(orEmpty empty: Int? = nil) -> Bool {
         flowState.hasControl && (0...1).allSatisfy { d in
+            if d == empty, flowState.loadedTitles[d] == "" { return normalized(sim.read(d).title).isEmpty }
+            return
             flowState.loadedTitles[d].map { !$0.isEmpty && normalized(sim.read(d).title) == $0 } ?? false
         }
     }
@@ -336,6 +340,7 @@ do {
     _ = try await e.open()
     e.verifySet("refusals")
     precondition(e.flowState.loadSkips == 3, "\(e.flowState.loadSkips)")
+    precondition(e.refusals == [0, 1, 3], "\(e.refusals)")
 }
 // Whatever the owner does during a start still ends Relay's control at once.
 for step in 0...60 {

@@ -645,6 +645,18 @@ for out in 0...1 {
     precondition(sample.capturedSeconds == 2.5 && sample.before[out] == 179 && sample.after[out] == 178)
     precondition(sample.before[1 - out] == 180 && sample.after[1 - out] == 180 && retry.toggles.isEmpty)
 
+    // djay leaves a deck empty after refusing a song. That is no takeover,
+    // but a song that Relay didn't put there still is.
+    let bare = Engine(out)
+    bare.decks[bare.into].title = ""
+    bare.flowState.loadedTitles[bare.into] = ""
+    precondition(!bare.ownsPair() && bare.ownsPair(orEmpty: bare.into) && !bare.ownsPair(orEmpty: out))
+    bare.decks[bare.into].title = "Other"
+    precondition(!bare.ownsPair(orEmpty: bare.into))
+    bare.decks[bare.into].title = ""
+    bare.flowState.loadedTitles[bare.into] = "b"
+    precondition(!bare.ownsPair(orEmpty: bare.into))
+
     let absent = Engine(out)
     absent.unreadable.insert(absent.into)
     do {

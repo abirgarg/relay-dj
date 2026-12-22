@@ -54,6 +54,43 @@ struct AnalysisCache {
     }
 }
 
+/// Songs that djay said it could not load. Apple Music takes some songs down
+/// or limits them by country, so the same ones usually fail again. They stay
+/// in the playlist and are tried last. Hashed identities only.
+struct RefusedSongs: Codable {
+    private(set) var seen = [String: Date]()
+    static let days = 14.0
+
+    private static var url: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Relay Decks", isDirectory: true)
+            .appendingPathComponent("refused-songs.json")
+    }
+
+    static func load(from file: URL? = url, now: Date = Date()) -> RefusedSongs {
+        guard let file, let data = try? Data(contentsOf: file),
+              var songs = try? JSONDecoder().decode(RefusedSongs.self, from: data) else { return RefusedSongs() }
+        songs.seen = songs.seen.filter { (0...days * 86400).contains(now.timeIntervalSince($0.value)) }
+        return songs
+    }
+
+    func contains(_ id: String) -> Bool { seen[id] != nil }
+
+    /// Returns true if the list changed.
+    mutating func record(_ id: String, refused: Bool, now: Date = Date()) -> Bool {
+        guard refused || seen[id] != nil else { return false }
+        seen[id] = refused ? now : nil
+        if seen.count > 2000, let oldest = seen.min(by: { $0.value < $1.value }) { seen[oldest.key] = nil }
+        return true
+    }
+
+    func save(to file: URL? = url) {
+        guard let file else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(self) { try? data.write(to: file, options: .atomic) }
+    }
+}
+
 /// Whole section maps that Relay measured on a silent deck, kept between sets
 /// so that a known song starts with its structure ready. Keys are hashes of
 /// the song (StructureState.Track.key): only section names and times are

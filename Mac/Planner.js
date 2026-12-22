@@ -182,6 +182,10 @@ const LANDINGS = {
 // Bars of the new song that should still follow the swap. Less than this and
 // the next mix has to be rushed.
 const PLAY_ON = 52;
+// Relay needs about 24 bars to load, check and mix in the next song, and a
+// song that djay refuses costs a few more. A landing with less room than this
+// is taken only when nothing else fits.
+const MIN_STAY = 36;
 // Every style except the hypnotic one leaves in four bars after an eight-bar
 // layer: in, swap on the 1, out. A long double-play sounds like a crossfade.
 const quickExit = (style, lead) => resolveStyle(style) !== "hypnotic" && lead === 8;
@@ -1595,7 +1599,9 @@ function planHandoff(s, options = {}) {
             const leave = exitBeats(id, style, lead) / 4, tail = leave + 2;
             const loops = !mv.dropCut && !mv.landingDrop && caps.loops === true && caps.quantize === true && lead >= 16 ? [null, { bars: 8, passes: 2 }] : [null];
             for (const loop of loops) {
-                const list = pairs(mv.dropCut ? { dropCut: true, tail, prepBars } : loop ? { lead, tail, prepBars, loop } : { lead, tail, prepBars });
+                // The parked song is cued after planning, which takes a moment.
+                const slot = { tail, prepBars, delaySeconds: s.cueSeconds || 0 };
+                const list = pairs(mv.dropCut ? { ...slot, dropCut: true } : loop ? { ...slot, lead, loop } : { ...slot, lead });
                 for (const pair of list.slice(0, 24)) {
                     if (compact && lead === 8 && pair.bars >= prepBars + 16) continue;
                     const context = sectionContext(out.map, pair.boundary);
@@ -1625,6 +1631,7 @@ function planHandoff(s, options = {}) {
                     if (taste) score += landing ? taste[landing] ?? taste.other : arrival ? (taste[arrival.role] ?? taste.other) / 2 - 1 : 0;
                     const barsRemaining = (inProfile.at(-1)?.end ?? 0) - pair.inBar;
                     if (inComplete) {
+                        score -= Math.max(0, MIN_STAY - barsRemaining) * 0.6;
                         score -= taste ? Math.max(0, (PLAY_ON - barsRemaining) / 5) : Math.max(0, (40 - barsRemaining) / 4);
                     }
                     // A drop an entire section late must not crowd out an

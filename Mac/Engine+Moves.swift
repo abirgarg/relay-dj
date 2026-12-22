@@ -80,6 +80,7 @@ extension Engine {
         let capsNow = movingCaps(from: out)
         var ctx: [String: Any] = ["out": outSide, "in": side(1 - out, b, index),
                                   "window": ["min": window.min, "target": window.target, "max": window.max],
+                                  "cueSeconds": 3.5,
                                   "caps": capsNow, "style": options.style, "recent": recentMoves, "index": index,
                                   "room": runway(out), "incomingRoom": b.remaining ?? 0]
         ctx.merge(setProgress(index)) { _, new in new }
@@ -475,9 +476,14 @@ extension Engine {
         }
     }
 
-    func ownsPair() -> Bool {
+    /// Both decks still hold the songs Relay put there. `orEmpty` names a
+    /// parked deck that may also be as empty as Relay last saw it.
+    func ownsPair(orEmpty empty: Int? = nil) -> Bool {
         guard let djay, flowState.hasControl else { return false }
         return (0...1).allSatisfy { d in
+            if d == empty, flowState.loadedTitles[d] == "" {
+                return normalized(djay.value(djay.deckName("Title", d)) ?? "").isEmpty
+            }
             guard let title = flowState.loadedTitles[d], !title.isEmpty,
                   let actual = djay.value(djay.deckName("Title", d)) else { return false }
             return normalized(actual) == title

@@ -92,6 +92,10 @@ final class Engine {
     func barPeriod(_ d: Int) -> Double { 2 }
     func runway(_ d: Int) -> Double { 180 - seconds(since: started) }
     func ownsPair() -> Bool { flowState.hasControl }
+    var refusedSongs = RefusedSongs()
+    func refusedLast(_ rows: [TrackRow]) -> [TrackRow] {
+        rows.filter { !refusedSongs.contains("\($0.index)") } + rows.filter { refusedSongs.contains("\($0.index)") }
+    }
     func faderToward(_ deck: Int) -> Double? { masked ? (deck == (flowState.live ?? 0) ? 1 : 0) : 0.5 }
     func tryLoad(_ track: TrackRow, on deck: Int) async throws -> Bool {
         precondition(deck != flowState.live && masked && !decks[deck].playing)
@@ -357,4 +361,22 @@ try await playlistSearch()
 try await replay()
 try await skips()
 try await openings()
+// Songs that djay refused lately are tried last, not dropped.
+do {
+    let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("relay-refused-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let now = Date(), day = 86400.0
+    var songs = RefusedSongs()
+    precondition(songs.record("old", refused: true, now: now - 15 * day) && songs.record("new", refused: true, now: now - 13 * day))
+    precondition(songs.record("back", refused: true, now: now) && songs.record("back", refused: false) && !songs.record("fine", refused: false))
+    songs.save(to: file)
+    let kept = RefusedSongs.load(from: file, now: now)
+    precondition(kept.contains("new") && !kept.contains("old") && !kept.contains("back") && !kept.contains("fine"))
+    precondition(RefusedSongs.load(from: file.appendingPathExtension("missing")).seen.isEmpty)
+    let e = Engine()
+    let before = try e.ranked((1...6).map(row), against: 1, used: [1], progress: 0.5).map(\.index)
+    _ = e.refusedSongs.record("\(before[0])", refused: true)
+    let after = try e.ranked((1...6).map(row), against: 1, used: [1], progress: 0.5).map(\.index)
+    precondition(after == Array(before.dropFirst()) + [before[0]], "\(before) \(after)")
+}
 print("Audition replay passed")

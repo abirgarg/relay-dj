@@ -81,6 +81,8 @@ final class Engine: ObservableObject, DeckOps {
     var analysed = [String: (bpm: Double, key: String)]()
     /// Tempo and key learned in earlier sets (hashed, local), see AnalysisCache.
     var analysisCache = AnalysisCache()
+    /// Songs djay refused to load lately (hashed, local).
+    var refusedSongs = RefusedSongs()
     var recentArtists = [[String]]()
     var favoriteArtists = [String]()
     var favoriteRows = [[String: Any]]()

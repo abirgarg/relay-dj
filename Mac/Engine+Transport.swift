@@ -121,7 +121,9 @@ extension Engine {
             }
             return
         }
-        guard ownsPair() else {
+        // The last song can end alone: djay leaves a deck empty when it
+        // refuses a song.
+        guard ownsPair(orEmpty: movesState.startedIncoming ? nil : other) else {
             flowState.hasControl = false
             throw BridgeIssue("The deck pair changed. Pause withheld.")
         }

@@ -18,6 +18,7 @@ test("Swift audition rechecks a measured reserve and fails closed on takeover", 
     const script = [
         "import Foundation", "import JavaScriptCore", "typealias AXUIElement = Int",
         slice("AX", "struct BridgeIssue", "// The one external"),
+        slice("AnalysisCache", "struct RefusedSongs", "/// Whole section maps"),
         slice("DjayControls", "struct DeckReading", "@MainActor"),
         slice("Aspects/Structure", "extension DeckReading {", "extension Engine {"),
         "enum CueProof {",

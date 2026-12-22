@@ -23,6 +23,7 @@ struct Flow {
     var pendingTitle = ""
     var live: Int? = 0
     var loadedTitles: [String?] = ["a", "b"]
+    var jumpOriginal: [String?] = [nil, nil]
     var jumpSteps: [[(from: String, to: String, up: Bool)]] = [[], []]
     var jumpChanged = Set<Int>()
 }

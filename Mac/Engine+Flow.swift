@@ -466,10 +466,12 @@ extension Engine {
         var slow = false
         do {
             try await load(track, on: deck)
+            rememberLoad(track, refused: false)
             return true
         } catch is StreamUnavailable {
             flowState.pendingStream = deck
             slow = link.loadAlerts == alerts          // djay didn't refuse it
+            if !slow { rememberLoad(track, refused: true) }
             note(slow ? "Deck \(deck + 1) is slow to load · giving it a moment"
                       : "djay refused a song for deck \(deck + 1) · trying another song")
         } catch is DeckSettling {
@@ -621,6 +623,7 @@ extension Engine {
                 guard let last = flowState.jumpSteps[deck].last, last.to == now,
                       try await stepJumpSize(deck, up: !last.up, from: now) == last.from else { return false }
                 flowState.jumpSteps[deck].removeLast()
+                if last.from == flowState.jumpOriginal[deck] { flowState.jumpChanged.remove(deck) }
             }
         }
         return false
@@ -737,7 +740,18 @@ extension Engine {
         analysisCache.save()
     }
 
+    /// A song that djay refused is tried last for two weeks. Each refusal
+    /// costs about four seconds of the song that is playing.
+    func rememberLoad(_ track: TrackRow, refused: Bool) {
+        if refusedSongs.record(track.analysisID, refused: refused) { refusedSongs.save() }
+    }
+
+    func refusedLast(_ rows: [TrackRow]) -> [TrackRow] {
+        rows.filter { !refusedSongs.contains($0.analysisID) } + rows.filter { refusedSongs.contains($0.analysisID) }
+    }
+
     func recallAnalysis(_ rows: [TrackRow]) {
+        if refusedSongs.seen.isEmpty { refusedSongs = RefusedSongs.load() }
         if analysisCache.entries.isEmpty { analysisCache = AnalysisCache.load() }
         var known = 0
         for row in rows {
@@ -1069,7 +1083,7 @@ extension Engine {
     /// set nowhere to go is swapped once, still silent, for a connected song.
     func loadOpening(_ ordered: [TrackRow], from rows: [TrackRow], used: inout Set<Int>) async throws -> TrackRow {
         guard let link else { throw CancellationError() }
-        var queue = ordered, swapped = false
+        var queue = refusedLast(ordered), swapped = false
         while !queue.isEmpty {
             let track = queue.removeFirst()
             guard !used.contains(track.index) else { continue }
@@ -1143,9 +1157,9 @@ extension Engine {
             // Only the preferred order is lost. Every candidate still has
             // to pass the same live deck and tempo checks before a mix.
             flowState.search.reject("invalidRanking")
-            return pool
+            return refusedLast(pool)
         }
-        return order.map { pool[$0] }
+        return refusedLast(order.map { pool[$0] })
     }
 
     /// The only path that preloads before the first Play. Both players are
