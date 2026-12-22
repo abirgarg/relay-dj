@@ -143,6 +143,7 @@ struct Ramp {
     private(set) var stalledSince: ContinuousClock.Instant? = nil
     private(set) var unreadableSince: ContinuousClock.Instant? = nil
     private(set) var lastMeasured: Double? = nil
+    private(set) var lostSteps = 0                       // times a swallowed key was made up for
 
     /// A retarget continues from the commanded position: AX can trail the
     /// last press, and a step still being measured must not be measured twice.
@@ -153,6 +154,7 @@ struct Ramp {
         lastSend = old.lastSend
         lastUp = old.lastUp
         reversedAt = old.reversedAt
+        lostSteps = old.lostSteps
     }
 
     /// Advance one slice. The simulated clock uses this exact algorithm.
@@ -227,8 +229,21 @@ struct Ramp {
                 sent = nearest
             } else if abs(nearest - sent) > max(q * 0.6, rounding + 0.00001) && learned == nil {
                 if moved || stalledSince == nil { stalledSince = now }
-                if let stalledSince, elapsed(stalledSince) >= 0.6 {
-                    throw BridgeIssue("The \(lane) stopped following its automation.")
+                if let since = stalledSince, elapsed(since) >= 0.6 {
+                    // djay swallows a key press once in a while (measured: 1–2 %
+                    // of keys, more while a song plays). A control that has
+                    // moved and now trails by a few steps lost one: carry on
+                    // from its real position. One that never moves, or keeps
+                    // falling behind, still ends the ride.
+                    let short = (sent - nearest) * ((lastUp ?? true) ? 1 : -1)
+                    guard lane != .crossfader, steps > 0, lostSteps < 3, short > 0, short <= q * 4.2,
+                          abs(actual - from) > max(q * 0.6, rounding + 0.00001) else {
+                        throw BridgeIssue("The \(lane) stopped following its automation.")
+                    }
+                    lostSteps += 1
+                    stalledSince = nil
+                    sent = nearest
+                    return (false, nil)
                 }
                 if nearlyThere || sinceSend >= 0.25 { return (false, nil) }
             } else {

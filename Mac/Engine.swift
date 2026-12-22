@@ -111,10 +111,12 @@ final class Engine: ObservableObject, DeckOps {
         started = .now
         // One activity spans the whole session, from Connect to finish():
         // no App Nap, no timer coalescing and no idle system sleep (which
-        // would end a set) while the owner works in other apps.
+        // would end a set) while the owner works in other apps. The display
+        // stays on too: once it sleeps the screen can lock, and a locked
+        // screen hides djay's window.
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         if mode != .scan {
-            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled, .idleDisplaySleepDisabled],
                 reason: "Keep Relay's DJ controls on the beat during a performance")
         }
         holdUI = false; heldStep = nil; heldStates = [:]; heldLog = []; lastStepLabel = ""
@@ -149,8 +151,11 @@ final class Engine: ObservableObject, DeckOps {
                 await self.restoreJumpSize()
             } catch {
                 let cancelled = self.link?.cancelled == true || error is CancellationError
-                self.say(cancelled ? "Control released. Music may still be playing in djay." : error.localizedDescription)
-                self.evidence?.failure = cancelled ? "released" : error.localizedDescription
+                let reason = !cancelled && error is WindowUnavailable && screenIsLocked()
+                    ? "Control released. The Mac's screen was locked, which hides djay from Relay. The current song keeps playing."
+                    : error.localizedDescription
+                self.say(cancelled ? "Control released. Music may still be playing in djay." : reason)
+                self.evidence?.failure = cancelled ? "released" : reason
                 if !cancelled, self.flowState.hasControl {
                     await self.cleanUp(after: true)
                     await self.restoreJumpSize()
@@ -390,4 +395,10 @@ final class Engine: ObservableObject, DeckOps {
         return .now
     }
 
+}
+
+/// macOS hides every app's window from accessibility behind the lock screen
+/// (seen live on 22 Dec), so a missing window then says nothing about djay.
+func screenIsLocked() -> Bool {
+    (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
 }

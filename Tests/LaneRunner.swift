@@ -15,6 +15,7 @@ struct LaneRunner {
         var lastRead = -1
         var sends = 0
         var deliveries = [(Int, Double)]()
+        var swallowed = Set<Int>()             // presses djay ignores, by number
 
         init(_ lane: Lane, _ start: ContinuousClock.Instant, _ from: Double, _ to: Double, _ seconds: Double,
              _ hardware: Double, _ curve: Curve, learn: Bool = false) {
@@ -43,7 +44,7 @@ struct LaneRunner {
                 return ramp.lane.kind == "tempo" ? (position * 1000).rounded() / 1000 : position
             }, send: { up in
                 sends += 1
-                if !frozen { deliveries.append((ms + delay, up ? hardware : -hardware)) }
+                if !frozen && !swallowed.contains(sends) { deliveries.append((ms + delay, up ? hardware : -hardware)) }
             })
             ramp = slice
             if let step = result.quantum { q = step; learn = false }
@@ -157,6 +158,20 @@ struct LaneRunner {
             catch is BridgeIssue { miscounted = true }
         }
         precondition(miscounted, "the replay no longer shows what a wrong step does")
+        // Set 21: djay swallowed a tempo key during a ride and the mix ended.
+        for bpm in [120.0, 128, 140] {
+            for lost in [Set([9]), Set([7, 24]), Set([12, 13])] {
+                for goal in [0.03, -0.028] {
+                    var sim = Sim(.tempo(1), start, 0, goal, 8, Lane.tempoStep(bpm: bpm), .sCurve)
+                    sim.swallowed = lost
+                    for ms in stride(from: 0, through: 11900, by: 8) { try sim.tick(ms, delay: 48) }
+                    precondition(sim.completed, "a swallowed key ended the ride at \(bpm)")
+                    // One lost press can hide in djay's rounding: the ride makes
+                    // up for it at the end without noticing. Two can't.
+                    precondition(lost.count == 1 || sim.ramp.lostSteps > 0, "two lost keys went unseen at \(bpm)")
+                }
+            }
+        }
         print("PASS · tempo arrives through a rounded display")
         // A step learned too small (a rounded display): adopt the reading and
         // never travel more than the presses of one read interval past the goal.

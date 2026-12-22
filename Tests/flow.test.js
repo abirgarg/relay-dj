@@ -184,7 +184,7 @@ test("redraw recovery is bounded, rechecks control and never accepts a different
 });
 
 test("the app keeps active sessions awake and controllable with the window closed", () => {
-    assert.match(engine, /beginActivity\(options: \[\.userInitiated, \.latencyCritical, \.idleSystemSleepDisabled\]/);
+    assert.match(engine, /beginActivity\(options: \[\.userInitiated, \.latencyCritical, \.idleSystemSleepDisabled, \.idleDisplaySleepDisabled\]/);
     assert.match(engine, /endActivity\(activity\)/);
     assert.doesNotMatch(ui, /onDisappear\s*\{\s*engine.stop\(/);
     assert.match(ui, /MenuBarExtra[\s\S]*?Button\("Release control"\) \{ engine.stop\(\) \}/);
@@ -257,7 +257,7 @@ test("a timed-out stream is settled and skipped; only that deck's late stream is
     // A refused song takes the same path. It is checked after every wait.
     assert.match(load, /guard link\.loadAlerts != alerts else \{ return \}[\s\S]*?throw StreamUnavailable\(\)/);
     assert.equal((load.match(/try checkAccepted\(\)/g) || []).length, 3);
-    assert.match(load, /private func parkLoaded\([\s\S]*loadedTitles\[deck\] = want\s*link\.songLoaded\(\)/);
+    assert.match(load, /private func parkLoaded\([\s\S]*loadedTitles\[deck\] = want\s*structureState\.loadedAt\[deck\] = \.now\s*link\.songLoaded\(\)/);
     assert.match(flow, /if flowState\.pendingStream == deck \{ flowState\.pendingStream = nil \}/);
 });
 

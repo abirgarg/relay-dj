@@ -442,6 +442,7 @@ extension Engine {
         evidence?.loads.append(LoadSample(deck: deck + 1, titleMatched: true, autoPlayed: autoPlayed, paused: !r.playing, atStart: atStart, capturedSeconds: seconds(since: started)))
         if autoPlayed { note("djay started deck \(deck + 1) on load · Relay paused it and returned to the start") }
         flowState.loadedTitles[deck] = want
+        structureState.loadedAt[deck] = .now
         link.songLoaded()
         await recoverPads(deck)
         if autoPlayed {
@@ -2016,7 +2017,7 @@ enum FlowPolicy {
     static func phraseAhead(current: Double, earliest: Double, target: Double, latest: Double) -> Double? {
         guard [current, earliest, target, latest].allSatisfy(\.isFinite), latest >= 4 else { return nil }
         let last = ((current + latest) / 8).rounded(.down) * 8
-        let preferred = ((current + max(24, earliest, target)) / 8).rounded(.up) * 8
+        let preferred = ((current + max(16, earliest, target)) / 8).rounded(.up) * 8
         let left = min(last, preferred) - current
         guard left >= max(4, earliest), left <= latest + 1e-6 else { return nil }
         return left

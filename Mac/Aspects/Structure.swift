@@ -42,6 +42,11 @@ struct StructureState {
     var deadline: ContinuousClock.Instant?
     var lastLiveCheck: ContinuousClock.Instant?
     var lastSeek = ""
+    /// When Relay's own load arrived on each deck.
+    var loadedAt = [Int: ContinuousClock.Instant]()
+    var repeatedJumps = 0
+    /// Measured: a jump lands within 20–45 ms, 192 ms at worst.
+    static let jumpPatience = 0.6
 }
 
 /// A changed label is recoverable only after the same, masked deck is
@@ -174,24 +179,64 @@ extension Engine {
     /// `track`: nil unless djay still reads this analysis. Its tempo or length
     /// can blank out or be revised while the same song stays loaded, which is
     /// no reason to give up the decks. A different song is.
-    private func pausedReading(_ deck: Int, track: StructureState.Track) throws -> DeckReading? {
-        let r = try pausedReading(deck)
+    private func pausedReading(_ deck: Int, track: StructureState.Track) async throws -> DeckReading? {
+        let r = try await pausedReading(deck)
         return StructureState.Track(r) == track ? r : nil
     }
 
-    private func pausedReading(_ deck: Int) throws -> DeckReading {
-        try Task.checkCancellation()
-        guard let djay, flowState.hasControl, link?.cancelled == false else { throw CancellationError() }
-        try yieldToLateSong()
-        let r = djay.read(deck)
-        let other = 1 - deck
-        guard r.playKnown, !r.playing, !r.title.isEmpty, normalized(r.title) == flowState.loadedTitles[deck],
-              flowState.live != deck, djay.toggleState("Play / Pause", other) == (flowState.live == other),
-              flowState.live == nil || (faderToward(deck).map { (0...0.005).contains($0) } == true) else {
-            flowState.hasControl = false
-            throw BridgeIssue("Can't confirm deck \(deck + 1) is paused and silent.")
+    /// The parked deck, positively paused and muted. djay can blank a control
+    /// for a moment while it redraws a deck or takes in a new analysis: wait
+    /// for it, pressing nothing. Another song, a deck that plays or an open
+    /// crossfader ends Relay's control.
+    private func pausedReading(_ deck: Int) async throws -> DeckReading {
+        var since: ContinuousClock.Instant?
+        while true {
+            try Task.checkCancellation()
+            guard let djay, let link, flowState.hasControl, !link.cancelled else { throw CancellationError() }
+            try yieldToLateSong()
+            let r = djay.read(deck)
+            guard let fault = parkFault(deck, r) else { return r }
+            if fault == .playing, restartedByDjay(deck, r) {
+                flowState.pendingStream = deck
+                flowState.pendingTitle = normalized(r.title)
+                throw DeckSettling()
+            }
+            let first = since ?? .now
+            since = first
+            guard fault.mayPass, seconds(since: first) < 1.2 else {
+                flowState.hasControl = false
+                throw BridgeIssue("Can't confirm deck \(deck + 1) is paused and silent · \(fault.rawValue).")
+            }
+            try await link.wait(0.04)
         }
-        return r
+    }
+
+    private enum ParkFault: String {
+        case unread = "djay hid its controls", other = "the other deck changed"
+        case title = "another song is loaded", playing = "it is playing", audible = "the crossfader moved"
+        var mayPass: Bool { self == .unread || self == .other }
+    }
+    private func parkFault(_ deck: Int, _ r: DeckReading) -> ParkFault? {
+        let other = 1 - deck
+        guard flowState.live != deck else { return .playing }
+        guard r.playKnown, !r.title.isEmpty else { return .unread }
+        if flowState.live != nil {
+            guard let fader = faderToward(deck) else { return .unread }
+            guard (0...0.005).contains(fader) else { return .audible }
+        }
+        if normalized(r.title) != flowState.loadedTitles[deck] { return .title }
+        if r.playing { return .playing }
+        return djay?.toggleState("Play / Pause", other) == (flowState.live == other) ? nil : .other
+    }
+
+    /// djay starts every song as it loads, once in a while a second time.
+    /// Seconds after Relay's own load, on a muted deck, that is djay and not
+    /// the owner: pause it and do the silent work again. Once for each load.
+    private func restartedByDjay(_ deck: Int, _ r: DeckReading) -> Bool {
+        guard let loaded = structureState.loadedAt[deck], seconds(since: loaded) < 8, flowState.live != nil,
+              (faderToward(deck) ?? 1) <= 0.005 else { return false }
+        structureState.loadedAt[deck] = nil
+        return true
     }
 
     private func checkSourceDuringSeek() async throws {
@@ -206,7 +251,7 @@ extension Engine {
     /// undo its last seek. Cancellation and the link's hard deadline always win.
     private func rewindSections(_ deck: Int) async throws {
         guard let djay, let link else { throw CancellationError() }
-        let left = try pausedReading(deck)
+        let left = try await pausedReading(deck)
         try djay.menu(["Deck \(deck + 1)", "Go to Beginning"])
         var prior: DeckReading?
         var same = 0
@@ -214,7 +259,7 @@ extension Engine {
         while seconds(since: began) < 1.65 {
             try await link.wait(0.05)
             try await checkSourceDuringSeek()
-            let r = try pausedReading(deck)
+            let r = try await pausedReading(deck)
             guard CueProof.atStart(r) else { prior = nil; same = 0; continue }
             same = prior?.remaining == r.remaining && prior?.section == r.section ? same + 1 : 0
             prior = r
@@ -240,7 +285,7 @@ extension Engine {
             try await link.wait(0.055)
             guard canPrepareSection else { break }
             try await checkSourceDuringSeek()
-            let r = try pausedReading(deck)
+            let r = try await pausedReading(deck)
             guard canPrepareSection, seconds(since: began) < timeout else { break }
             guard let now = r.remaining, now.isFinite, r.elapsed != nil, let read = StructureState.Track(r),
                   track == nil || track == read, let name = r.sectionName ?? (now <= 1 && left != nil ? "Trim" : nil),
@@ -377,7 +422,7 @@ extension Engine {
                 // There was time and djay didn't move: nothing follows this
                 // section. It lasts as long as the song does.
                 if canPrepareSection, SectionRole(scan.sections[i].name) != .trim, left <= 64.5 * ruler.bar,
-                   try pausedReading(deck).remaining == left {
+                   try await pausedReading(deck).remaining == left {
                     scan.sections[i] = SongSection(name: scan.sections[i].name,
                                                    bars: ruler.bars(from: left, to: 0, shown: scan.sections[i].bars))
                     scan.complete = true
@@ -406,16 +451,16 @@ extension Engine {
         }
     }
 
-    /// One jump, no repeat press on a stale reading: a later redraw could
-    /// otherwise skip an entire phrase. `shown`: djay's count for the section
-    /// just left, read as late as possible. Never changes the owner's jump size.
+    /// One jump. The key goes out a second time only while the deck has not
+    /// moved at all. `shown`: djay's count for the section just left, read as
+    /// late as possible. Never changes the owner's jump size.
     private func jumpSection(_ deck: Int, leaving: DeckReading,
                              target: (name: String, start: Double)? = nil) async throws -> (landed: DeckReading, shown: Int?)? {
         guard let link else { throw CancellationError() }
         structureState.lastSeek = "preparation time expired"
         guard canPrepareSection, let left = leaving.remaining, left > 0 else { return nil }
         try await checkSourceDuringSeek()
-        guard let track = StructureState.Track(leaving), let before = try pausedReading(deck, track: track) else {
+        guard let track = StructureState.Track(leaving), let before = try await pausedReading(deck, track: track) else {
             structureState.lastSeek = "analysis changed"
             return nil
         }
@@ -429,9 +474,29 @@ extension Engine {
         guard let name = before.sectionName, canPrepareSection else { return nil }
         try link.press(.beatJump(deck, forward: true))
         let began = ContinuousClock.now
-        let landed = try await stableSection(deck, track: track, from: left, timeout: 1.65, leaving: name, target: target)
-        let shown = try landed ?? pausedReading(deck)
-        structureState.lastSeek = "\(from) → \(CueProof.describe(shown.sectionName, shown.sectionBars)), \(Int(left - (shown.remaining ?? left))) s in \(Int(seconds(since: began) * 1000)) ms"
+        var landed = try await stableSection(deck, track: track, from: left, timeout: StructureState.jumpPatience, leaving: name, target: target)
+        var again = false
+        // djay drops a jump key now and then. A jump lands within a third of
+        // a second, so a deck that hasn't moved at all by now never got it.
+        // Only the song's last section, where a jump goes nowhere, is left alone.
+        let last = target == nil && (before.sectionBars ?? 0) > 0 && left * track.bpm / 240 <= Double(before.sectionBars ?? 0) + 1
+        if landed == nil, !last, canPrepareSection, let still = try await pausedReading(deck, track: track),
+           still.remaining == left, CueProof.same(still.sectionName, name), phraseReady(deck) {
+            again = true
+            structureState.repeatedJumps += 1
+            try link.press(.beatJump(deck, forward: true))
+            landed = try await stableSection(deck, track: track, from: left, timeout: 1.65, leaving: name, target: target)
+        }
+        var shown = leaving
+        if let landed { shown = landed } else { shown = try await pausedReading(deck) }
+        structureState.lastSeek = "\(from) → \(CueProof.describe(shown.sectionName, shown.sectionBars)), \(Int(left - (shown.remaining ?? left))) s in \(Int(seconds(since: began) * 1000)) ms" + (again ? " · pressed twice" : "")
+        // If the first key was only late, two jumps ran and a section was
+        // passed over. A cue proves its landing; a scan has djay's bar count.
+        if again, target == nil, let now = landed?.remaining, let bars = before.sectionBars, bars > 0,
+           SectionRole(name) != .trim, (left - now) * track.bpm / 240 > Double(bars) + 2 {
+            structureState.lastSeek += " · may have passed a section"
+            return nil
+        }
         return landed.map { ($0, before.sectionBars) }
     }
 
@@ -451,7 +516,7 @@ extension Engine {
     /// sections named Drop differ by when they start. `back`: park that many
     /// whole bars before the section, so that the song runs up into it.
     func cueSection(_ deck: Int, _ index: Int, back: Int = 0) async throws {
-        let before = try pausedReading(deck)
+        let before = try await pausedReading(deck)
         // The same song (pausedReading checked). Only djay's analysis can differ.
         guard let track = StructureState.Track(before), track == structureState.loaded[deck] else {
             try await rejectCue(deck, track: structureState.loaded[deck], reason: "djay's analysis changed since the map")
@@ -472,7 +537,7 @@ extension Engine {
             try await rewindSections(deck)
         }
         guard var current = try await stableSection(deck, track: track, from: nil, timeout: 1.1, target: (map[0].name, start)) else {
-            let seen = try pausedReading(deck)
+            let seen = try await pausedReading(deck)
             try await rejectCue(deck, track: track, reason: "Opening changed · expected \(CueProof.describe(map[0].name, map[0].bars)) · shown \(CueProof.describe(seen.sectionName, seen.sectionBars))")
         }
         for i in 0..<index {
@@ -505,14 +570,14 @@ extension Engine {
         let name = maps[deck][landing].name, aim = start + Double(bars) * 240 / track.bpm
         var landed = false
         if canPrepareSection, try await setJumpSize(deck, beats: 4 * bars), canPrepareSection,
-           try pausedReading(deck, track: track)?.remaining == here.remaining {
+           try await pausedReading(deck, track: track)?.remaining == here.remaining {
             try link.press(.beatJump(deck, forward: false))
             let began = ContinuousClock.now
             var previous: DeckReading?
             while !landed, canPrepareSection, seconds(since: began) < 1.65 {
                 try await link.wait(0.055)
                 try await checkSourceDuringSeek()
-                let r = try pausedReading(deck)
+                let r = try await pausedReading(deck)
                 guard StructureState.Track(r) == track, let now = r.remaining, abs(now - aim) <= 1, CueProof.same(r.sectionName, name) else {
                     previous = nil
                     continue
@@ -534,13 +599,13 @@ extension Engine {
     /// can be checked without assigning an unobserved musical downbeat.
     func cueFirstBeat(_ deck: Int) async throws {
         guard canPrepareSection, let link else { throw BridgeIssue("No time to verify the opening cue.") }
-        var r = try pausedReading(deck)
+        var r = try await pausedReading(deck)
         if !CueProof.atStart(r) {
             try await rewindSections(deck)
-            r = try pausedReading(deck)
+            r = try await pausedReading(deck)
         }
         try await link.wait(0.075)
-        let confirmed = try pausedReading(deck)
+        let confirmed = try await pausedReading(deck)
         guard CueProof.atStart(confirmed), r.remaining == confirmed.remaining else {
             throw BridgeIssue("Deck \(deck + 1) did not stay at the start.")
         }

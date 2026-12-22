@@ -16,8 +16,11 @@ struct Evidence {
     mutating func feature(_ control: String, _ d: Int, _ value: String) { lines.append(control + "/" + value) }
 }
 enum Key { case beatJump(Int, forward: Bool) }
+struct DeckSettling: Error {}
 struct Flow {
     var hasControl = true
+    var pendingStream: Int?
+    var pendingTitle = ""
     var live: Int? = 0
     var loadedTitles: [String?] = ["a", "b"]
     var jumpSteps: [[(from: String, to: String, up: Bool)]] = [[], []]
@@ -41,6 +44,8 @@ final class Deck {
     static let ladder = ["8 Beats", "16 Beats", "32 Beats", "64 Beats", "128 Beats", "Loop Size", "Phrase"]
     var into = 0.0, menus = 0, backs = 0, overshoot = 0.0
     var beforeMenu: (() throws -> Void)?, hiddenMenus = 0
+    /// Jumps that djay ignores, by number, and readings with hidden controls.
+    var ignored = Set<Int>(), blank = 0
     var place: Double { at < bars.count ? start(at) + into : duration }
     func recoveringWindow(_ body: () throws -> Void) async throws { try body() }
     func menuAvailable(_ path: [String]) -> Bool {
@@ -53,6 +58,7 @@ final class Deck {
     func start(_ i: Int) -> Double { (i == 0 ? 0 : offset) + Double(bars[0..<i].reduce(0, +)) * 240 / bpm }
     var duration: Double { start(bars.count) + tail }
     func read(_ d: Int) -> DeckReading {
+        defer { blank -= 1 }
         let elapsed = place
         let name = nameLeft > 0 ? oldName! : at < labels.count ? labels[at] : ""
         nameLeft = max(0, nameLeft - 1)
@@ -62,7 +68,7 @@ final class Deck {
         return DeckReading(title: title, artist: "Test", bpm: known ? bpm : nil,
                            remaining: clockKnown ? floor(duration - elapsed) : nil,
                            elapsed: clockKnown ? floor(elapsed) : nil, duration: floor(duration), section: name,
-                           sectionBars: shown ?? (at < bars.count ? bars[at] : nil), playing: playing, playKnown: true)
+                           sectionBars: shown ?? (at < bars.count ? bars[at] : nil), playing: playing, playKnown: blank <= 0)
     }
     func toggleState(_ key: String, _ d: Int) -> Bool? { d == 0 ? live : playing }
     func value(_ key: String) -> String? { jump }
@@ -88,7 +94,7 @@ final class Deck {
         }
         precondition(jump == "Phrase", "a phrase jump at \(jump)")
         jumps += 1
-        if !frozen, at + 1 < labels.count {
+        if !frozen, !ignored.contains(jumps), at + 1 < labels.count {
             let from = bars[at]
             leave()
             if staleCount { shown = from }
@@ -175,7 +181,7 @@ do {
     try await e.cueFirstBeat(1)
     fatalError("accepted stale Trim")
 } catch is BridgeIssue {
-    precondition(d.jumps == count + 1 && d.at == 0)
+    precondition(d.jumps == count + 2 && d.at == 0) // one press again, never a third
 }
 d.frozen = false
 d.labels = ["Trim", "", "", "", ""]
@@ -247,6 +253,30 @@ do {
         }
     }
     precondition(drift <= 1 && Double(wrong) / Double(total) < 0.04, "wrong \(wrong) of \(total), drift \(drift)")
+}
+// Set 21: djay ignored a jump key and the map ended there; and one hidden
+// reading of the parked deck ended the set. Neither costs a section now.
+for lost in [Set([1]), Set([3]), Set([2, 4])] {
+    let s = Engine(), deck = s.deck
+    deck.ignored = lost
+    let map = try await s.scanStructure(1)
+    precondition(map.map(\.name) == deck.labels && map.dropFirst().allSatisfy { $0.bars == 8 }, "lost \(lost): \(map)")
+    precondition(s.structureState.completedMaps[1] == map && s.structureState.repeatedJumps == lost.count)
+    deck.ignored = [deck.jumps + 2]
+    deck.blank = 3
+    try await s.cueSection(1, 4)
+    precondition(deck.at == 4 && s.flowState.hasControl, "cue after a lost jump")
+}
+do {
+    let s = Engine(), deck = s.deck
+    try await s.scanStructure(1)
+    deck.blank = 1_000_000
+    do {
+        try await s.cueSection(1, 2)
+        fatalError("cued a deck that nobody can read")
+    } catch let problem as BridgeIssue {
+        precondition(problem.message.contains("hid its controls") && !s.flowState.hasControl, problem.message)
+    }
 }
 // A lead-in shorter than a clock step, and a count that never recovers.
 do {
