@@ -273,16 +273,15 @@ test("unknown style names fall back to mainstage, native leaves it to djay", () 
     a.equal(P.planHandoff({ style: "native", out: {}, in: {} }), null);
 });
 
-test("pacing per style: hard techno 60–120 s, festival fast, hypnotic long", () => {
-    a.ok(P.trackShare(600, 5, 240, "festival") <= 110);
-    a.ok(P.trackShare(600, 5, 240, "edit") <= 95);
+// The owner, 23 Dec: "youre still playing songs for a while".
+test("pacing per style: about 45 s in the loud styles, hard techno under a minute, hypnotic long", () => {
+    for (const style of ["mainstage", "auto", "festival", "edit", "cut"]) a.ok(P.trackShare(1800, 5, 240, style) <= 45, style);
     a.ok(P.trackShare(1800, 6, 400, "hypnotic") > P.trackShare(1800, 6, 400, "techno") + 30);
     a.ok(P.trackShare(1800, 6, 400, "hypnotic") <= 125);     // the owner: songs play too long
     for (const n of [3, 10, 30]) {
         const t = P.trackShare(1800, n, 400, "techno");
-        a.ok(t >= 60 && t <= 120, "techno " + t);
+        a.ok(t >= 36 && t <= 60, "techno " + t);
     }
-    a.ok(P.trackShare(1800, 6, 400, "mainstage") <= 150);
 });
 
 test("the fallback never repeats the previous move and respects the room left", () => {

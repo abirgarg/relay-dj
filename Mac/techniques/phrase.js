@@ -241,7 +241,10 @@
             (ctx.out?.map !== undefined && !validOrigin(a, origin)) ||
             (ctx.originBar !== undefined && ctx.originBar !== origin);
         if (ctx.boundary !== undefined && ctx.out?.map !== undefined) {
-            const end = a.find(s => s.index === ctx.boundary)?.end;
+            const section = a.find(s => s.index === ctx.boundary);
+            // `line`: a swap on an eight-bar line inside the section.
+            const inside = section && Number.isSafeInteger(ctx.line) && ctx.line > section.start && ctx.line < section.end && onLine(ctx.line - section.start);
+            const end = ctx.line === undefined ? section?.end : inside ? ctx.line : undefined;
             if (end === undefined || (outBar !== undefined && end !== outBar)) invalid = true;
             outBar = end;
         }

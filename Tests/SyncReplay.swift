@@ -108,6 +108,7 @@ final class Engine {
     var replaced = false
     func checkLive(_ d: Int) async throws { precondition(mixer.decks[d].playing) }
     func ownsPair() -> Bool { flowState.hasControl && !replaced }
+    func pairUnreadable() throws -> Bool { false }
     func refresh() -> [DeckReading] { (0...1).map(mixer.read) }
     func yieldToLateSong() throws {}
     func seconds(since instant: ContinuousClock.Instant) -> Double {

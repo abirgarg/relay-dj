@@ -1652,6 +1652,7 @@ extension Engine {
                                       total: total, estimate: estimate, liveFrom: liveFrom)
                     playing = 1 - live
                     flowState.failedMixes = 0
+                    flowState.strayStarts = 0
                 } catch {
                     guard let deck = await recoverMix(after: error, from: live) else { throw error }
                     playing = deck
@@ -2020,6 +2021,7 @@ struct FlowState {
     var emergencyKey: ContinuousClock.Instant?
     var loadSkips = 0
     var failedMixes = 0                      // in a row
+    var strayStarts = 0                      // parked songs that djay started, in a row
     var recoveredMixes = 0
     var runwayMoves = 0
     /// The deck whose last load timed out; a late stream may still arrive there.

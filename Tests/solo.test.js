@@ -110,19 +110,19 @@ test("entire dry envelopes fit and restore under all supported tempo and runway 
                 const sweep = steps[i], check = steps[i + 1], arg = sweep.arg;
                 a.equal(sweep.deck, "out");
                 a.equal(check.deck, "out");
-                a.ok(arg.beats >= 2);
+                a.ok(arg.beats >= (i % 4 && arg.band === "low" ? 1 : 2));   // the bass may slam back within a beat
                 a.ok(sweep.beat + arg.beats + 0.5 <= check.beat);
                 if (i > 0) a.ok(sweep.beat > steps[i - 1].beat);
                 if (arg.band) {
                     a.ok(caps.eq);
                     a.equal(sweep.do, i % 4 ? "eq.restore" : "eq.ramp");
-                    if (i % 4 === 0) a.ok(arg.to >= 0.3 && arg.to <= 0.45 && Number.isInteger(arg.to * 20));
+                    if (i % 4 === 0) a.ok(arg.to >= (arg.band === "low" ? 0.1 : 0.3) && arg.to <= 0.45 && Number.isInteger(Math.round(arg.to * 1000) / 50));
                     a.equal(check.do, "eq.check");
                     a.equal(check.arg.band, arg.band);
                 } else {
                     a.ok(caps.filter && caps.fx);
                     a.equal(sweep.do, "knob.filter");
-                    a.ok(arg.to >= 0.35 && arg.to <= 0.65 && Number.isInteger(arg.to * 20));
+                    a.ok(arg.to >= 0.35 && arg.to <= 0.7 && Number.isInteger(arg.to * 20));
                     if (i % 4) a.equal(arg.to, 0.5);
                     a.equal(check.do, "knob.confirm");
                     a.equal(check.arg.to, arg.to);
@@ -133,11 +133,11 @@ test("entire dry envelopes fit and restore under all supported tempo and runway 
 });
 
 test("protect vocals and drops and leave disabled controls untouched", () => {
-    for (const role of ["Verse", "Vocal build", "Rap", "Chorus", "Hook", "Drop", "Pre-Chorus"]) {
+    for (const role of ["Verse", "Vocal build", "Rap", "Chorus", "Hook", "Pre-Chorus"]) {
         const ctx = { ...base, role, caps: full, energy: 0.9, style: "techno", index: 2 };
         for (const recent of [[], ["bassRelease"]]) {
             const p = plan({ ...ctx, recent });
-            a.ok(["bassRelease", "hatSnap", "drumLift"].includes(p.id), p.id);
+            a.ok(["bassDrop", "bassCut", "bassRelease", "hatSnap", "drumLift"].includes(p.id), p.id);
             const soft = plan({ ...ctx, style: "latin", recent });
             a.ok(["topShade", "softShade"].includes(soft.id), soft.id);
             a.equal(soft.steps[0].arg.to, 0.45);
@@ -145,7 +145,7 @@ test("protect vocals and drops and leave disabled controls untouched", () => {
         // At its very end an echo may carry the last beat over, but only into
         // a part without a voice.
         a.equal(plan({ ...ctx, atEnd: true, nextRole: "Groove" }).id, "echoAnswer");
-        a.ok(["bassRelease", "hatSnap", "drumLift"].includes(plan({ ...ctx, atEnd: true, nextRole: "Verse" }).id));
+        a.ok(["bassDrop", "bassCut", "bassRelease", "hatSnap", "drumLift"].includes(plan({ ...ctx, atEnd: true, nextRole: "Verse" }).id));
     }
     for (const override of [{ style: "native" }, { role: "trim" }, { role: "outro" }, { caps: {} },
         { caps: { ...fx, fx: false, filter: true } }, { caps: { eq: 1, filter: "true", fx: true } },
@@ -154,7 +154,7 @@ test("protect vocals and drops and leave disabled controls untouched", () => {
 });
 
 test("only one measured half-beat roll on the final beat of a groove", () => {
-    const ctx = { ...base, style: "techno", index: 2, energy: 0.85, caps: full };
+    const ctx = { ...base, style: "techno", short: true, energy: 0.85, caps: { ...full, echo: false, flanger: false, gate: false, eq: false } };
     const p = plan(ctx);
     a.deepEqual(p.steps, T.loops.phraseFill({ deck: "out", end: 0, size: 4, beats: 1 }));
     for (const key of ["quantize", "rolls", "loops"])
@@ -194,4 +194,45 @@ test("reject tampering, reordered checks, stale timing and additional operations
     a.ok(validate(p, { ...base, barsAhead: 1 }).length);
     a.ok(validate(p, { ...base, recent: [p.id] }).length);
     a.ok(validate(null, base).length);
+});
+
+test("the loud styles have something for every four bars, and more than half of it is heard clearly", () => {
+    const strong = ["bassDrop", "bassCut", "bassStutter", "miniDrop", "jetDrop", "gateTease", "echoStab", "echoAnswer", "jetAnswer", "lastBeat"];
+    for (const style of ["mainstage", "auto", "festival", "techno", "cut"]) for (const role of ["Groove", "Drop"]) {
+        const recent = [];
+        let clear = 0, wide = 0;
+        for (let i = 0; i < 16; i++) {
+            // Four-bar lines alternate between the middle and the end of a phrase.
+            const ctx = { ...base, style, role, nextRole: "", energy: 0.8, index: i, short: i % 2 === 0, barsAhead: 3.5, recent, caps: full }, p = plan(ctx);
+            a.ok(p, `${style} ${role} ${i}`);
+            a.deepEqual(validate(p, ctx), []);
+            a.ok(p.steps.at(-1).beat <= 0.5 && p.steps[0].beat >= -14);
+            a.notEqual(p.id, recent.at(-1));
+            if (strong.includes(p.id)) clear++;
+            if (ctx.short) a.ok(p.steps.filter(s => !/set$/.test(s.do))[0].beat >= -8, p.id + " is short");
+            else wide++;
+            recent.push(p.id);
+        }
+        a.ok(clear >= 10, `${style} ${role} ${recent}`);
+        a.ok(new Set(recent).size >= 4, `${style} ${role} ${recent}`);
+    }
+});
+
+test("a bass drop comes back on the line and leaves the voice alone", () => {
+    const ctx = { ...base, style: "mainstage", role: "Verse", caps: full };
+    const p = plan(ctx);
+    a.equal(p.id, "bassDrop");
+    const [down, , back] = p.steps;
+    a.deepEqual([down.beat, down.arg.to, back.beat + back.arg.beats], [-16, 0.1, 0]);
+    a.ok(p.steps.every(s => s.arg.band === "low"));
+    a.deepEqual(T.eq.eqViolations(p.steps, { inAudibleAt: 100 }), []);
+    // A stutter holds the runner: nothing else may start inside it.
+    for (const id of ["bassStutter", "miniDrop"]) {
+        const c = { ...base, style: "festival", caps: { ...full, echo: false, flanger: false, gate: false } };
+        let q, recent = [];
+        for (let i = 0; i < 12 && q?.id !== id; i++) { q = plan({ ...c, recent }); recent = [...recent, q.id].slice(-4); }
+        a.equal(q.id, id);
+        const fill = q.steps.find(s => s.do === "loop.fill");
+        a.ok(!q.steps.some(s => s !== fill && s.beat >= fill.beat && s.beat < fill.beat + fill.arg.beats), id);
+    }
 });

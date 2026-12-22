@@ -55,6 +55,14 @@ extension Engine {
                 flowState.handoffStart = movesState.incomingStartSeconds ?? self.seconds(since: started)
                 if djay.toggleState("Play / Pause", 1 - out) == true { await recoverOverlap() }
             }
+            // A parked song that djay started by itself: silent, so stop it.
+            if !movesState.startedIncoming, djay.toggleState("Play / Pause", 1 - out) == true,
+               djay.toggleState("Play / Pause", out) == true, (faderToward(out) ?? 0) >= 0.995, ownsPair() {
+                try djay.press(djay.deckName("Play / Pause", 1 - out))
+                let began = ContinuousClock.now
+                while djay.toggleState("Play / Pause", 1 - out) != false, seconds(since: began) < 2 { try await link.wait(0.05) }
+                note("djay started deck \(2 - out) by itself · Relay paused it")
+            }
             let playing = (0...1).map { djay.toggleState("Play / Pause", $0) }
             guard let keep = playing.firstIndex(of: true), playing[1 - keep] == false, ownsPair() else { return nil }
             if (faderToward(keep) ?? 0) < 0.995 { try await jump(to: keep) }

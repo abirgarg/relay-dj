@@ -22,7 +22,7 @@ extension Engine {
         var context = ""           // section pair: groove, breakdown or build
         var controls = [String]()  // aspects the move relies on (evidence)
         var caps = [String: Bool]()  // capability flags the move was planned against
-        var gridTarget: Double?    // absolute phrase line on a verified partial grid
+        var gridTarget: Double?    // absolute phrase line: inside a section, or on a verified partial grid
         /// The same steps, started where another plan has parked the song.
         func cued(like p: HandoffPlan) -> HandoffPlan {
             var plan = self
@@ -85,6 +85,8 @@ extension Engine {
                                   "room": runway(out), "incomingRoom": b.remaining ?? 0]
         ctx.merge(setProgress(index)) { _, new in new }
         guard let m = try call("planHandoff", [ctx]).toDictionary(), let id = m["id"] as? String, id != "refused" else { return nil }
+        // A swap inside a section is counted on the grid alone.
+        if m["line"] != nil, grids[out] == nil { return nil }
         let steps = try decodeMoveSteps(m["steps"])
         func int(_ k: String) -> Int? { (m[k] as? Int) ?? (m[k] as? Double).map { Int($0) } }
         return HandoffPlan(id: id, name: m["name"] as? String ?? id, steps: steps, target: int("boundary"), entry: int("entry"),
@@ -93,7 +95,8 @@ extension Engine {
                            exit: [m["exitFrom"] as? String ?? "", m["exitTo"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: " → "),
                            designedDrop: m["designedDrop"] as? Bool == true,
                            keyOffset: int("keyOffset") ?? int("lead") ?? 0,
-                           context: m["context"] as? String ?? "", controls: m["controls"] as? [String] ?? [], caps: capsNow)
+                           context: m["context"] as? String ?? "", controls: m["controls"] as? [String] ?? [], caps: capsNow,
+                           gridTarget: grids[out] == nil ? nil : int("line").map(Double.init))
     }
 
     /// Where the set is (0…1) and the tempo it opened at, for the energy arc
@@ -372,6 +375,7 @@ extension Engine {
                       djay.toggleState("Play / Pause", out) == true,
                       (faderToward(out) ?? 0) >= 0.995,
                       ownsPair() else {
+                    try refuseStrayStart(deck)
                     flowState.hasControl = false
                     throw BridgeIssue("Deck or transport changed before the start. Control released.")
                 }
@@ -521,9 +525,11 @@ extension Engine {
         if !force, now - movesState.lastClockSample < 0.2 { return }
         movesState.lastClockSample = now
         guard ownsPair(), djay.toggleState("Play / Pause", deck) == true else {
+            if try pairUnreadable() { return }
             flowState.hasControl = false
             throw BridgeIssue("Playback changed during the layer. Control released.")
         }
+        movesState.unreadSince = nil
         if loopWentMissing(deck) { note("Loop on deck \(deck + 1) is off before its release") }
         let remaining = remainingClock(deck)
         let status = flowState.progress[deck].observe(remaining: remaining, at: now, looping: ownedLoop.contains(deck) || rollHidesClock(deck))
@@ -547,6 +553,29 @@ extension Engine {
         }
     }
 
+    /// djay shows nothing for a moment while it redraws a deck. That is no
+    /// takeover: hold everything still and look again. If it lasts, the mix
+    /// stops, and only positive readings can bring it back.
+    func pairUnreadable() throws -> Bool {
+        guard let djay, flowState.hasControl, (0...1).contains(where: { d in
+            djay.toggleState("Play / Pause", d) == nil || (djay.value(djay.deckName("Title", d)) ?? "").isEmpty
+        }) else { return false }
+        let since = movesState.unreadSince ?? .now
+        movesState.unreadSince = since
+        guard seconds(since: since) < 0.6 else { throw BridgeIssue("djay's decks can't be read.") }
+        return true
+    }
+
+    /// The parked, masked song plays although Relay hasn't started it yet.
+    /// Ends the mix but keeps control, once.
+    func refuseStrayStart(_ deck: Int) throws {
+        guard let djay, movesState.running, movesState.out == 1 - deck, !movesState.startedIncoming, flowState.strayStarts == 0,
+              ownsPair(), djay.toggleState("Play / Pause", 1 - deck) == true, djay.toggleState("Play / Pause", deck) == true,
+              (faderToward(1 - deck) ?? 0) >= 0.995 else { return }
+        flowState.strayStarts += 1
+        throw BridgeIssue("Deck \(deck + 1) started before its turn.")
+    }
+
     /// Called ahead of each lane input. A late readback is never a reason
     /// to issue a second Play command or to move controls on another song.
     func guardMixInput() throws {
@@ -558,9 +587,15 @@ extension Engine {
               source == (movesState.outgoingPauseSeconds == nil) || flowState.pausePending.contains(out),
               let playing = djay.toggleState("Play / Pause", into),
               movesState.startedIncoming ? (playing || movesState.incomingStartSeconds == nil) : !playing else {
+            if try pairUnreadable() { throw WindowUnavailable() }
+            // djay can start the parked song by itself around the SYNC press
+            // (live 23 Dec). Nobody hears it: recoverMix stops it and plans the
+            // mix again. A second start in a row is someone at the controls.
+            try refuseStrayStart(into)
             flowState.hasControl = false
             throw BridgeIssue("Transport or song changed while mixing. Control released.")
         }
+        movesState.unreadSince = nil
         if movesState.solo {
             guard flowState.live == out, (faderToward(out) ?? 0) >= 0.995, (laneValue(.volume(out)) ?? 0) > 0.1 else {
                 flowState.hasControl = false
@@ -705,6 +740,7 @@ extension Engine {
 /// Ownership and measured timing for an in-flight handoff.
 struct MovesState {
     var out: Int?
+    var unreadSince: ContinuousClock.Instant?
     var dispatchDeadline: ContinuousClock.Instant?
     var running = false
     var solo = false

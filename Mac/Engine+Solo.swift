@@ -12,26 +12,44 @@ struct SoloState {
     var receipts = [[String: Any]]()
     var disabled = Set<String>()
 
+    /// Bars between two gestures. The loud styles also use the line in the
+    /// middle of a phrase, for a short one.
+    static func spacing(_ style: String) -> Double {
+        switch style {
+        case "hypnotic": return 16
+        case "latin", "edit": return 8
+        default: return 4
+        }
+    }
+
+    /// The next line with room for a gesture. `long`: wait for the end of the
+    /// phrase if it still fits, so that a bigger one gets its run-up.
     static func line(current: Double, origin: Double, period: Double, window: Double,
-                     last: Double?, style: String) -> Double? {
+                     last: Double?, style: String, long: Bool = false) -> Double? {
         guard [current, origin, period, window].allSatisfy(\.isFinite),
               (0.96...6).contains(period), window > 0, style != "native" else { return nil }
-        // Leave two whole bars for readbacks, cleanup and the next operation.
-        let latest = current + window / period - 2
-        let spacing = ["techno", "cut"].contains(style) ? 8.0 : 16.0
-        let earliest = max(current + 2, last.map { $0 + spacing } ?? (origin + 8))
-        var target = origin + ((earliest - origin) / 8).rounded(.up) * 8
+        // Leave a bar for readbacks and cleanup. The ride keeps three more.
+        let latest = current + window / period - 1
+        let spacing = spacing(style), grid = min(8, spacing)
+        let earliest = max(current + 1.5, origin + grid, last.map { $0 + spacing } ?? -.infinity)
+        var target = origin + ((earliest - origin) / grid).rounded(.up) * grid
+        if long, isHalf(target, origin: origin), target + 4 <= latest { target += 4 }
         // Give a long hypnotic sweep its full eight bars if they are free.
         if style == "hypnotic", target - current < 8.5, target + 8 <= latest { target += 8 }
         guard target <= latest, target - current <= 12 else { return nil }
         return target
     }
 
+    static func isHalf(_ line: Double, origin: Double) -> Bool {
+        let phrases = (line - origin) / 8
+        return abs(phrases - phrases.rounded()) > 0.1
+    }
+
     /// The bar where the song's own drop starts, if a build into it still
     /// fits. Drops are not bound to eight-bar lines: djay's count is.
     static func dropLine(current: Double, end: Double, period: Double, window: Double, last: Double?) -> Double? {
         guard [current, end, period, window].allSatisfy(\.isFinite), (0.96...6).contains(period),
-              (1.25...12).contains(end - current), end + 2 <= current + window / period,
+              (1.25...12).contains(end - current), end + 1 <= current + window / period,
               last.map({ end > $0 + 1 }) ?? true else { return nil }
         return end
     }
@@ -59,6 +77,8 @@ extension Engine {
         let line: Double
         let period: Double
         let role: String
+        let sectionStart: Double   // the bar where that section begins
+        let vocal: Bool
         let deck: Int
         let intoDrop: Bool
         /// The controls it uses: knob, eq, loop, fx.
@@ -72,7 +92,24 @@ extension Engine {
         }
     }
 
-    private struct MissedAccent: Error {}
+    private struct MissedAccent: Error {
+        let reason: String
+        init(_ reason: String) { self.reason = reason }
+    }
+
+    /// The section that plays right before a line, its start and what follows
+    /// when the line is its end. A gesture is planned for that section, which
+    /// is not always the one playing now.
+    private func section(_ live: Int, before line: Double) -> (name: String, start: Double, next: String?)? {
+        let map = maps[live]
+        for i in map.indices {
+            guard SectionRole(map[i].name) != .trim, let start = startBar(live, i), let end = startBar(live, i + 1),
+                  start < line - 0.25, line < end + 0.25 else { continue }
+            let last = abs(end - line) < 0.25
+            return (map[i].name, start, last ? (map.indices.contains(i + 1) ? map[i + 1].name : "") : nil)
+        }
+        return nil
+    }
 
     /// The start of the song's own drop, when this section leads straight into
     /// it: a labelled Drop, or a Chorus after a build.
@@ -93,35 +130,39 @@ extension Engine {
         available["loops"] = options.loops && caps["loops"] == true && !soloState.disabled.contains("loop")
         available["rolls"] = caps["rolls"] == true
         available["quantize"] = caps["quantize"] == true
-        var next = "", atEnd = false
-        if let i = position(live)?.index, maps[live].indices.contains(i + 1),
-           let end = startBar(live, i + 1), abs(end - line) < 0.25 { next = maps[live][i + 1].name; atEnd = true }
+        let place = section(live, before: line)
+        let name = place?.name ?? r.section, next = place?.next ?? "", atEnd = place?.next?.isEmpty == false
         let ahead = line - grid.bar(at: .now)
-        let role = SectionRole(r.section)
+        let role = SectionRole(name)
         let energy = role.energy ?? (plan.indices.contains(mix.nowIndex) ? plan[mix.nowIndex].energy : 0.5)
         let context: [String: Any] = [
-            "style": options.style, "role": r.section, "nextRole": next, "atEnd": atEnd,
-            "vocal": SectionRole.likelyVocal(r.section) || SectionRole.likelyVocal(next),
+            "style": options.style, "role": name, "nextRole": next, "atEnd": atEnd,
+            "short": SoloState.isHalf(line, origin: flowState.observedBoundary[live]) && !atEnd,
+            "vocal": SectionRole.likelyVocal(name) || SectionRole.likelyVocal(next),
             "energy": energy, "progress": setProgress(mix.nowIndex)["progress"] ?? 0,
             "recent": soloState.recent, "index": soloState.opportunities, "caps": available,
-            "barsAhead": ahead - 0.25, "barsAfter": max(0, (r.remaining ?? 0) / grid.period - ahead), "bpm": 240 / grid.period
+            // Set up in the section before it if need be, but sound in this one.
+            "barsAhead": min(ahead - 0.25, line - (place?.start ?? -.infinity) + 1), "barsAfter": max(0, (r.remaining ?? 0) / grid.period - ahead), "bpm": 240 / grid.period
         ]
         let value = try call("planSoloAccent", [context])
         guard !value.isNull, !value.isUndefined else { return nil }
-        guard let raw = value.toDictionary(), let name = raw["name"] as? String, let id = raw["id"] as? String,
+        guard let raw = value.toDictionary(), let title = raw["name"] as? String, let id = raw["id"] as? String,
               try call("validateSoloAccent", [value, context]).toArray()?.isEmpty == true else {
             throw BridgeIssue("The song gesture did not pass its safety checks.")
         }
         let steps = try decodeMoveSteps(raw["steps"])
         guard SoloState.allows(steps) else { throw BridgeIssue("Invalid song gesture.") }
-        return SoloAccent(id: id, name: name, steps: steps, line: line, period: grid.period, role: role.rawValue, deck: live,
+        return SoloAccent(id: id, name: title, steps: steps, line: line, period: grid.period, role: role.rawValue,
+                          sectionStart: place?.start ?? -.infinity, vocal: SectionRole.likelyVocal(name), deck: live,
                           intoDrop: atEnd && ownDrop(live) != nil)
     }
 
     func performSoloIfReady(_ live: Int, window: Double) async throws {
         let now = seconds(since: started)
         guard evidence?.kind == "set", !options.startupTest, now >= soloState.nextCheck, window > 0,
-              !movesState.running, !rampsActive, glideDeck == nil, crossfaderState.pending == nil,
+              !movesState.running, crossfaderState.pending == nil,
+              // The slow ride back to the song's own tempo goes on underneath.
+              automation.ramps.keys.allSatisfy({ $0 == .tempo(live) }), glideDeck == nil || tempoState.gliding == live && glideDeck == live,
               flowState.live == live, flowState.hasControl, flowState.loadingTitle == nil, flowState.pendingStream == nil,
               let grid = grids[live], !grid.provisional, !decks[live].loopOn, ownedLoop.isEmpty,
               (decks[live].volume ?? 0) > 0.1, flowState.progress[live].recentlyMoving(at: now) else { return }
@@ -129,15 +170,17 @@ extension Engine {
             soloState.lastLine = nil
             soloState.deck = live
         }
-        soloState.nextCheck = now + 0.8
+        soloState.nextCheck = now + 0.4
         let room = min(window, runway(live))
         let current = grid.bar(at: .now), drop = ownDrop(live)
         var line = drop.flatMap { SoloState.dropLine(current: current, end: $0, period: grid.period, window: room, last: soloState.lastLine) }
         if line == nil {
             line = SoloState.line(current: current, origin: flowState.observedBoundary[live],
-                                  period: grid.period, window: room, last: soloState.lastLine, style: options.style)
-            // Keep the run-up to a drop free for its own build.
-            if let drop, let plain = line, drop > current, plain > drop - 6 { return }
+                                  period: grid.period, window: room, last: soloState.lastLine, style: options.style,
+                                  long: soloState.opportunities % 3 == 2)
+            // Keep the run-up to a drop free for its own build, unless the
+            // next mix comes first.
+            if let drop, let plain = line, drop > current, plain > drop - 6, drop + 1 <= current + room / grid.period { return }
         }
         guard let line, ownsPair() else { return }
         let accent: SoloAccent
@@ -166,7 +209,7 @@ extension Engine {
         var observed = [Double]()
         let lane = accent.lane
         var nextLevel = 0.0
-        var outcome = "skipped"
+        var outcome = "skipped", reason = ""
         var sounded = false          // an effect or a fast loop was really on
         movesState = MovesState(out: live)
         movesState.running = true
@@ -180,6 +223,7 @@ extension Engine {
                 "bar": accent.line, "role": accent.role, "outcome": outcome, "readings": observed,
                 "maxLateMs": peakLate, "endSeconds": seconds(since: started)]
             if let first { item["startSeconds"] = first }
+            if !reason.isEmpty { item["reason"] = reason }
             soloState.receipts.append(item)
             evidence?.extra["songAccents"] = soloState.receipts
             evidence?.feature("accent." + accent.id, live, outcome)
@@ -202,15 +246,19 @@ extension Engine {
             // djay's clock stands still during a fast loop and needs up to two
             // seconds of play afterwards to prove itself again.
             let rolled = loopsState.roll[live] != nil || loopsState.rollEnd[live].map { seconds(since: $0.at) < 2.6 } ?? false
-            guard rolled || flowState.progress[live].recentlyMoving(at: seconds(since: started)) else { throw MissedAccent() }
+            guard rolled || flowState.progress[live].recentlyMoving(at: seconds(since: started)) else { throw MissedAccent("song clock stands still") }
             lastCheck = .now
         }
         do {
             for (index, step) in accent.steps.enumerated() {
                 try Task.checkCancellation()
                 while true {
-                    guard let grid = grids[live], !grid.provisional, abs(grid.period - accent.period) < 0.02,
-                          deadline > grid.time(ofBar: accent.line + 1) else { throw MissedAccent() }
+                    // djay plays a commanded pitch at once; its display trails.
+                    if let glide = automation.ramps[.tempo(live)], let native = decks[live].bpm, native > 40 {
+                        grids[live]?.retime(240 / (native * (1 + glide.sent)), at: .now)
+                    }
+                    guard let grid = grids[live], !grid.provisional, abs(grid.period / accent.period - 1) < 0.045 else { throw MissedAccent("tempo or bar grid changed") }
+                    guard deadline > grid.time(ofBar: accent.line + 0.5) else { throw MissedAccent("no room before the next mix") }
                     let beat = grid.period / 4
                     let due = grid.time(ofBar: accent.line + step.beat / 4).advanced(by: .seconds(-step.lead(beat)))
                     let left = -seconds(since: due)
@@ -220,19 +268,21 @@ extension Engine {
                             // A vocal or drop can arrive while waiting. Do not
                             // continue a build into the new section.
                             let r = djay.read(live)
-                            guard r.playKnown, r.playing, !r.loopOn, SectionRole(r.section).rawValue == accent.role,
-                                  !SectionRole.likelyVocal(r.section) || ["softShade", "topShade"].contains(accent.id),
-                                  lane.map({ abs((laneValue($0) ?? -1) - 0.5) < 0.001 }) ?? true else { throw MissedAccent() }
+                            guard r.playKnown, r.playing, !r.loopOn else { throw MissedAccent("song not playing freely") }
+                            // At the section's edge djay may still show the one before.
+                            guard SectionRole(r.section).rawValue == accent.role && SectionRole.likelyVocal(r.section) == accent.vocal ||
+                                  grid.bar(at: .now) < accent.sectionStart + 0.6 else { throw MissedAccent("another section plays") }
+                            guard lane.map({ abs((laneValue($0) ?? -1) - 0.5) < 0.001 }) ?? true else { throw MissedAccent("control not neutral") }
                             // djay's own countdown must agree about where the drop is.
                             if accent.intoDrop {
-                                guard let bars = r.sectionBars, abs(Double(bars) - (accent.line - grid.bar(at: .now))) < 1.2 else { throw MissedAccent() }
+                                guard let bars = r.sectionBars, abs(Double(bars) - (accent.line - grid.bar(at: .now))) < 1.2 else { throw MissedAccent("drop is elsewhere") }
                             }
-                            if accent.kinds.contains("loop"), !quantizeReady() { throw MissedAccent() }
+                            if accent.kinds.contains("loop"), !quantizeReady() { throw MissedAccent("quantize off") }
                             recordLevel(true)
                         }
                         let late = max(0, seconds(since: due))
                         peakLate = max(peakLate, late * 1000)
-                        guard late < min(0.19, beat * 0.42), flowState.hasControl, !link.cancelled else { throw MissedAccent() }
+                        guard late < min(0.19, beat * 0.42), flowState.hasControl, !link.cancelled else { throw MissedAccent("\(Int(late * 1000)) ms late") }
                         if first == nil {
                             first = seconds(since: started)
                             mix.accent = "Deck \(live + 1) · \(accent.name)"
@@ -247,7 +297,7 @@ extension Engine {
                     }
                     if seconds(since: lastCheck) > 0.4, left > 0.06 {
                         try await confirmLive()
-                        if !rampsActive && first == nil { refresh() }
+                        if !rampsActive, first == nil, left > 0.5 { refresh() }
                         continue
                     }
                     try await link.wait(min(left, 0.018))
@@ -265,7 +315,7 @@ extension Engine {
                 try await checkLive(live)
                 try guardMixInput()
                 if flowState.progress[live].recentlyMoving(at: seconds(since: started)) { break }
-                guard seconds(since: ending) < 3 else { throw MissedAccent() }
+                guard seconds(since: ending) < 3 else { throw MissedAccent("song clock stands still") }
                 try await link.wait(0.2)
                 sampleGrid(live)
             }
@@ -277,7 +327,7 @@ extension Engine {
                 }
             }
             guard !songFXState.occupied, loopsState.rollEnd[live]?.settled != false else { throw BridgeIssue("An effect or fast loop didn't end.") }
-            if lane == nil, !sounded { throw MissedAccent() }
+            if lane == nil, !sounded { throw MissedAccent("effect skipped") }
             outcome = "verified"
             mix.accentCount += 1
             note("\(accent.name) · return verified")
@@ -286,6 +336,7 @@ extension Engine {
         } catch {
             rollOff(live)        // before anything else, and also without control
             outcome = (error is MissedAccent || error is CancellationError) ? "skipped" : "failed"
+            reason = (error as? MissedAccent)?.reason ?? error.localizedDescription
             guard flowState.hasControl, !Task.isCancelled, !link.cancelled, ownsPair() else { throw error }
             if first != nil {
                 // Reconcile only this gesture's own settings, never any deck
@@ -314,7 +365,7 @@ extension Engine {
                 if outcome == "failed" { soloState.disabled.formUnion(accent.kinds) }
             }
             if outcome == "failed" { note("Song accent unavailable · \(error.localizedDescription)") }
-            else { note("Skipped a song accent · preserving the next phrase") }
+            else { note("Skipped \(accent.name) · \(reason)") }
         }
     }
 }

@@ -127,14 +127,17 @@ test("Festival: drop swaps, double drops, cue drops and fast loops into the drop
         }
     }
     for (const id of ["dropSwap", "doubleDrop", "switchUp", "tensionSwitch"]) a.ok(ids.has(id), id + " in " + [...ids]);
+    // SYNC lands a song up to 3 % slower at the same speed.
+    a.ok([[], ["a"], ["a", "b"]].some(recent => has(plan("festival", "build", { only: "switchUp", recent, in: { bpm: 125, nativeBpm: 125 } }), "loop.rollTo").length));
     // Near the end of the outgoing song, or into a slower one, nothing loops.
     for (const recent of [[], ["a"], ["a", "b"]]) {
         const near = { map: outMap.slice(0, 4).concat(map([["Drop", 8], ["Trim", 0]])) };
         const end = plan("festival", "build", { only: "switchUp", recent, out: near });
         a.ok(end, "a switch-up still fits near the end");
         a.equal(has(end, "loop.rollTo").length, 0, "no fast loops near the end of a song");
-        const slower = plan("festival", "build", { only: "switchUp", recent, in: { bpm: 124.5, nativeBpm: 124.5 } });
-        a.ok(!slower || !has(slower, "loop.rollTo").length, "no fast loops into a slower song");
+        const into = (bpm, sync) => plan("festival", "build", { only: "switchUp", recent, in: { bpm, nativeBpm: bpm }, caps: { sync } });
+        for (const slower of [into(123.5, true), into(126, false)])
+            a.ok(!slower || !has(slower, "loop.rollTo").length, "no fast loops into a slower song");
     }
 });
 
@@ -291,4 +294,59 @@ test("16 bars to the grid line still fits four distinct dry arrangements per sty
         }
         a.ok(recent.includes(signature) && new Set(recent).size >= 4, style + " " + recent);
     }
+});
+
+test("the old song is played with as the new one comes in, in every layered mix", () => {
+    const seen = {};
+    for (const style of ["mainstage", "auto", "techno", "festival", "edit", "latin", "cut", "hypnotic"])
+        for (const at of Object.keys(WINDOWS)) for (const recent of [[], ["a"], ["a", "b"], ["a", "b", "c"]]) {
+            const p = plan(style, at, { recent });
+            if (!p || !p.lead) continue;
+            const P0 = -4 * p.lead;
+            const early = p.steps.filter(s => s.deck === "out" && s.beat >= P0 - 8 && s.beat <= P0 && (s.do === "fx.on" || s.do === "eq.ramp" && s.arg.band === "low"));
+            a.ok(early.length, `${style} ${at} ${p.id}`);
+            (seen[style] ??= new Set()).add(early[0].arg.effect || "bass");
+            // Still one clean use of each effect, and the bass is back on the line.
+            a.deepEqual(P.validateMove(p, ctx), []);
+            if (early[0].do === "eq.ramp") a.ok(has(p, "eq.restore", "out").some(s => s.arg.band === "low" && s.beat + s.arg.beats === P0));
+        }
+    for (const [style, ideas] of Object.entries(seen)) a.ok(ideas.size >= 2, style + " " + [...ideas]);
+});
+
+test("a long section can be left on an eight-bar line, and the plan says which bar", () => {
+    const long = map([["Intro", 16], ["Groove", 64], ["Drop", 32], ["Outro", 16], ["Trim", 0]]);
+    const at = target => P.planHandoff({ style: "mainstage", caps, recent: [], progress: 0.5, window: { min: target - 4, target, max: target + 4 },
+        out: { map: long, index: 1, barsLeft: 60, bpm: 128, nativeBpm: 128, key: "8A", energy: 0.6, complete: true },
+        in: { map: inMap, bpm: 128.6, nativeBpm: 128.6, key: "9A", energy: 0.7 } });
+    const p = at(20);
+    a.equal(p.boundary, 1);
+    a.equal(p.line, 40);                          // bar 20 now, 20 bars on
+    a.equal(p.bars, 20);
+    a.ok(!p.designedDrop);
+    a.deepEqual(P.validateMove(p, { ...ctx, out: { map: long, bpm: 128, nativeBpm: 128, complete: true } }), []);
+    // Off the line, or past the section, the validator says no.
+    for (const line of [41, 80, 16]) a.ok(P.validateMove({ ...p, line }, { ...ctx, out: { map: long, bpm: 128, nativeBpm: 128, complete: true } }).length, line);
+    // The end of a section needs no line.
+    const end = at(60);
+    a.equal(end.line, undefined);
+    a.equal(end.bars, 60);
+    // A build is never left before its end.
+    const build = map([["Intro", 16], ["Buildup", 32], ["Drop", 32], ["Outro", 16]]);
+    const b = P.planHandoff({ style: "mainstage", caps, recent: [], progress: 0.5, window: { min: 12, target: 20, max: 40 },
+        out: { map: build, index: 1, barsLeft: 30, bpm: 128, nativeBpm: 128, complete: true }, in: { map: inMap, bpm: 128.6, nativeBpm: 128.6 } });
+    a.equal(b.line, undefined);
+    a.equal(b.bars, 30);
+});
+
+test("fast loops also lead into the new song's chorus", () => {
+    const chorus = map([["Intro", 8], ["Verse", 16], ["Chorus", 32], ["Verse", 16], ["Chorus", 32], ["Outro", 16], ["Trim", 0]]);
+    let looped = 0;
+    for (const recent of [[], ["a"], ["a", "b"]]) for (const at of Object.keys(WINDOWS)) {
+        const p = plan("mainstage", at, { recent, in: { map: chorus } });
+        if (!p || !has(p, "loop.rollTo").length) continue;
+        looped++;
+        a.equal(chorus[p.landing].name, "Chorus");
+        a.ok(!p.designedDrop && p.lead >= 8, "a cut still needs a labelled drop");
+    }
+    a.ok(looped > 0);
 });

@@ -387,6 +387,33 @@ for out in 0...1 {
             precondition(e.flowState.live == e.into && !e.decks[out].playing && e.evidence!.handoffs.count == 1, label)
         }
     }
+    // Live 23 Dec: djay started the parked song just after the SYNC press.
+    // Nobody hears it. Relay stops it and mixes the same song again. If it
+    // starts a second time, somebody else is at the controls.
+    for repeated in [false, true] {
+        let stray = Engine(out)
+        stray.flowState.strayStarts = repeated ? 1 : 0
+        stray.afterWait = { e in
+            guard !e.recovering, e.requested == nil, e.toggles.isEmpty else { return }
+            e.decks[e.into].playing = true
+        }
+        try await stray.interrupted(.slam, keeps: repeated ? nil : out, "a parked song that starts by itself")
+        precondition(stray.flowState.hasControl == !repeated && stray.toggles == (repeated ? [] : [stray.into]))
+        if repeated { continue }
+        stray.again()
+        stray.recoveryPause = nil
+        try await stray.run(.slam)
+        precondition(stray.flowState.live == stray.into && stray.evidence!.handoffs.count == 1)
+    }
+    // djay redraws a deck in the middle of a fade: hold still, then go on.
+    let blink = Engine(out)
+    var hidden: Double?
+    blink.afterWait = { e in
+        if abs(e.fader! - Double(e.out)) > 0.3, hidden == nil { hidden = e.time }
+        e.decks[e.into].playKnown = hidden.map { e.time - $0 > 0.35 } ?? true
+    }
+    try await blink.run(.ramp)
+    precondition(hidden != nil && blink.flowState.hasControl && blink.flowState.live == blink.into && blink.evidence!.handoffs.count == 1)
     // Past the middle, the new song is the one that is heard.
     let past = Engine(out)
     var lost: Double?
@@ -548,10 +575,15 @@ for out in 0...1 {
     try await seek.withheld(.slam, "incoming seek", released: true)
     precondition(seek.keys.isEmpty)
 
-    let early = Engine(out)
-    early.afterWait = { e in e.decks[e.into].playing = true }
-    try await early.withheld(.slam, "manual Play before scheduled start", started: false, released: true)
-    precondition(early.keys.isEmpty)
+    // The first unexpected start may be djay's own. The mix stops either way,
+    // and a start that comes back is the owner's: control is released.
+    for again in [false, true] {
+        let early = Engine(out)
+        early.flowState.strayStarts = again ? 1 : 0
+        early.afterWait = { e in e.decks[e.into].playing = true }
+        try await early.withheld(.slam, "manual Play before scheduled start", started: false, released: again)
+        precondition(early.keys.isEmpty && early.flowState.hasControl == !again)
+    }
 
     // The arrival check has passed. A window recovery just before the
     // toggle invalidates the old readings, including the other deck's song.

@@ -132,6 +132,7 @@ extension Engine {
             guard djay.toggleState("Play / Pause", other) == true, (faderToward(other) ?? 0) >= 0.995,
                   (laneValue(.volume(other)) ?? 0) > 0,
                   flowState.progress[other].recentlyMoving(at: seconds(since: started)) else {
+                if try pairUnreadable() { throw WindowUnavailable() }    // pause() looks again
                 flowState.hasControl = false
                 throw BridgeIssue("Lost live coverage before Pause. Control released.")
             }

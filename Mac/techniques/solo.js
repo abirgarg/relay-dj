@@ -56,11 +56,26 @@
         ]],
         topShade: ["Soft hat dip", ["eq"], () => gesture("high", -6, 0.45, 2, -3)],
         softShade: ["Gentle filter dip", ["filter"], () => gesture("filter", -6, 0.45, 2, -3)],
+        // The bass drops out and slams back on the line. Works under a voice too.
+        bassDrop: ["Bass drop", ["eq"], () => gesture("low", -16, 0.1, 4, -1, 0, "easeIn")],
+        bassCut: ["Bass cut", ["eq"], () => gesture("low", -8, 0.15, 2, -1, 0, "easeIn")],
+        // A small drop: thin and stuttering, then everything on the 1. A held
+        // roll blocks the next step, so the way back starts just before it.
+        miniDrop: ["Small drop", ["filter", "rolls"], () => [
+            ...gesture("filter", -16, 0.7, 12, -1.5, 0, "exp"), ...T.loops.phraseFill({ deck: "out", end: 0, size: 4, beats: 1 })
+        ]],
+        bassStutter: ["Bass drop with a stutter", ["eq", "rolls"], () => [
+            ...gesture("low", -8, 0.1, 4, -1.5, 0, "easeIn"), ...T.loops.phraseFill({ deck: "out", end: 0, size: 3, beats: 1 })
+        ]],
+        jetDrop: ["Flanger rise and bass drop", ["flanger", "eq"], caps => [
+            ...T.songfx.flangerRise({ beats: 16, wet: 0.6, caps }), ...gesture("low", -8, 0.1, 4, -1, 0, "easeIn")
+        ]],
         lastBeat: ["Last-beat roll", ["rolls"], () => T.loops.phraseFill({ deck: "out", end: 0, size: 4, beats: 1 })],
         echoAnswer: ["Echo answer", ["echo"], caps => T.songfx.echoOut({ beats: 1, wet: 0.35, rate: 0.75, release: 0, caps })],
         jetAnswer: ["Flanger swell", ["flanger"], caps => T.songfx.swirl({ beats: 16, wet: 0.35, caps })],
         longSwirl: ["Slow flanger swirl", ["flanger"], caps => T.songfx.swirl({ beats: 24, wet: 0.35, caps })],
         gateTease: ["Gate chops", ["gate"], caps => T.songfx.gateOut({ beats: 4, wet: 0.6, rate: 0.5, caps })],
+        echoStab: ["Quick echo", ["echo"], caps => T.songfx.echoOut({ beats: 1, wet: 0.5, rate: 0.5, release: 0, caps })],
         // Only into the song's own drop.
         dropRolls: ["Fast loops into the drop", ["rolls", "filter"], (caps, ctx) => [...lift(8, 0.65), ...rolls(ctx, 8)]],
         jetRolls: ["Flanger rise and fast loops into the drop", ["flanger", "rolls", "filter"], (caps, ctx) => [
@@ -79,14 +94,23 @@
     // Lists are ordered by musical fit. A different phrase, a section
     // change or a recent gesture can move a quieter answer to the front.
     const styles = {
-        mainstage: ["echoAnswer", "gateTease", "jetAnswer", "drumLift", "hatSnap", "softFocus", "bassRelease", "festivalRise", "lastBeat"],
-        festival: ["jetAnswer", "echoAnswer", "festivalRise", "gateTease", "bassRelease", "drumLift", "lastBeat", "hatSnap"],
-        techno: ["gateTease", "echoAnswer", "hatSnap", "jetAnswer", "drumLift", "lastBeat", "bassRelease"],
+        mainstage: ["echoAnswer", "bassStutter", "jetDrop", "gateTease", "miniDrop", "bassDrop", "jetAnswer", "drumLift", "hatSnap", "festivalRise", "lastBeat"],
+        festival: ["jetDrop", "miniDrop", "echoAnswer", "bassStutter", "gateTease", "festivalRise", "bassDrop", "jetAnswer", "drumLift", "lastBeat", "hatSnap"],
+        techno: ["gateTease", "bassStutter", "drumLift", "echoAnswer", "bassDrop", "miniDrop", "jetDrop", "hatSnap", "jetAnswer", "lastBeat"],
         hypnotic: ["longSwirl", "deepSwell", "echoAnswer", "slowShimmer", "softFocus"],
-        edit: ["echoAnswer", "leadReturn", "jetAnswer", "softFocus", "hatSnap"],
-        latin: ["echoAnswer", "hatAnswer", "drumAnswer", "jetAnswer", "drumLift", "hatSnap"],
-        cut: ["gateTease", "lastBeat", "echoAnswer", "drumLift", "hatSnap", "bassRelease"]
+        edit: ["echoAnswer", "bassStutter", "leadReturn", "jetAnswer", "softFocus", "bassCut", "hatSnap"],
+        latin: ["echoAnswer", "hatAnswer", "drumAnswer", "bassCut", "jetAnswer", "drumLift", "hatSnap"],
+        cut: ["gateTease", "bassStutter", "lastBeat", "echoAnswer", "bassCut", "drumLift", "hatSnap"]
     };
+    // On the line in the middle of a phrase: two bars at most.
+    const shorts = {
+        mainstage: ["gateTease", "echoStab", "lastBeat", "bassCut", "hatSnap"],
+        festival: ["echoStab", "gateTease", "bassCut", "lastBeat", "drumLift"],
+        techno: ["lastBeat", "gateTease", "bassCut", "hatSnap", "echoStab"],
+        cut: ["lastBeat", "echoStab", "gateTease", "bassCut"]
+    };
+    // Under a voice only the bass and the hats move.
+    const underVoice = ["bassDrop", "bassCut", "bassRelease", "hatSnap"];
     const dropBuilds = {
         mainstage: ["dropRolls", "jetRolls", "gateRush", "jetEcho", "quickRolls"],
         festival: ["jetRolls", "dropRolls", "jetEcho", "gateRush", "quickRolls"],
@@ -121,7 +145,7 @@
         const rollable = caps.loops === true && caps.rolls === true && caps.quantize === true;
         const available = {
             eq: caps.eq === true, filter: caps.filter === true && caps.fx === true,
-            rolls: rollable && (intoDrop || (role === "groove" && next !== "drop" && !vocal)),
+            rolls: rollable && (intoDrop || (["groove", "drop"].includes(role) && next !== "drop" && !vocal)),
             echo: caps.fx === true && caps.echo === true, flanger: caps.fx === true && caps.flanger === true,
             gate: caps.fx === true && caps.gate === true
         };
@@ -131,22 +155,25 @@
         const drive = energy >= 0.7 || (progress > 0.6 && energy >= 0.5);
         const recent = Array.isArray(ctx.recent) ? ctx.recent.slice(-4) : [];
         // The two shades are barely audible: a filler for the soft styles only.
-        const soft = ["hypnotic", "edit", "latin"].includes(style) ? quiet : [];
+        const soft = ["hypnotic", "edit", "latin"].includes(style) && ctx.short !== true ? quiet : [];
         let order = profile;
         if (intoDrop) order = [...(Object.hasOwn(dropBuilds, style) ? dropBuilds[style] : dropBuilds.mainstage), ...builds];
-        // Voices and drops stay clean. An echo may carry their last beat over
-        // into an instrumental part.
-        // The loud styles also drop the bass out for the last two bars and bring
-        // it back on the 1, which leaves the voice alone.
+        // Its own drop plays on, with a stutter or a bass drop at the phrase end.
+        else if (role === "drop" && !vocal && !soft.length)
+            order = ctx.short === true ? ["lastBeat", "bassCut", "echoStab"] : ["bassStutter", "echoAnswer", "bassDrop", "gateTease", "hatSnap"];
+        // Voices stay clean. An echo may carry their last beat over into an
+        // instrumental part. The loud styles also drop the bass out and bring it
+        // back on the 1, which leaves the voice alone.
         else if (vocal || role === "drop")
             order = [...(ctx.atEnd === true && next && !hasVoice(ctx.nextRole) ? ["echoAnswer"] : []),
-                ...(soft.length ? [] : ["bassRelease", "hatSnap", "drumLift"])];
+                ...(soft.length ? [] : ctx.short === true ? ["bassCut", "hatSnap"] : [...underVoice, "drumLift"])];
+        else if (ctx.short === true) order = role === "build" || next === "drop" ? [] : Object.hasOwn(shorts, style) ? shorts[style] : shorts.mainstage;
         else if (role === "break" || role === "intro") order = spacious;
         else if (role === "build" || next === "drop")
             order = ["hypnotic", "edit"].includes(style) ? ["longSwirl", "softFocus", "slowShimmer"] : ["jetAnswer", ...builds];
         else if (!drive && energy < 0.4) order = [...spacious, ...profile];
-        else if (drive && style === "mainstage") order = ["gateTease", "bassRelease", "jetAnswer", "drumLift", ...profile];
-        else if (drive && style === "techno" && ctx.index % 3 === 2) order = ["lastBeat", ...profile];
+        else if (drive && style === "mainstage") order = ["bassStutter", "jetDrop", "gateTease", "miniDrop", ...profile];
+        else if (drive && style === "techno" && ctx.index % 3 === 2) order = ["bassStutter", ...profile];
         const budget = Math.min(32, 4 * ctx.barsAhead);
         const context = { intoDrop, barsAfter: Number.isFinite(ctx.barsAfter) ? ctx.barsAfter : 0 };
         const shares = (a, b) => !!b && a.some(control => b.includes(control));

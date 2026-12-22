@@ -170,6 +170,20 @@ enum RuntimeRunner {
         precondition(!LoadAlert.matches(role: "AXPopover", subrole: "", modal: true, attached: true, nodes: [title, ok]))
         precondition(!alert([title, ok], modal: false) && !alert([title, ok], role: "AXSheet"))
         precondition(!alert([title, ok], subrole: "AXStandardWindow") && !alert([title, ok], subrole: "AXSystemDialog"))
+        // Song accents: every four bars in the loud styles, a whole bar before
+        // the ride's end, and now and then a full phrase for a bigger one.
+        func line(_ current: Double, _ style: String, last: Double? = nil, bars: Double = 40, long: Bool = false) -> Double? {
+            SoloState.line(current: current, origin: 16, period: 1.875, window: bars * 1.875, last: last, style: style, long: long)
+        }
+        precondition(line(16.5, "mainstage") == 20 && line(16.5, "mainstage", long: true) == 24)
+        precondition(line(20.2, "mainstage", last: 20) == 24 && line(23, "techno", last: 20) == 28 && line(24.2, "festival", last: 24, long: true) == 32)
+        precondition(line(20.2, "latin") == 24 && line(24.2, "edit", last: 24) == 32)
+        precondition(line(22.5, "hypnotic", last: 16) == 32 && line(16.5, "hypnotic", last: 16) == nil)
+        precondition(line(16.5, "mainstage", bars: 4.4) == nil && line(16.5, "mainstage", bars: 4.5) == 20)
+        precondition(line(16.5, "native") == nil && line(.nan, "mainstage") == nil && line(16.5, "mainstage", bars: 0) == nil)
+        precondition(SoloState.isHalf(20, origin: 16) && !SoloState.isHalf(24, origin: 16))
+        precondition(SoloState.dropLine(current: 10, end: 16, period: 1.875, window: 7 * 1.875, last: nil) == 16)
+        precondition(SoloState.dropLine(current: 10, end: 16, period: 1.875, window: 6.9 * 1.875, last: nil) == nil)
         // The bass is handed over `offset` bars after the entry starts.
         func entry(_ s: [(String, Int)], _ offset: Int) -> Int? {
             FlowPolicy.entry(s.map { SongSection(name: $0.0, bars: $0.1) }, offset: offset)

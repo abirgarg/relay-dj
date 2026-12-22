@@ -185,6 +185,7 @@ final class Engine {
     enum Channel { case volume(Int) }
     func laneValue(_ c: Channel) -> Double? { 1 }
     func rememberLoad(_ t: TrackRow, refused: Bool) { if refused { refusals.append(t.index) } }
+    func pairUnreadable() throws -> Bool { false }
     func ownsPair(orEmpty empty: Int? = nil) -> Bool {
         flowState.hasControl && (0...1).allSatisfy { d in
             if d == empty, flowState.loadedTitles[d] == "" { return normalized(sim.read(d).title).isEmpty }

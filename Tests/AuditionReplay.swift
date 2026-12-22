@@ -92,6 +92,7 @@ final class Engine {
     func barPeriod(_ d: Int) -> Double { 2 }
     func runway(_ d: Int) -> Double { 180 - seconds(since: started) }
     func ownsPair() -> Bool { flowState.hasControl }
+    func pairUnreadable() throws -> Bool { false }
     var refusedSongs = RefusedSongs()
     var glideDeck: Int?, tempoState = (gliding: Int?.none, other: 0), glideGoal: Double?
     func refusedLast(_ rows: [TrackRow]) -> [TrackRow] {
