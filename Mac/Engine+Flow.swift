@@ -2170,12 +2170,15 @@ enum FlowPolicy {
     }
 
     /// Where the incoming song starts. The bass is handed over `offset` bars
-    /// later, so don't let that land in a mapped break when a nearby section
+    /// later, so don't let that land in a mapped break, a long intro or the thin verse
+    /// after it (sets 31 and 32 lost 8 to 16 dB for half a minute) when a nearby section
     /// lands on the beat. An unmapped landing is no reason to move.
     static func entry(_ map: [SongSection], offset: Int, maxSkip: Int = 32) -> Int? {
         guard let first = map.firstIndex(where: { $0.name.lowercased() != "trim" && $0.bars > 0 }) else { return nil }
         guard let normal = landing(map, entry: first, offset: offset),
-              has(map[normal].name, ["break", "bridge", "interlude", "build", "outro"]) else { return first }
+              has(map[normal].name, ["intro", "break", "bridge", "interlude", "build", "outro"]) ||
+              // The verse after an intro is often one voice over very little.
+              has(map[normal].name, ["verse"]) && normal > 0 && has(map[normal - 1].name, ["intro"]) else { return first }
         var skipped = 0
         for i in first..<map.count {
             guard map[i].name.lowercased() != "trim", skipped <= maxSkip else { break }

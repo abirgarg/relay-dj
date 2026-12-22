@@ -212,13 +212,19 @@ enum RuntimeRunner {
         precondition(entry([("Trim",1),("Intro",16),("Breakdown",16),("Drop",16)], 16) == 2)
         // A good, unknown or unmapped landing keeps the first section.
         precondition(entry([("Trim",1),("Intro",16),("Groove",16),("Drop",16)], 16) == 1)
-        precondition(entry([("Intro",16),("Verse",16),("Drop",16)], 16) == 0)
+        precondition(entry([("Intro",16),("Verse",16),("Drop",16)], 16) == 1)
+        precondition(entry([("Intro",16),("Verse",48),("Drop",16)], 16) == 0)     // nothing stronger is near
+        precondition(entry([("Intro",8),("Groove",8),("Verse",16),("Drop",16)], 16) == 0)
         precondition(entry([("Intro",8),("Intro",8)], 16) == 0)
         // No better start: too far on, off the 8-bar line, or too short a groove.
         precondition(entry([("Intro",16),("Breakdown",32),("Buildup",16),("Drop",16)], 16) == 0)
         precondition(entry([("Intro",12),("Breakdown",16),("Drop",16)], 12) == 0)
         precondition(entry([("Intro",16),("Breakdown",16),("Drop",4)], 16) == 0)
         precondition(entry([("Trim",1)], 16) == nil && entry([], 16) == nil)
+        // Set 31: eight bars into a long intro the room heard almost nothing.
+        precondition(entry([("Trim",1),("Intro",32),("Drop",16)], 8) == 2)
+        precondition(entry([("Intro",16),("Verse",16),("Chorus",16)], 8) == 2)
+        precondition(entry([("Intro",48),("Drop",16)], 8) == 0)      // too far to skip
         let m = [SongSection(name:"Intro",bars:16), SongSection(name:"Drop",bars:8), SongSection(name:"Trim",bars:1)]
         precondition(FlowPolicy.landing(m, entry:0, offset:15) == 0 && FlowPolicy.landing(m, entry:0, offset:16) == 1)
         precondition(FlowPolicy.landing(m, entry:0, offset:24) == nil && FlowPolicy.landing(m, entry:5, offset:0) == nil)

@@ -188,6 +188,8 @@ const PLAY_ON = 52;
 // Points lost per bar that a swap comes later than aimed.
 const LATE = [0.32, 0.45];
 const MIN_STAY = 42;
+// Points lost for a swap onto the verse that follows the intro.
+const FIRST_VERSE = 2.5;
 // Every style except the hypnotic one leaves in four bars after an eight-bar
 // layer: in, swap on the 1, out. A long double-play sounds like a crossfade.
 const quickExit = (style, lead) => resolveStyle(style) !== "hypnotic" && lead <= 16;
@@ -1714,6 +1716,9 @@ function planHandoff(s, options = {}) {
                     score += landingScore(inProfile, pair.inBar);
                     const taste = LANDINGS[style];
                     if (taste) score += landing ? taste[landing] ?? taste.other : arrival ? (taste[arrival.role] ?? taste.other) / 2 - 1 : 0;
+                    // The verse right after an intro is often one voice over
+                    // very little: set 31 lost 16 dB for half a minute there.
+                    if (arrival?.role === "verse" && inProfile[inProfile.indexOf(arrival) - 1]?.role === "intro") score -= FIRST_VERSE;
                     const barsRemaining = (inProfile.at(-1)?.end ?? 0) - pair.inBar;
                     if (inComplete) {
                         score -= Math.max(0, MIN_STAY - barsRemaining) * 0.6;

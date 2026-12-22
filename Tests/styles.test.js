@@ -350,3 +350,19 @@ test("fast loops also lead into the new song's chorus", () => {
     }
     a.ok(looped > 0);
 });
+
+test("the loud styles don't hand over to the thin verse after an intro when something stronger is near", () => {
+    const songs = [[["Intro", 8], ["Verse", 16], ["Groove", 48], ["Outro", 16]], [["Intro", 8], ["Verse", 24], ["Groove", 16], ["Verse", 16], ["Groove", 40]],
+        [["Intro", 16], ["Verse", 16], ["Chorus", 32], ["Verse", 16], ["Chorus", 32]]].map(map);
+    const out = map([["Intro", 16], ["Groove", 64], ["Outro", 16]]);
+    let plans = 0;
+    for (const next of songs) for (const style of ["mainstage", "festival", "auto", "edit", "cut"]) for (const target of [16, 20, 24]) for (const recent of [[], ["dropSwap"]]) {
+        const p = P.planHandoff({ style, caps, recent, progress: 0.5, window: { min: target - 8, target, max: target + 8 },
+            out: { map: out, index: 1, barsLeft: 48, bpm: 128, nativeBpm: 128, key: "8A", energy: 0.6, complete: true },
+            in: { map: next, bpm: 128.6, nativeBpm: 128.6, key: "9A", energy: 0.7, complete: true } });
+        if (!p) continue;
+        plans++;
+        a.notEqual(p.landing, 1, `${style} ${target} ${p.id}`);
+    }
+    a.ok(plans > 60, String(plans));
+});
