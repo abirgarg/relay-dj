@@ -4,7 +4,9 @@ struct ContinuousClock {
     static var now = 0.0
 }
 struct Link {
+    var cancelled = false
     func wait(_ seconds: Double) async throws { ContinuousClock.now += seconds }
+    func recoveringWindow(_ work: () -> Void) async throws { work() }
 }
 struct Reply {
     let value: Any
@@ -29,6 +31,10 @@ final class Engine {
         var live: Int? = 1
         var playedTitles = Set<String>()
         var setStartBpm: Double?
+        var loadedTitles: [String?] = [nil, nil]
+        var loadSkips = 0
+        var pendingStream: Int?
+        var pendingTitle = ""
     }
     struct Evidence { var extra = [String: Double]() }
     var evidence: Evidence?
@@ -38,7 +44,9 @@ final class Engine {
     var analysed = [Int: (bpm: Double, key: String)]()
     var decks = [DeckReading(), reading(0, 130)]
     var maps = [[Int](), [Int]()]
-    let link: Link? = Link()
+    var link: Link? = Link()
+    var afterLoad: (Engine, Int) throws -> Void = { _, _ in }
+    var mapping: (Engine, Int) throws -> Void = { _, _ in }
     let started = ContinuousClock.now
     var loads = [Int](), mapped = [String]()
     var masked = true
@@ -62,6 +70,7 @@ final class Engine {
         }
     }
     func note(_ s: String) {}
+    func setDeckState(_ deck: Int, _ state: String) {}
     func checkLive(_ d: Int) async throws { precondition(d == flowState.live && decks[d].playing) }
     func refresh() {}
     func seconds(since start: Double) -> Double { ContinuousClock.now - start }
@@ -73,12 +82,16 @@ final class Engine {
         precondition(deck != flowState.live && masked && !decks[deck].playing)
         loads.append(track.index)
         precondition(loads.count <= 13)
+        flowState.loadedTitles[deck] = nil
         guard let r = try measure(track.index, loads.count) else { return false }
         decks[deck] = r
+        try afterLoad(self, track.index)
+        flowState.loadedTitles[deck] = normalized(r.title)
         return true
     }
     func mapForSet(_ deck: Int, budget: Double) async throws {
         precondition(budget > 0 && deck != flowState.live && masked && !decks[deck].playing)
+        try mapping(self, deck)
         mapped.append(decks[deck].title)
         maps[deck] = [1]
     }
@@ -184,6 +197,42 @@ func replay() async throws {
     precondition(exhausted == nil && bounded.loads.filter { $0 == 1 }.count == 2)
     precondition(Set(bounded.loads).count == 12 && bounded.loads.count == 13)
 }
+// A song that can't be parked or mapped is left out and the set goes on, as
+// long as Relay still has control of a quiet deck with its own song.
+func skips() async throws {
+    let trouble = BridgeIssue("Can't confirm deck 1 parked at the start.")
+    for stage in ["load", "map"] {
+        let e = Engine()
+        e.measure = { i, _ in reading(i, 130) }
+        let fail: (Engine, Int) throws -> Void = { e, _ in if e.loads.last == 1 { throw trouble } }
+        if stage == "load" { e.afterLoad = fail } else { e.mapping = fail }
+        let result = try await e.choose(3)
+        precondition(result == 2 && e.loads == [1, 2] && e.used == [1, 2] && e.flowState.loadSkips == 1, stage)
+        precondition(e.flowState.pendingStream == 0 && e.flowState.hasControl, stage)
+    }
+    for (name, change) in [
+        ("still playing", { $0.decks[0].playing = true }), ("unreadable", { $0.decks[0].playKnown = false }),
+        ("heard", { $0.masked = false }), ("another song", { $0.decks[0].title = "Operator" }),
+        ("control lost", { $0.flowState.hasControl = false }), ("Release", { $0.link?.cancelled = true })
+    ] as [(String, (Engine) -> Void)] {
+        let e = Engine()
+        e.measure = { i, _ in reading(i, 130) }
+        e.afterLoad = { e, _ in change(e); throw trouble }
+        do { _ = try await e.choose(3); fatalError(name) }
+        catch let issue as BridgeIssue { precondition(issue.message == trouble.message && e.loads == [1], name) }
+    }
+    // Cancelling is never an error to work around.
+    let cancelled = Engine()
+    cancelled.measure = { _, _ in throw CancellationError() }
+    do { _ = try await cancelled.choose(3); fatalError("cancelled") }
+    catch is CancellationError { precondition(cancelled.loads == [1]) }
+    // Something is wrong with djay, not with a song: stop after five.
+    let broken = Engine()
+    broken.measure = { i, _ in reading(i, 130) }
+    broken.afterLoad = { _, _ in throw trouble }
+    do { _ = try await broken.choose(12); fatalError("broken") }
+    catch is BridgeIssue { precondition(broken.loads == [1, 2, 3, 4, 5] && broken.flowState.hasControl) }
+}
 // The opener's real tempo is checked while it is still silent.
 func openings() async throws {
     // (listed tempos, measured tempo of song 1, stream works, seconds gone) → loads
@@ -212,5 +261,6 @@ func openings() async throws {
     }
 }
 try await replay()
+try await skips()
 try await openings()
 print("Audition replay passed")

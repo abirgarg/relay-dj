@@ -139,7 +139,17 @@ extension Engine {
             // Keep the run-up to a drop free for its own build.
             if let drop, let plain = line, drop > current, plain > drop - 6 { return }
         }
-        guard let line, ownsPair(), let accent = try soloPlan(live, grid: grid, line: line) else { return }
+        guard let line, ownsPair() else { return }
+        let accent: SoloAccent
+        do {
+            guard let planned = try soloPlan(live, grid: grid, line: line) else { return }
+            accent = planned
+        } catch {
+            // Decoration only: play on without it.
+            soloState.disabled.formUnion(["knob", "eq", "loop", "fx"])
+            note("Song accents off · \(error.localizedDescription)")
+            return
+        }
         soloState.lastLine = line
         soloState.opportunities += 1
         try await runSolo(accent, live: live, deadline: .now.advanced(by: .seconds(room)))

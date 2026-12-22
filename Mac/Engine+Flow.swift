@@ -1091,6 +1091,7 @@ extension Engine {
         // other candidates, reload it once and repeat every hard check.
         var reserve: (track: TrackRow, cost: Double)?
         var preferReserve = false
+        var skipped = 0
         while attempted.count < 12 || reserve != nil {
             try await checkLive(live)
             refresh()
@@ -1106,104 +1107,134 @@ extension Engine {
                 note("Rechecking the closest measured song on the parked deck")
             }
             attempted.insert(track.index)
-            if queued != nil {
-                queued = nil
-                guard ownsPair(), decks[deck].playKnown, !decks[deck].playing,
-                      normalized(decks[deck].title) == normalized(track.title),
-                      CueProof.atStart(decks[deck]), (faderToward(deck) ?? 1) <= 0.005 else {
+            do {
+                if queued != nil {
+                    queued = nil
+                    guard ownsPair(), decks[deck].playKnown, !decks[deck].playing,
+                          normalized(decks[deck].title) == normalized(track.title),
+                          CueProof.atStart(decks[deck]), (faderToward(deck) ?? 1) <= 0.005 else {
+                        flowState.hasControl = false
+                        throw BridgeIssue("The prepared second song changed before playback. Control released.")
+                    }
+                } else {
+                    guard try await tryLoad(track, on: deck) else { used.insert(track.index); continue }
+                }
+                let began = ContinuousClock.now
+                while decks[deck].bpm == nil || (decks[live].tempo ?? decks[live].bpm) == nil {
+                    guard seconds(since: began) < 14, preparationTimeAvailable() > 0.8 else { break }
+                    try await link.wait(0.25)
+                    try await checkLive(live)
+                    refresh()
+                }
+                let got = decks[deck]
+                if let bpm = got.bpm { learn(track, bpm, got.key) }
+                guard got.playKnown, !got.playing, normalized(got.title) == normalized(track.title) else {
                     flowState.hasControl = false
-                    throw BridgeIssue("The prepared second song changed before playback. Control released.")
+                    throw BridgeIssue("The incoming deck changed during analysis.")
                 }
-            } else {
-                guard try await tryLoad(track, on: deck) else { used.insert(track.index); continue }
-            }
-            let began = ContinuousClock.now
-            while decks[deck].bpm == nil || (decks[live].tempo ?? decks[live].bpm) == nil {
-                guard seconds(since: began) < 14, preparationTimeAvailable() > 0.8 else { break }
-                try await link.wait(0.25)
-                try await checkLive(live)
-                refresh()
-            }
-            let got = decks[deck]
-            if let bpm = got.bpm { learn(track, bpm, got.key) }
-            guard got.playKnown, !got.playing, normalized(got.title) == normalized(track.title) else {
-                flowState.hasControl = false
-                throw BridgeIssue("The incoming deck changed during analysis.")
-            }
-            let prior = Set((recentArtists.last ?? []) + artistsOf(decks[live].artist))
-            guard safePair(decks[live], got), (got.remaining ?? 0) > 60, !flowState.playedTitles.contains(normalized(got.title)),
-                  Set(artistsOf(got.artist)).isDisjoint(with: prior) else {
-                note("Silent audition skipped · tempo, artist or duration unsuitable")
-                continue
-            }
-            let liveTempo = decks[live].tempo ?? decks[live].bpm ?? 0
-            let reason = try call("auditionReason", [options.style, liveTempo, got.bpm ?? 0, decks[live].key, got.key,
-                                                     ["nativeBpm": decks[live].bpm ?? 0, "live": liveTempo,
-                                                      "progress": progress, "start": flowState.setStartBpm ?? liveTempo]]).toString() ?? ""
-            // The owner's rule: never a slower, half-time or out-of-lane switch,
-            // even when few songs are left. Those are skipped, not settled for.
-            if ["Slower by", "Half-time", "Double-time", "Outside the tempo lane", "Tempo unknown"].contains(where: { reason.hasPrefix($0) }) {
-                note("Silent audition skipped · \(reason.lowercased())")
-                continue
-            }
-            if !returning, !reason.isEmpty, let native = got.bpm, liveTempo > 0 {
-                let harmony = (try? call("keyRelation", [decks[live].key, got.key]).toDictionary())?["score"] as? Double ?? 0.5
-                let cost = abs(native / liveTempo - 1) * 100 + 2 * (1 - harmony)
-                if reserve == nil || cost < reserve!.cost { reserve = (track, cost) }
-                if choices.contains(where: { $0.index != track.index }), attempted.count < 3, preparationTimeAvailable() > 45 {
-                    note("Auditioning a closer match")
+                let prior = Set((recentArtists.last ?? []) + artistsOf(decks[live].artist))
+                guard safePair(decks[live], got), (got.remaining ?? 0) > 60, !flowState.playedTitles.contains(normalized(got.title)),
+                      Set(artistsOf(got.artist)).isDisjoint(with: prior) else {
+                    note("Silent audition skipped · tempo, artist or duration unsuitable")
                     continue
                 }
-                // A weaker second choice should not displace a better first
-                // one when there is still time for one bounded recheck.
-                if let best = reserve, best.track.index != track.index, preparationTimeAvailable() > 18 {
-                    preferReserve = true
+                let liveTempo = decks[live].tempo ?? decks[live].bpm ?? 0
+                let reason = try call("auditionReason", [options.style, liveTempo, got.bpm ?? 0, decks[live].key, got.key,
+                                                         ["nativeBpm": decks[live].bpm ?? 0, "live": liveTempo,
+                                                          "progress": progress, "start": flowState.setStartBpm ?? liveTempo]]).toString() ?? ""
+                // The owner's rule: never a slower, half-time or out-of-lane switch,
+                // even when few songs are left. Those are skipped, not settled for.
+                if ["Slower by", "Half-time", "Double-time", "Outside the tempo lane", "Tempo unknown"].contains(where: { reason.hasPrefix($0) }) {
+                    note("Silent audition skipped · \(reason.lowercased())")
                     continue
                 }
-                reserve = nil
-            }
-            try await checkLive(live)
-            refresh()
-            let initialBudget = 14.65 - seconds(since: started)
-            if evidence?.extra["bothDecksReadySeconds"] == nil, initialBudget > 0.8 {
-                try await mapForSet(deck, budget: min(initialBudget, preparationTimeAvailable()))
-            } else {
-                try await mapForSet(deck, budget: min(35, preparationTimeAvailable()))
-            }
-            // djay labels sections a little after the BPM. While the live song
-            // has runway, wait for the labels and map again (silent deck), so
-            // the first move is planned from the incoming song's structure.
-            let mapWait = ContinuousClock.now
-            var lastReport = -10.0, tries = 0
-            while maps[deck].isEmpty, seconds(since: mapWait) < 25, preparationTimeAvailable() > 40 {
-                try await link.wait(seconds(since: started) < 15 ? 0.25 : 0.75)
+                if !returning, !reason.isEmpty, let native = got.bpm, liveTempo > 0 {
+                    let harmony = (try? call("keyRelation", [decks[live].key, got.key]).toDictionary())?["score"] as? Double ?? 0.5
+                    let cost = abs(native / liveTempo - 1) * 100 + 2 * (1 - harmony)
+                    if reserve == nil || cost < reserve!.cost { reserve = (track, cost) }
+                    if choices.contains(where: { $0.index != track.index }), attempted.count < 3, preparationTimeAvailable() > 45 {
+                        note("Auditioning a closer match")
+                        continue
+                    }
+                    // A weaker second choice should not displace a better first
+                    // one when there is still time for one bounded recheck.
+                    if let best = reserve, best.track.index != track.index, preparationTimeAvailable() > 18 {
+                        preferReserve = true
+                        continue
+                    }
+                    reserve = nil
+                }
                 try await checkLive(live)
                 refresh()
-                let waited = seconds(since: mapWait)
-                // djay names this song's sections, but no jump could be proven.
-                if tries >= 3, preparationTimeAvailable() > 60, attempted.count < 4 { break }
-                if waited - lastReport >= 6 {
-                    lastReport = waited
-                    let d = decks[deck]
-                    note("Deck \(deck + 1) waiting for djay · BPM \(d.bpm == nil ? "no" : "yes") · label \(d.section.isEmpty ? "none" : d.section) \(d.sectionBars.map(String.init) ?? "–") · clock \(d.remaining == nil ? "no" : "yes") · at \(Int(d.elapsed ?? -1)) s")
+                let initialBudget = 14.65 - seconds(since: started)
+                if evidence?.extra["bothDecksReadySeconds"] == nil, initialBudget > 0.8 {
+                    try await mapForSet(deck, budget: min(initialBudget, preparationTimeAvailable()))
+                } else {
+                    try await mapForSet(deck, budget: min(35, preparationTimeAvailable()))
                 }
-                if decks[deck].sectionName != nil {
-                    tries += 1
-                    try await mapForSet(deck, budget: min(35, preparationTimeAvailable() - 30))
+                // djay labels sections a little after the BPM. While the live song
+                // has runway, wait for the labels and map again (silent deck), so
+                // the first move is planned from the incoming song's structure.
+                let mapWait = ContinuousClock.now
+                var lastReport = -10.0, tries = 0
+                while maps[deck].isEmpty, seconds(since: mapWait) < 25, preparationTimeAvailable() > 40 {
+                    try await link.wait(seconds(since: started) < 15 ? 0.25 : 0.75)
+                    try await checkLive(live)
+                    refresh()
+                    let waited = seconds(since: mapWait)
+                    // djay names this song's sections, but no jump could be proven.
+                    if tries >= 3, preparationTimeAvailable() > 60, attempted.count < 4 { break }
+                    if waited - lastReport >= 6 {
+                        lastReport = waited
+                        let d = decks[deck]
+                        note("Deck \(deck + 1) waiting for djay · BPM \(d.bpm == nil ? "no" : "yes") · label \(d.section.isEmpty ? "none" : d.section) \(d.sectionBars.map(String.init) ?? "–") · clock \(d.remaining == nil ? "no" : "yes") · at \(Int(d.elapsed ?? -1)) s")
+                    }
+                    if decks[deck].sectionName != nil {
+                        tries += 1
+                        try await mapForSet(deck, budget: min(35, preparationTimeAvailable() - 30))
+                    }
                 }
-            }
-            // A song whose phrases can't be verified can't be cued on the beat.
-            // While the live song has runway, try another one on the silent deck.
-            if maps[deck].isEmpty, preparationTimeAvailable() > 60, attempted.count < 4 {
-                note("Deck \(deck + 1) shows no verifiable phrases · trying another song")
+                // A song whose phrases can't be verified can't be cued on the beat.
+                // While the live song has runway, try another one on the silent deck.
+                if maps[deck].isEmpty, preparationTimeAvailable() > 60, attempted.count < 4 {
+                    note("Deck \(deck + 1) shows no verifiable phrases · trying another song")
+                    used.insert(track.index)
+                    continue
+                }
+                if maps[deck].isEmpty { note("Deck \(deck + 1) has no section labels yet · the move falls back to the bar countdown") }
                 used.insert(track.index)
-                continue
+                return track
+            } catch {
+                guard skipped < 4, try await skipSong(track, on: deck, live: live, after: error) else { throw error }
+                skipped += 1
+                used.insert(track.index)
             }
-            if maps[deck].isEmpty { note("Deck \(deck + 1) has no section labels yet · the move falls back to the bar countdown") }
-            used.insert(track.index)
-            return track
         }
         return nil
+    }
+
+    /// A song that can't be parked or mapped must not end the night. The live
+    /// song plays on and the other deck is silent, so leave that song and let
+    /// the caller choose another one. False if the set really has to end.
+    private func skipSong(_ track: TrackRow, on deck: Int, live: Int, after error: Error) async throws -> Bool {
+        guard !(error is CancellationError), !Task.isCancelled, flowState.hasControl, let link, !link.cancelled else { return false }
+        try await link.recoveringWindow {}
+        refresh()
+        let want = normalized(track.title), title = normalized(decks[deck].title)
+        // Only a still, muted deck with the song that Relay put there.
+        guard decks[deck].playKnown, !decks[deck].playing, (faderToward(deck) ?? 1) <= 0.005,
+              title == flowState.loadedTitles[deck] ?? want else { return false }
+        flowState.loadedTitles[deck] = title
+        if title == want {
+            // djay may start this song by itself until the next one replaces it.
+            flowState.pendingStream = deck
+            flowState.pendingTitle = want
+        }
+        try await checkLive(live)
+        note("Deck \(deck + 1) · another song instead · \(error.localizedDescription)")
+        flowState.loadSkips += 1
+        setDeckState(deck, "Paused")
+        return true
     }
 
     func publishPlan(_ played: [TrackRow], upcoming: [TrackRow]) {

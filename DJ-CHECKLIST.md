@@ -15,7 +15,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | A5 Adopt one live deck only from the UI | Built | Automatic runs require pause. Adoption is reserved for the UI. |
 | A6 Monitor remaining time and confirm a stall | Built, live retest required | Active with an unchanged counter for 2.5 s over at least three samples halts the set. Replacement songs and manual fader movement release control. Tests/flow.test.js exercises the production monitor. |
 | A7 Recover from an unavailable stream | Live-verified | The owner's 18:27 set: "Could not load track" closed, another song loaded, eight mixes to the end. The sheet form of the alert has only offline tests. |
-| A9 A failed mix doesn't end the set | Offline tested | `recoverMix`: one song plays on, settings return, the mix is tried again (`Tests/TransportReplay.swift`). |
+| A9 A failed mix or load doesn't end the set | Offline tested | `recoverMix`: one song plays on, settings return, the mix is tried again (`Tests/TransportReplay.swift`). `skipSong`: a song that can't be prepared is replaced (`Tests/AuditionReplay.swift`). |
 | A10 Songs that arrive late at the start | Offline tested | 970 simulated starts (`Tests/StartReplay.swift`). |
 | A8 Live board and smooth updates | Built, live pending | Clock uses the music deadline. The board and HUD show real levels and unknown states. Confirm redraw effort and readable progress under load. |
 
