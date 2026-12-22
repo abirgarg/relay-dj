@@ -274,6 +274,11 @@ function planSet(songs, favorites, limit, shape, seed, style = "mainstage") {
     if (!count) return { order: [], mode: shape, notes: [], energySource: "none", tempos: 0, keys: 0, fit: 0 };
     const startBpm = T.styleLane(lane).start;
     const targets = Array.from({ length: count }, (_, i) => songTarget(s, shape, count > 1 ? i / (count - 1) : 0));
+    // Songs with a known tempo that could follow each one as an opener. An
+    // unknown tempo proves nothing: it may be the one 174 BPM song in the list.
+    const followers = pool.map(t => !t.bpm ? 0 : pool.filter(o => o !== t && o.bpm && inTempoLane(t.bpm, o.bpm) &&
+        !o.artists.some(a => t.artists.includes(a))).length);
+    const connected = Math.min(3, Math.max(0, ...followers));
     const step = (prevIdx, idx, pos, history, firstIndex = history[0]) => {
         const t = pool[idx];
         const p = count > 1 ? pos / (count - 1) : 0;
@@ -297,6 +302,7 @@ function planSet(songs, favorites, limit, shape, seed, style = "mainstage") {
             // Open near the style's starting tempo, leaving room to climb.
             if (t.bpm) cost += Math.abs(t.bpm / startBpm - 1) * 30 + (t.bpm > startBpm ? 2 : 0);
             cost += openerNoise[idx];
+            if (count > 1) cost += Math.max(0, connected - followers[idx]) * 12;
             // Do not let several isolated openers exhaust the beam before
             // it reaches a playable pair elsewhere in the source.
             if (count > 1 && t.bpm && !pool.some(other => other !== t && (!other.bpm || inTempoLane(t.bpm, other.bpm))))

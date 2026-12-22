@@ -184,5 +184,33 @@ func replay() async throws {
     precondition(exhausted == nil && bounded.loads.filter { $0 == 1 }.count == 2)
     precondition(Set(bounded.loads).count == 12 && bounded.loads.count == 13)
 }
+// The opener's real tempo is checked while it is still silent.
+func openings() async throws {
+    // (listed tempos, measured tempo of song 1, stream works, seconds gone) → loads
+    let lane: [Double] = [0, 0, 126, 127, 128, 129]
+    let cases: [(String, [Double], Double?, Bool, Double, [Int])] = [
+        ("isolated 174", lane, 174, true, 0, [1, 2]),
+        ("unmeasured", lane, nil, true, 0, [1, 2]),
+        ("connected", lane, 127, true, 0, [1]),
+        ("replacement won't load", lane, 174, false, 0, [1, 2, 3]),
+        ("no time left", lane, 174, true, 9.5, [1]),
+        ("nothing better", [0, 0, 100, 120, 140, 160], 174, true, 0, [1])
+    ]
+    for (name, bpms, measured, streams, gone, expected) in cases {
+        let e = Engine()
+        e.flowState.live = nil
+        e.decks[1].playing = false
+        ContinuousClock.now = e.started + gone
+        let rows = (1...5).map { i -> TrackRow in
+            TrackRow(row: i, index: i, title: "Track \(i)", artist: "Artist \(i)", bpm: bpms[i], key: "", seconds: 0, genre: "")
+        }
+        e.measure = { i, _ in i == 1 ? reading(1, measured) : i == 2 && !streams ? nil : reading(i, bpms[i]) }
+        var used = Set<Int>()
+        let track = try await e.loadOpening(rows, from: rows, used: &used)
+        precondition(e.loads == expected && track.index == expected.last, "\(name): \(e.loads)")
+        precondition(ContinuousClock.now - e.started < gone + 1.7, "\(name) waited too long")
+    }
+}
 try await replay()
+try await openings()
 print("Audition replay passed")

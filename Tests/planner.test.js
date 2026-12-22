@@ -100,6 +100,22 @@ test("the set climbs slowly inside one tempo lane and opens near the style's sta
     a.equal(wide[P.planSet(wide, [], 1, "flow", 3, "mainstage").order[0]].bpm, 126);
 });
 
+test("the opener has proven followers even when most tempos are unknown", () => {
+    // Set 10 opened on an unlisted 174 BPM song and found nothing to follow it.
+    const real = [102, 106, 112, 116, 117, 118, 120, 122, 122, 123, 125, 125, 126, 127, 128, 128, 130, 132, 134, 138, 140, 140, 172, 174];
+    const liked = ["x", "y", "z"].map(t => song(t, "a23", 0, ""));
+    for (const known of [8, 12, 16, 20, 24]) for (const favorites of [[], liked]) for (let seed = 1; seed <= 24; seed++) {
+        const songs = real.map((b, i) => song("t" + i, "a" + i, (i * 7 + seed) % 24 < known ? b : 0, ""));
+        const bpm = songs[P.planSet(songs, favorites, 11, "flow", seed).order[0]].bpm;
+        a.ok(bpm >= 112 && bpm <= 140, `known ${known} seed ${seed} opened at ${bpm}`);
+        const next = songs.filter(t => t.bpm && t.bpm !== bpm && P.inTempoLane(bpm, t.bpm)).length;
+        a.ok(next > 0, `known ${known} seed ${seed}: ${bpm} has no follower`);
+    }
+    // With no known tempo at all, any song may still open.
+    const blind = [0, 0, 0].map((b, i) => song("n" + i, "m" + i, b, ""));
+    a.equal(P.planSet(blind, [], 3, "flow", 1).order.length, 3);
+});
+
 test("half-time and out-of-lane neighbours are kept apart", () => {
     const songs = [song("a", "A", 128, "8A"), song("b", "B", 64, "8A"), song("c", "C", 129, "8A"), song("d", "D", 130, "8A"), song("e", "E", 140, "8A")];
     for (let seed = 1; seed < 8; seed++) {

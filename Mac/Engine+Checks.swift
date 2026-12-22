@@ -11,7 +11,7 @@ extension Engine {
         guard rows.count >= 2 else { throw BridgeIssue("Select two or more full-length songs in djay.") }
         let ordered = try order(rows, count: min(24, rows.count), favorites: [])
         var used = Set<Int>()
-        let first = try await loadOpening(ordered, used: &used)
+        let first = try await loadOpening(ordered, from: ordered, used: &used)
         flowState.playedTitles = [normalized(first.title)]
         recentArtists = [artistsOf(first.artist)]
         guard let second = try await pausedCandidate(rows, used: &used, limit: 8,

@@ -742,14 +742,47 @@ extension Engine {
             && sameLane(live.bpm, incoming.bpm)
     }
 
-    func loadOpening(_ ordered: [TrackRow], used: inout Set<Int>) async throws -> TrackRow {
-        for track in ordered where !used.contains(track.index) {
+    /// How many songs with a known tempo could follow this one.
+    func followers(of track: TrackRow, bpm: Double, in rows: [TrackRow]) -> Int {
+        let artists = Set(artistsOf(track.artist))
+        return rows.filter { other in
+            guard other.index != track.index, other.seconds == 0 || other.seconds > 60 else { return false }
+            let next = analysed[other.analysisID]?.bpm ?? other.bpm
+            return next > 0 && sameLane(bpm, next) && artists.isDisjoint(with: artistsOf(other.artist))
+        }.count
+    }
+
+    /// Loads the opener on deck 1. An opener whose measured tempo leaves the
+    /// set nowhere to go is swapped once, still silent, for a connected song.
+    func loadOpening(_ ordered: [TrackRow], from rows: [TrackRow], used: inout Set<Int>) async throws -> TrackRow {
+        guard let link else { throw CancellationError() }
+        var queue = ordered, swapped = false
+        while !queue.isEmpty {
+            let track = queue.removeFirst()
+            guard !used.contains(track.index) else { continue }
             used.insert(track.index)
-            if try await tryLoad(track, on: 0) {
-                guard (decks[0].remaining ?? 0) > 60 else { continue }
-                if let bpm = decks[0].bpm { learn(track, bpm, decks[0].key) }
-                return track
+            guard try await tryLoad(track, on: 0), (decks[0].remaining ?? 0) > 60 else { continue }
+            let listed = analysed[track.analysisID]?.bpm ?? track.bpm
+            // Only an unlisted tempo is worth a short wait for djay's analysis.
+            let asked = ContinuousClock.now
+            while decks[0].bpm == nil, listed == 0, seconds(since: asked) < 1.5 {
+                try await link.wait(0.15)
+                refresh()
             }
+            if let bpm = decks[0].bpm { learn(track, bpm, decks[0].key) }
+            let bpm = decks[0].bpm ?? listed
+            if !swapped, seconds(since: started) < 9, bpm == 0 || followers(of: track, bpm: bpm, in: rows) < 3,
+               let better = (queue + rows).first(where: { t in
+                   let known = analysed[t.analysisID]?.bpm ?? t.bpm
+                   return !used.contains(t.index) && known > 0 && (t.seconds == 0 || t.seconds > 60) &&
+                       followers(of: t, bpm: known, in: rows) >= 3
+               }) {
+                swapped = true
+                note("Opening song has too few tempo matches · choosing a connected one")
+                queue.insert(better, at: 0)
+                continue
+            }
+            return track
         }
         throw BridgeIssue("No opening song could be loaded.")
     }
@@ -1006,7 +1039,7 @@ extension Engine {
             evidence?.extra["adoptedDeck"] = live + 1
         } else {
             guard ordered.count >= 2 else { throw BridgeIssue("Not enough distinct songs.") }
-            first = try await loadOpening(ordered, used: &used)
+            first = try await loadOpening(ordered, from: eligible, used: &used)
         }
         recentArtists = [artistsOf(first.artist)]
         flowState.playedTitles = [normalized(first.title)]
