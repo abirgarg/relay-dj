@@ -176,6 +176,12 @@ final class Engine: DeckOps {
     func performEQ(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
     func performKnobs(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
     func performSongFX(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
+    func songFXLaneLost(_ d: Int, slot: Int, _ error: Error) { fatalError() }
+    // A held roll freezes djay's display of the old song. The test sets when.
+    var rolling: ClosedRange<Double>?, rollsEnded = 0
+    func rollHidesClock(_ d: Int) -> Bool { d == out && rolling?.contains(time) == true }
+    func rollOff(_ d: Int) { rollsEnded += 1 }
+    func settleRolls() throws {}
     func performPhrase(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
     func performStructure(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
     // The release finds the loop already off: same state loopOff leaves.
@@ -207,7 +213,7 @@ final class Engine: DeckOps {
     func releaseUI() { holdUI = false }
     func note(_ s: String) { notes.append(s) }
     func say(_ s: String) {}
-    func cueSection(_ d: Int, _ i: Int) async throws { fatalError() }
+    func cueSection(_ d: Int, _ i: Int, back: Int) async throws { fatalError() }
     func cueFirstBeat(_ d: Int) async throws { fatalError() }
     func settleSilentDeck(_ d: Int) async throws { fatalError() }
     func sync(_ d: Int) async throws { fatalError() }
@@ -510,6 +516,23 @@ for out in 0...1 {
         fatalError("An owner's Pause was accepted")
     } catch is BridgeIssue {}
     precondition(!taken.flowState.hasControl && taken.toggles == [1 - out] && taken.evidence!.handoffs.isEmpty)
+
+    // While Relay holds a fast loop on the old song, djay's display of it
+    // stands still. That is no reason to stop, and every roll ends with the
+    // move, also when the move fails.
+    let rolled = Engine(out)
+    var held: Double?
+    rolled.rolling = 0...2.4
+    rolled.onRead = { [weak rolled] d, reading in
+        guard d == out, let rolled else { return }
+        if rolled.rollHidesClock(out) { held = held ?? reading.remaining; reading.remaining = held }
+    }
+    try await rolled.verify(.slam)
+    precondition(held != nil && rolled.rollsEnded == 1)
+    let failed = Engine(out)
+    failed.jammed = true
+    try await failed.withheld(.slam, "stationary fader after a roll")
+    precondition(failed.rollsEnded == 1)
 
     let delayed = Engine(out)
     delayed.pauseDelay = 10

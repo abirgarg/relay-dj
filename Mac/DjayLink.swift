@@ -106,7 +106,7 @@ final class DjayLink {
         return Double(c.seconds) + Double(c.attoseconds) / 1e18
     }
     func extend(by seconds: Double) { deadline = deadline.advanced(by: .seconds(seconds)) }
-    func cancel() { cancelled = true }
+    func cancel() { cancelled = true; releaseKeys() }
 
     private struct WindowUnavailable: LocalizedError {
         var errorDescription: String? { "Control released. djay showed a dialog or changed its window." }
@@ -225,6 +225,15 @@ final class DjayLink {
     /// and function flags a physical keyboard sets; replacing them made djay
     /// ignore the transition arrow in earlier builds.
     func press(_ key: DjayKey) throws {
+        let (down, up) = try events(for: key)
+        try ensureControl()
+        down.postToPid(pid)
+        up.postToPid(pid)
+        sent.append(key.description)
+        log?("⌨︎ " + key.description)
+    }
+
+    private func events(for key: DjayKey) throws -> (down: CGEvent, up: CGEvent) {
         guard let chord = key.chord,
               let down = CGEvent(keyboardEventSource: nil, virtualKey: chord.code, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: chord.code, keyDown: false) else {
@@ -234,28 +243,32 @@ final class DjayLink {
         for event in [down, up] {
             event.flags = event.flags.subtracting(modifiers).union(chord.flags)
         }
-        try ensureControl()
-        down.postToPid(pid)
-        up.postToPid(pid)
-        sent.append(key.description)
-        log?("⌨︎ " + key.description)
+        return (down, up)
     }
 
-    /// Holds a momentary control such as a loop roll, then releases it even if
-    /// control is lost, so djay never keeps a held key.
-    func hold(_ key: DjayKey, seconds: Double) async throws {
-        guard let chord = key.chord,
-              let down = CGEvent(keyboardEventSource: nil, virtualKey: chord.code, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: chord.code, keyDown: false) else {
-            throw BridgeIssue("Couldn't form the djay shortcut for \(key).")
-        }
-        let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand, .maskAlphaShift]
-        for event in [down, up] { event.flags = event.flags.subtracting(modifiers).union(chord.flags) }
+    /// Keys that are down in djay now, each with the event that lets it go.
+    private var held = [DjayKey: CGEvent]()
+
+    /// Presses a momentary control such as a loop roll and keeps it down until
+    /// `letGo`. Every way a session can end lets it go too.
+    func keyDown(_ key: DjayKey) throws {
+        guard held[key] == nil else { return }
+        let (down, up) = try events(for: key)
         try ensureControl()
         down.postToPid(pid)
+        held[key] = up
         sent.append(key.description + " (held)")
         log?("⌨︎ " + key.description + " held")
-        defer { up.postToPid(pid) }
+    }
+
+    /// No check comes first: without control a held key must still come up.
+    func letGo(_ key: DjayKey) { held.removeValue(forKey: key)?.postToPid(pid) }
+    func releaseKeys() { for key in Array(held.keys) { letGo(key) } }
+
+    /// Holds a momentary control for a short, fixed time.
+    func hold(_ key: DjayKey, seconds: Double) async throws {
+        try keyDown(key)
+        defer { letGo(key) }
         let end = ContinuousClock.now.advanced(by: .seconds(max(0.05, seconds)))
         while ContinuousClock.now < end {
             let active = automationActive?() == true

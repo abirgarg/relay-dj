@@ -445,8 +445,9 @@ func cellText(_ node: AXUIElement, depth: Int = 0) -> [String] {
     return elements(node, "AXChildren").prefix(16).flatMap { cellText($0, depth: depth + 1) }
 }
 
-/// Only the named deck commands and the two mixer curve menus. Assignment
-/// marks are readable for FX detection, but this bridge never changes them.
+/// Only the named deck commands and the two mixer curve menus. "FX n
+/// Assignment" lists what an effect plays on (Deck, Drums, Harmonic, Vocals).
+/// Relay reads whether "Deck" is ticked and never changes it.
 enum MenuAllowlist {
     static let mixerCurves: [String: [String]] = [
         "Crossfade Curve": ["Default", "Linear", "Constant Power", "Dipped", "Cut"],
@@ -461,10 +462,7 @@ enum MenuAllowlist {
         ["Looping", "Auto Loop"], ["Looping", "Loop Half"], ["Looping", "Loop Double"],
         ["FX", "FX 1 Enabled"], ["FX", "FX 2 Enabled"], ["FX", "FX 3 Enabled"]
     ]
-    static let assignmentNames: Set<String> = [
-        "Echo", "Flanger", "Gate", "Phaser", "Reverb", "Delay", "Bitcrusher", "Chorus",
-        "Pitch", "Crush", "Ping Pong", "Tape", "Roll", "Spiral", "Stutter"
-    ]
+    static let assignmentNames: Set<String> = ["Deck"]
 
     static func canPress(_ path: [String]) -> Bool {
         path.count < 4 && allows(path)

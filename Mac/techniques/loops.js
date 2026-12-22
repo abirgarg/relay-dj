@@ -1,5 +1,6 @@
 "use strict";
-// Loops: intro/outro extension, a held groove, release on the phrase, short fills.
+// Loops: intro/outro extension, a held groove, release on the phrase, short
+// fills, and fast loops (held rolls) into a drop.
 // Pure functions only: nothing here touches djay.
 // Steps follow docs/aspects/CONTRACT.md: {beat, do: "loop.<action>", deck, arg, label?, lead?}.
 //
@@ -18,7 +19,7 @@
     const BAR = 4, PHRASE = 32, MAX_BEATS = 64;
     const HOLD_BARS = Object.freeze([4, 8, 16]);
     const FILL_SIZES = Object.freeze({ 3: "1/4", 4: "1/2", 5: "1" });     // ⌃3…5 / ⌃8…0; 1/16 and 1/8 stutters are banned
-    const ENGAGE_LEAD = 0.3, HALVE_LEAD = -0.1, FILL_LEAD = 0.12;
+    const ENGAGE_LEAD = 0.3, HALVE_LEAD = -0.1, FILL_LEAD = 0.12, ROLL_OFF_LEAD = 0.05;
 
     const onGrid = (b, n) => Number.isFinite(b) && Number.isInteger(b / n);
     const isBar = b => onGrid(b, BAR) && Math.abs(b) <= 4096;
@@ -98,6 +99,20 @@
         return [{ beat: end - beats, do: "loop.fill", deck, arg: { size, beats }, label: `Roll fill ${FILL_SIZES[size]}`, lead: FILL_LEAD }];
     }
 
+    /// Fast loops into a drop: held rolls of 1, 1/2 and 1/4 beat (`beats` 8), or
+    /// just 1/2 and 1/4 (`beats` 4), let go exactly on the drop. The song runs on
+    /// silently underneath a roll, so nothing shifts. `intoDrop` must be a proven
+    /// drop with more than 16 bars of the song left after it: never an ending.
+    function rollBuild({ deck = "out", drop = 0, beats = 8, intoDrop = false, outEndBeat } = {}) {
+        if (!safeBuild(intoDrop, outEndBeat, drop)) return [];
+        if (deck !== "out" || !isBar(drop)) throw new RangeError("Roll the outgoing deck into a bar line.");
+        const plan = { 8: [[8, 5], [4, 4], [2, 3]], 4: [[4, 4], [2, 3]] }[beats];
+        if (!plan) throw new RangeError("A roll build lasts 8 or 4 beats.");
+        return [...plan.map(([before, size]) => ({ beat: drop - before, do: "loop.rollTo", deck, arg: { size, drop },
+                    label: `Fast loop ${FILL_SIZES[size]} beat`, lead: FILL_LEAD })),
+                { beat: drop, do: "loop.rollOff", deck, arg: { drop }, label: "Let go on the drop", lead: ROLL_OFF_LEAD }];
+    }
+
     /// A loop build on the outgoing that ends on the incoming's drop (beat
     /// `drop`). Only inside a real build into the incoming's drop: with
     /// `intoDrop` false it returns no steps. Starts on a `from`-beat loop
@@ -151,7 +166,7 @@
                 continue;
             }
             if (d && ["pause", "brake"].includes(s.do)) {
-                if (d.loop || s.beat < d.exit) flag(s, "earlyStop", "Play through the final loop pass.");
+                if (d.loop || d.roll || s.beat < d.exit) flag(s, "earlyStop", "Play through the final loop pass.");
                 d.playing = false;
                 continue;
             }
@@ -170,7 +185,7 @@
                     d.prep = s;
                     break;
                 case "loop": case "loopSet": case "loop.extend": case "loop.hold": case "loop.build": {
-                    if (L || s.beat < d.exit) { flag(s, "doubleEngage", "A loop is still playing."); break; }
+                    if (L || d.roll || s.beat < d.exit) { flag(s, "doubleEngage", "A loop is still playing."); break; }
                     const legacy = !s.do.includes(".");
                     const build = s.do === "loop.build";
                     const beats = legacy ? (s.arg ?? 4) : build ? a.from : a.bars * BAR;
@@ -234,6 +249,26 @@
                     d.exit = exit;
                     break;
                 }
+                case "loop.rollTo": {
+                    const drop = a.drop, last = d.roll;
+                    if (s.deck !== "out" || !isBar(drop) || !safeBuild(ctx.intoDrop, ctx.outEndBeat, drop))
+                        flag(s, "endBuild", "Fast loops only lead into a drop with more than 16 bars left.");
+                    if (!Number.isInteger(a.size) || !FILL_SIZES[a.size]) flag(s, "rollStutter", "Use roll sizes 3, 4 or 5.");
+                    else if (!onGrid(drop - s.beat, 2 ** (a.size - 5))) flag(s, "rollCycle", "Use whole roll cycles.");
+                    if (!(s.beat < drop && s.beat >= drop - 8) || (a.size === 3 && s.beat < drop - 2))
+                        flag(s, "rollLong", "Roll for two bars at most, the fastest for two beats.");
+                    if (last && (last.arg.drop !== drop || a.size >= last.arg.size)) flag(s, "rollOrder", "Fast loops only get faster.");
+                    if (s.lead !== FILL_LEAD) flag(s, "fillLead", "Use the roll send-ahead.");
+                    if (!d.playing) flag(s, "paused", "Roll only on a playing deck.");
+                    if (L || s.beat < d.exit) flag(s, "fillOnLoop", "Do not roll over a loop.");
+                    d.roll = s;
+                    break;
+                }
+                case "loop.rollOff":
+                    if (!d.roll || d.roll.arg.drop !== s.beat || a.drop !== s.beat || s.lead !== ROLL_OFF_LEAD)
+                        flag(s, "rollOff", "Let the fast loop go exactly on its drop.");
+                    d.roll = null;
+                    break;
                 case "roll": case "loop.fill": case "loop.roll": {
                     const beats = a.beats ?? (s.do === "roll" ? 2 : 1);
                     const size = a.size ?? (s.do === "roll" ? 3 : 4);
@@ -246,7 +281,7 @@
                     if (fills.has(end)) flag(s, "fillCascade", "Use only one fill per phrase end.");
                     fills.add(end);
                     if (!d.playing) flag(s, "paused", "Roll only on a playing deck.");
-                    if (L || s.beat < d.exit) flag(s, "fillOnLoop", "Do not roll over a loop.");
+                    if (L || d.roll || s.beat < d.exit) flag(s, "fillOnLoop", "Do not roll over a loop.");
                     if (ordered[i + 1]?.beat < end) flag(s, "fillCut", "The next step would cut the fill short.");
                     break;
                 }
@@ -255,6 +290,7 @@
         }
         for (const d of Object.values(state)) {
             if (d.loop) flag(d.loop.step, "leftLooping", "A loop is never released.");
+            if (d.roll) flag(d.roll, "leftLooping", "A fast loop is never let go.");
             if (d.prep) flag(d.prep, "unusedPrep", "Unused loop preparation.");
         }
         return out.sort((x, y) => x.beat - y.beat);
@@ -277,7 +313,7 @@
     };
 
     const api = {
-        introExtension, outroHold, phraseFill, buildIntoDrop, loopReleaseOn,
+        introExtension, outroHold, phraseFill, rollBuild, buildIntoDrop, loopReleaseOn,
         loopViolations, releaseSendBeat, recipes,
         FILL_SIZES, HOLD_BARS, MAX_BEATS, PHRASE
     };

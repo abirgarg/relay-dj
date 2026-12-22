@@ -112,17 +112,18 @@ extension Engine {
 
     /// After confirming Play, pass the intended downbeat (not the early
     /// quantized keypress) and the period after any tempo preparation.
-    func anchorIncomingGrid(_ deck: Int, entry: Int, at t: ContinuousClock.Instant, period: Double) {
+    /// `offset`: bars from the start of the entry section, negative for a run-up.
+    func anchorIncomingGrid(_ deck: Int, entry: Int, offset: Int = 0, at t: ContinuousClock.Instant, period: Double) {
         guard maps[deck].indices.contains(entry), maps[deck][entry].bars > 0,
-              let bar = startBar(deck, entry), period.isFinite, (40...250).contains(240 / period) else {
+              let bar = startBar(deck, entry), bar + Double(offset) >= 0, period.isFinite, (40...250).contains(240 / period) else {
             grids[deck] = nil
             return
         }
-        grids[deck] = BarGrid(anchor: t, bar: bar, period: period)
+        grids[deck] = BarGrid(anchor: t, bar: bar + Double(offset), period: period)
     }
 
     func sampleGrid(_ deck: Int) {
-        guard grids[deck] != nil, let djay else { return }
+        guard grids[deck] != nil, !rollHidesClock(deck), let djay else { return }
         let clock = djay.value(djay.deckName("Time", deck)) ?? ""
         let time = ContinuousClock.now
         let raw = djay.value(djay.deckName("Current Section", deck))

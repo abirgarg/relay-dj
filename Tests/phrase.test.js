@@ -88,7 +88,10 @@ test("repeated labels stay distinct and unknown lengths cannot move downstream c
     ctx.in.map = map(["Groove", 8], ["Groove", 8], ["Drop", 16]);
     const opts = { entry: 1, lead: 8 };
     assert.equal(phrase.alignEntry(ctx, opts).inBar, 16);
-    for (const bars of [1, 0, -1, 7.95, undefined, Infinity, "8"]) {
+    // A short first section moves the later ones, and they stay phrase lines.
+    ctx.in.map[0].bars = 5;
+    assert.equal(phrase.alignEntry(ctx, opts).inBar, 13);
+    for (const bars of [0, -1, 7.95, undefined, Infinity, "8"]) {
         ctx.in.map[0].bars = bars;
         assert.equal(phrase.alignEntry(ctx, opts), null);
     }
@@ -115,16 +118,78 @@ test("phrase check is read-only, has no send-ahead and stays on the quarter-beat
     assert.deepEqual(phrase.check({ at: 1.2 }), []);
 });
 
-test("phrase lines keep section indices and show irregular boundaries without inventing downbeats", () => {
-    const input = map(["Trim", 2], ["Groove", 12], ["Groove", 20], ["Drop", 16], ["Outro", 0], ["Drop", 8]);
-    const lines = phrase.phraseLines(input);
-    assert.deepEqual(lines.map(l => l.bar), [0, 8, 12, 16, 24, 32, 40, 48]);
-    assert.deepEqual(lines.map(l => l.level), [64, 8, 0, 16, 8, 32, 8, 16]);
-    assert.deepEqual(lines.filter(l => l.boundary).map(l => l.index), [1, 2, 3, null]);
-    assert.equal(lines[2].aligned, false);
-    assert.deepEqual(phrase.phraseLines(input, { unit: 16 }).filter(l => l.aligned).map(l => l.bar), [0, 16, 32, 48]);
-    assert.deepEqual(phrase.phraseLines([{ bars: Number.MAX_SAFE_INTEGER }]), []);
-    assert.deepEqual(phrase.phraseLines(input, { unit: 0 }), []);
+test("a section starts a phrase whatever its bar number, and phrases count from there", () => {
+    const list = phrase.sections(map(["Trim", 2], ["Groove", 18], ["Buildup", 16], ["Drop", 25], ["Outro", 0], ["Drop", 8]));
+    const lines = unit => [...Array(70).keys()].filter(bar => phrase.isLine(list, bar, unit));
+    // Groove 0–18, Buildup 18–34, Drop 34–59. Nothing beyond the bad length.
+    assert.deepEqual(lines(), [0, 8, 16, 18, 26, 34, 42, 50, 58, 59]);
+    assert.deepEqual(lines(16), [0, 16, 18, 34, 50, 59]);
+    for (const bar of [-8, 0.5, NaN, undefined]) assert.equal(phrase.isLine(list, bar), false);
+    assert.equal(phrase.isLine([], 0), false);
+});
+
+// Lengths as djay reports them: only 9 of 40 measured sections start on a
+// multiple of eight bars.
+const real = () => ({
+    style: "techno", caps: { drops: true, loops: true }, window: { min: 10, target: 40, max: 90 },
+    out: { map: map(["Intro", 16], ["Groove", 18], ["Buildup", 16], ["Drop", 25], ["Breakdown", 11], ["Buildup", 33], ["Drop", 17], ["Outro", 17]),
+        index: 1, barsLeft: 10, bpm: 140 },
+    in: { map: map(["Intro", 17], ["Groove", 18], ["Break", 6], ["Buildup", 16], ["Drop", 25], ["Outro", 17]), bpm: 141 }
+});
+
+test("odd section lengths still give drop landings, and changes that miss the other song cost points", () => {
+    const plans = phrase.candidates(real());
+    assert.ok(plans.length >= 12);
+    const drop = plans.find(p => p.exitFrom === "Buildup" && real().in.map[p.landing]?.name === "Drop");
+    assert.ok(drop && drop.outBar === 50 && drop.inBar === 57);
+    const clean = plans.filter(p => p.clashes === 0), rough = plans.filter(p => p.clashes > 0);
+    assert.ok(clean.length && rough.length);
+    assert.ok(Math.max(...rough.map(p => p.confidence)) < 1 && clean.some(p => p.confidence === 1));
+    const move = p => [{ beat: -4 * p.lead, do: "play", deck: "in" }, { beat: 0, do: "eq.swap", deck: "mix" },
+        { beat: 16, do: "xf.ramp", deck: "mix", arg: { to: 1, beats: 16 } }, { beat: 33, do: "pause", deck: "out" }];
+    for (const p of plans) assert.deepEqual(phrase.phraseViolations(move(p), { ...real(), ...p }), [], JSON.stringify(p));
+});
+
+test("a run-up starts whole phrases before the song's own drop, only where djay can be parked there", () => {
+    const early = ctx => phrase.candidates(ctx).filter(p => p.entryOffset);
+    assert.deepEqual(early(real()), []);
+    const ctx = real();
+    ctx.caps.earlyCue = true;
+    const plans = early(ctx);
+    assert.ok(plans.length >= 6);
+    for (const p of plans) {
+        const target = ctx.in.map[p.entry];
+        assert.ok(["Drop", "Groove"].includes(target.name));
+        assert.deepEqual([p.entryOffset, p.keyOffset, p.landing], [-p.lead, 0, p.entry]);
+        assert.equal(p.entryBar + p.lead, p.inBar);
+        assert.ok(p.entryBar > 0 && p.bars >= p.lead + 7);
+        const move = [{ beat: -4 * p.lead, do: "play", deck: "in" }, { beat: 0, do: "eq.swap", deck: "mix" },
+            { beat: 16, do: "xf.ramp", deck: "mix", arg: { to: 1, beats: 16 } }, { beat: 33, do: "pause", deck: "out" }];
+        const broken = change => phrase.phraseViolations(move, { ...ctx, ...p, ...change }).some(v => v.rule === "phrase");
+        assert.equal(broken({}), false);
+        for (const change of [{ entryOffset: -p.lead + 1 }, { entryOffset: p.lead }, { entryOffset: 0 }, { entryBar: p.entryBar + 1 }, { keyOffset: 8 }])
+            assert.ok(broken(change), JSON.stringify(change));
+    }
+    // The song's own 16-bar build is the better way in. Where the build has an
+    // odd length, only a run-up lands the drop on the change.
+    const best = phrase.candidates(ctx)[0];
+    assert.deepEqual([best.exitFrom, ctx.in.map[best.landing].name, best.entryOffset], ["Buildup", "Drop", 0]);
+    ctx.in.map[3].bars = 13;
+    const odd = phrase.candidates(ctx)[0];
+    assert.deepEqual([odd.exitFrom, ctx.in.map[odd.landing].name], ["Buildup", "Drop"]);
+    assert.ok(odd.entryOffset < 0);
+    ctx.caps.earlyCue = false;
+    assert.ok(phrase.candidates(ctx).every(p => ctx.in.map[p.landing]?.name !== "Drop"));
+    ctx.caps.earlyCue = true;
+    // djay jumps back 128 beats at most, so never 64 bars.
+    const long = { ...ctx, style: "hypnotic", window: { min: 10, target: 90, max: 100 }, in: { ...ctx.in, map: map(["Intro", 16], ["Groove", 64], ["Buildup", 8], ["Drop", 40], ["Outro", 16]) } };
+    assert.ok(phrase.candidates(long).some(p => p.lead === 64));
+    assert.ok(early(long).length && early(long).every(p => p.lead <= 32));
+    // Never for a drop cut, a loop, an intro, or a cue where a section starts anyway.
+    assert.ok(phrase.candidates(ctx, { dropCut: true }).every(p => !p.entryOffset));
+    assert.ok(phrase.candidates(ctx, { loop: { bars: 8, passes: 2 }, lead: 16 }).every(p => !p.entryOffset));
+    ctx.in.map = map(["Intro", 16], ["Buildup", 16], ["Drop", 40]);
+    assert.ok(early(ctx).every(p => p.lead === 8));
 });
 
 test("an adopted partial section uses the observed boundary as phrase origin", () => {
@@ -137,8 +202,8 @@ test("an adopted partial section uses the observed boundary as phrase origin", (
     assert.equal(pair.startBeat, -64);
     assert.equal(pair.bars, 20.25);
     assert.equal(pair.offsetBars, -5);
-    assert.deepEqual(phrase.phraseLines(ctx.out.map, { originBar: 5 }).filter(l => l.aligned).map(l => l.bar),
-        [5, 13, 21, 29, 37, 45, 53]);
+    const list = phrase.sections(ctx.out.map);
+    assert.deepEqual([...Array(54).keys()].filter(bar => phrase.isLine(list, bar)), [0, 5, 13, 21, 29, 37, 45, 53]);
     assert.deepEqual(phrase.phraseViolations(phrase.layer({ ...pair, caps: { quantize: true } }), { ...ctx, ...pair }), []);
     ctx.out.provisional = true;
     assert.equal(phrase.alignEntry(ctx), null);
@@ -158,8 +223,12 @@ test("style scores, loop releases and uncertainty respect the phrase grid", () =
     ctx.out.map = map(["Groove", 32], ["Groove", 29], ["Build", 3], ["Drop", 16]);
     ctx.out.index = 0;
     ctx.window.max = 64;
-    assert.equal(phrase.alignEntry(ctx, { boundary: 2, lead: 16 }), null);
-    assert.equal(phrase.alignEntry(ctx, { boundary: 2, lead: 16, strict: false }).clashes, 1);
+    // The build starts three bars before the change: a flaw, not a refusal.
+    const rough = phrase.alignEntry(ctx, { boundary: 2, lead: 16 });
+    ctx.out.map = map(["Groove", 32], ["Groove", 24], ["Build", 8], ["Drop", 16]);
+    const clean = phrase.alignEntry(ctx, { boundary: 2, lead: 16 });
+    assert.deepEqual([rough.clashes, clean.clashes], [1, 0]);
+    assert.ok(rough.score < clean.score && rough.confidence < clean.confidence);
 });
 
 test("signed phase offset preserves a whole beat slip and rejects unknown clocks", () => {

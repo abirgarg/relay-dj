@@ -18,8 +18,10 @@ test("Swift cue replay verifies masked seeks, changed analysis, stale jumps, sho
     const script = [
         "import Foundation",
         part("DjayControls", "struct SongSection", "struct TrackRow"),
+        part("DjayControls", "enum Parse {", "\n}\n") + "\n}",
         part("AX", "struct BridgeIssue", "// The one external"),
         part("Aspects/Structure", "import CryptoKit", "    /// The mapped section a deck is in") + "}",
+        "extension Engine {\n" + part("Aspects/Structure", "    /// Bar number (0 =", "    func position(") + part("Engine+Flow", "    func jumpSize(", "    func prepareJumpSize(") + "}",
         read("AnalysisCache").slice(read("AnalysisCache").indexOf("struct SectionStore")),
         '#sourceLocation(file: "CueReplay.swift", line: 1)',
         fs.readFileSync(path.join(__dirname, "CueReplay.swift"), "utf8")

@@ -213,7 +213,7 @@ extension Engine {
                     }
                 }
                 let result = flowState.progress[live].observe(remaining: value, at: seconds(since: started),
-                                                               looping: ownedLoop.contains(live))
+                                                               looping: ownedLoop.contains(live) || rollHidesClock(live))
                 if result == .stalled || result == .seek {
                     grids[live] = nil
                     flowState.hasControl = false

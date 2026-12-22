@@ -19,8 +19,9 @@ extension Engine {
         switch step.namespace {
         case "xf": try await performCrossfader(step, ctx)
         case "eq": try await performEQ(step, ctx)
-        case "knob", "fx": try await performKnobs(step, ctx)
-        case "fxtab": try await performSongFX(step, ctx)
+        case "knob": try await performKnobs(step, ctx)
+        case "fx":
+            if step.action == "fx.brake" { try await performKnobs(step, ctx) } else { try await performSongFX(step, ctx) }
         case "phrase": try await performPhrase(step, ctx)
         case "struct": try await performStructure(step, ctx)
         case "loop": try await performLoops(step, ctx)

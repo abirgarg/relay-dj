@@ -105,6 +105,38 @@ test("fills use whole 1/4, 1/2 or 1-beat cycles, at most one beat ending on the 
     assert.ok(rules([step(-5, "roll", { beats: 1 })]).includes("fillBar"));
 });
 
+test("fast loops only speed up into a proven drop and let go exactly on it", () => {
+    for (const beats of [8, 4]) for (const drop of [0, 4, -32]) {
+        const steps = L.rollBuild({ ...runway, beats, drop });
+        assert.deepEqual(steps.map(s => [s.do, s.beat - drop, s.arg.size]), [
+            ...(beats === 8 ? [["loop.rollTo", -8, 5]] : []), ["loop.rollTo", -4, 4], ["loop.rollTo", -2, 3], ["loop.rollOff", 0, undefined]]);
+        assert.deepEqual(rules(steps, runway), []);
+        // Another step may run while the roll is held, and a fill may not.
+        assert.deepEqual(rules([...steps, step(drop - 3, "eq.swap")], runway), []);
+    }
+    // Never at the end of a song, into a section that isn't a drop, or on the incoming deck.
+    for (const ctx of [{}, { intoDrop: true }, { outEndBeat: 96 }, { intoDrop: true, outEndBeat: 64 }]) {
+        assert.deepEqual(L.rollBuild(ctx), []);
+        assert.ok(rules(L.rollBuild(runway), ctx).includes("endBuild"));
+    }
+    for (const opts of [{ deck: "in" }, { beats: 16 }, { beats: 2 }, { drop: 2 }])
+        assert.throws(() => L.rollBuild({ ...runway, ...opts }), RangeError);
+    const [one, half, quarter, off] = L.rollBuild(runway);
+    const change = (s, patch) => ({ ...s, ...patch, arg: { ...s.arg, ...patch.arg } });
+    for (const [rule, steps] of Object.entries({
+        leftLooping: [one, half, quarter],
+        rollOff: [one, half, quarter, change(off, { beat: 0.5 })],
+        rollOrder: [half, change(one, { beat: -2 }), off],
+        rollStutter: [one, half, change(quarter, { arg: { size: 2 } }), off],
+        rollLong: [change(quarter, { beat: -4 }), off],
+        rollCycle: [change(one, { beat: -7.5 }), half, quarter, off],
+        fillLead: [change(one, { lead: 0 }), half, quarter, off],
+        earlyStop: [one, half, quarter, step(-1, "pause"), off],
+        fillOnLoop: [one, half, quarter, off, step(-1, "loop.fill", { size: 4, beats: 1 })],
+        doubleEngage: [one, half, step(-3, "loopSet", 4), quarter, off]
+    })) assert.ok(rules(steps, runway).includes(rule), rule);
+});
+
 // Compile the production loop implementation and MoveStep parser against
 // in-memory deck controls. No application, keyboard or AX connection exists.
 test("Swift executes the generated steps safely in both directions", { skip: process.platform !== "darwin" }, () => {
@@ -118,7 +150,7 @@ test("Swift executes the generated steps safely in both directions", { skip: pro
             "-module-cache-path", cache, "Mac/MoveRunner.swift", "Mac/Aspects/Loops.swift", swift, "-o", exe],
             { cwd: path.join(__dirname, ".."), stdio: "inherit" });
         const plans = [intro(4), intro(8), intro(16), outro(4), outro(8), outro(16),
-            L.buildIntoDrop({ ...runway, halvings: 2 }), L.phraseFill()];
+            L.buildIntoDrop({ ...runway, halvings: 2 }), L.phraseFill(), L.rollBuild(runway), L.rollBuild({ ...runway, beats: 4 })];
         execFileSync(exe, [], { input: JSON.stringify(plans), stdio: ["pipe", "inherit", "inherit"] });
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -126,19 +158,39 @@ test("Swift executes the generated steps safely in both directions", { skip: pro
 const simulator = String.raw`
 import Foundation
 
-struct BridgeIssue: Error { init(_ s: String) {} }
+struct BridgeIssue: LocalizedError { let message: String; init(_ s: String) { message = s }; var errorDescription: String? { message } }
+func seconds(since: ContinuousClock.Instant) -> Double { let t = since.duration(to: .now).components; return Double(t.seconds) + Double(t.attoseconds) / 1e18 }
 enum Band: String { case low, mid, high }
 enum Parse { static func beats(_ title: String?) -> Double? { title.flatMap(Double.init) } }
 struct StepContext { let from, to, deck: Int; let beat: Double; let holdLimit: Double? }
 struct Deck { var playing = false, playKnown = true; var remaining: Double? = 100
               var tempo: Double? = 120, bpm: Double? = 120 }
-enum Key { case loopRoll(Int, Int) }
+enum DjayKey: Hashable { case loopRoll(Int, Int) }
 final class Controls {
     var delayed = false, pending: String?
     var delayedWaits = 0
     var afterToggleRead: (() -> Void)?
     var active = [false, false], sizes = [0.25, 8.0], decks = [Deck(), Deck()]
     var presses = [String](), holds = [Double](), unknown = false, stuck = false
+    // Held roll keys. djay leaves a roll for good when no key is down.
+    var down = [DjayKey](), chords = [String](), refuseKeys = false, stuckRoll = false, cancelled = false
+    static func size(_ key: DjayKey) -> (deck: Int, beats: Double) { guard case let .loopRoll(d, n) = key else { fatalError() }; return (d, pow(2, Double(n - 5))) }
+    var song = [0.25, 8.0]
+    func keyDown(_ key: DjayKey) throws {
+        if refuseKeys { throw BridgeIssue("refused") }
+        let (d, beats) = Self.size(key)
+        if down.isEmpty, !active[d] { song = sizes }
+        down.append(key)
+        precondition(down.count <= 2)
+        active[d] = true; sizes[d] = beats
+        chords.append("+\(beats)")
+    }
+    func letGo(_ key: DjayKey) {
+        down.removeAll { $0 == key }
+        chords.append("-\(Self.size(key).beats)")
+        if down.isEmpty, !stuckRoll { active[Self.size(key).deck] = false; sizes = song }
+    }
+    func press(_ key: DjayKey) throws { stuckRoll = false; try keyDown(key); letGo(key) }
     func deckName(_ name: String, _ d: Int) -> String { name + String(d) }
     func title(_ name: String) -> String? { String(sizes[Int(String(name.last!))!]) }
     func toggleState(_ name: String, _ d: Int) -> Bool? {
@@ -163,17 +215,21 @@ final class Controls {
         default: fatalError("unexpected control")
         }
     }
-    func hold(_ key: Key, seconds: Double) async throws { holds.append(seconds) }
+    func hold(_ key: DjayKey, seconds: Double) async throws { holds.append(seconds) }
     func wait(_ seconds: Double) async throws {
         if delayedWaits > 0 { delayedWaits -= 1; return }
         if let name = pending { apply(name); pending = nil }
     }
-    func feature(_ control: String, _ d: Int, _ outcome: String) {}
+    var features = [String]()
+    func feature(_ control: String, _ d: Int, _ outcome: String) { features.append("\(control) \(d) \(outcome)") }
 }
 @MainActor final class Engine {
     let c = Controls()
     var link: Controls? { c }; var djay: Controls? { c }; var evidence: Controls? { c }
-    struct Flow { var loadedTitles: [String?] = ["left", "right"] }
+    struct Flow { var loadedTitles: [String?] = ["left", "right"], hasControl = true }
+    var quantize = true
+    func quantizeReady() -> Bool { quantize }
+    func note(_ s: String) {}
     var flowState = Flow(), owns = true
     func ownsPair() -> Bool { owns }
     var loopsState = LoopsState(), ownedLoop = Set<Int>()
@@ -204,11 +260,46 @@ final class Controls {
                     precondition(c.presses.count - before <= 1)
                     if s.action == "loop.fill" { precondition(c.holds == [0.32]) }
                     if s.action == "loop.halve" { precondition(c.sizes[d] >= 1) }
+                    if s.action == "loop.rollTo" { precondition(c.down.count == 1 && e.rollHidesClock(d)) }
+                }
+                if plan.contains(where: { $0["do"] as? String == "loop.rollOff" }) {
+                    // Each new key goes down before the last one comes up.
+                    let last = ["+0.5", "+0.25", "-0.5", "-0.25"]
+                    precondition(c.chords == (plan.count == 4 ? ["+1.0", "+0.5", "-1.0", "+0.25", "-0.5", "-0.25"] : last), "\(c.chords)")
+                    precondition(e.rollHidesClock(from) && e.loopsState.rollEnd[from]?.settled == false)
                 }
                 precondition(!c.active.contains(true) && e.ownedLoop.isEmpty)
                 await e.cleanUpLoops()
                 precondition(c.sizes == [0.25, 8] && e.loopLength == [nil, nil])
             }
+        }
+        // Fast loops: a missing quantize or a refused key is left out, the mix
+        // plays on. A roll that won't end is pressed once more, then reported.
+        for spoil in 0..<3 {
+            let e = Engine(), c = e.c, roll = plans.last!.map { MoveStep($0)! }
+            c.decks[0].playing = true
+            if spoil == 0 { e.quantize = false }
+            if spoil == 1 { c.refuseKeys = true }
+            if spoil == 2 { c.active[0] = true }
+            for s in roll { try await e.performLoops(s, StepContext(from: 0, to: 1, deck: 0, beat: 0.5, holdLimit: nil)) }
+            precondition(c.down.isEmpty && c.chords.isEmpty && c.features.contains { $0.hasPrefix("roll 0 skipped") })
+            e.flowState.hasControl = false
+            await refused { try await e.performLoops(roll[0], StepContext(from: 0, to: 1, deck: 0, beat: 0.5, holdLimit: nil)) }
+        }
+        for heals in [true, false] {
+            let e = Engine(), c = e.c, roll = plans.last!.map { MoveStep($0)! }
+            c.decks[0].playing = true
+            for s in roll.dropLast() { try await e.performLoops(s, StepContext(from: 0, to: 1, deck: 0, beat: 0.5, holdLimit: nil)) }
+            c.stuckRoll = true
+            e.rollOff(0)
+            var thrown = false, waited = 0.0
+            while e.loopsState.rollEnd[0]?.settled == false, !thrown, waited < 3 {
+                do { try e.settleRolls() } catch { thrown = true }
+                if !heals { c.stuckRoll = true; c.active[0] = true }
+                try await Task.sleep(for: .milliseconds(20)); waited += 0.02
+            }
+            precondition(thrown == !heals && c.down.isEmpty)
+            if heals { precondition(!c.active[0] && c.sizes == [0.25, 8] && c.features.last == "roll 0 release verified") }
         }
         let e = Engine(), c = e.c
         c.active[0] = true

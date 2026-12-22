@@ -46,7 +46,7 @@ enum Lane: Hashable, CustomStringConvertible {
         case .volume: return "volume"
         case .gain: return "gain"
         case .tempo: return "tempo"
-        case .songFX(let deck, let slot, let parameter): return "fxtab.\(deck).\(slot).\(parameter.rawValue)"
+        case .songFX(let deck, let slot, let parameter): return "fx.\(deck).\(slot).\(parameter.rawValue)"
         }
     }
     var description: String {

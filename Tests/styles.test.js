@@ -1,10 +1,10 @@
 const test = require("node:test"), a = require("node:assert/strict");
 const P = require("../Mac/Planner.js");
 
-// Every verified control, including free Song FX accents.
+// Every verified control, including djay's three free effects.
 const caps = { sync: true, eq: true, filter: true, step: true, loops: true, rolls: true, fx: true, echo: true, flanger: true, gate: true,
-    drops: true, quantize: true, volume: true, gain: true, xfCurve: true, native: true,
-    songFXEcho: true, songFXGate: true, songFXReverb: true };
+    drops: true, quantize: true, volume: true, gain: true, xfCurve: true, native: true };
+const effect = (p, name) => has(p, "fx.on", "out").some(s => s.arg.effect === name);
 const map = list => list.map(([name, bars]) => ({ name, bars }));
 // Outgoing bars: Intro 0, Groove 16, Breakdown 48, Buildup 64, Drop 72, Groove 104, Outro 136.
 // From bar 18 the key moment can be the groove end (30 bars), the breakdown
@@ -48,11 +48,15 @@ test("Switch-up: tension build, a cue drop via pads, the incoming drop on the 1"
     a.equal(p.lead, 0);
     a.equal(inMap[p.entry].name, "Drop");
     const prep = has(p, "pad.prepare", "in")[0];
-    a.ok(prep && prep.beat === -8 && prep.arg.required === 1, "pad cue drop prepared on the masked deck");
+    a.ok(prep && prep.beat === -12 && prep.arg.required === 1, "pad cue drop prepared on the masked deck, clear of the fast loops");
     a.equal(has(p, "play")[0].beat, 0);
     a.equal(has(p, "xf.slam")[0].beat, 0);
     a.ok(has(p, "knob.filter", "out").some(s => s.arg.to >= 0.65 && s.beat < 0), "filter rise");
-    a.ok(has(p, "fx.on", "out").length || has(p, "fxtab.on", "out").length || has(p, "pad.stab").length, "an FX or pad accent");
+    // Three mixes in a row build differently, and one of them loops.
+    const builds = [[], ["a"], ["a", "b"]].map(recent => plan("mainstage", "build", { only: "switchUp", recent }));
+    a.ok(builds.every(b => effect(b, "gate") || has(b, "loop.rollTo", "out").length >= 2), "chops or fast loops into the drop");
+    a.ok(builds.some(b => effect(b, "gate")) && builds.some(b => has(b, "loop.rollTo", "out").length), "both take turns");
+    a.ok(builds.every(b => effect(b, "flanger") && (effect(b, "gate") || effect(b, "echo"))), "a flanger rise, and an echo over the 1");
     // A zero-lead cut needs positive Beat quantization even if the
     // structure otherwise proves both sides of the drop.
     for (const quantize of [false, undefined])
@@ -60,9 +64,9 @@ test("Switch-up: tension build, a cue drop via pads, the incoming drop on the 1"
 });
 
 test("Tension build: gate chops only over an audible incoming layer", () => {
-    for (const variant of [{}, { songFXGate: false }, { songFXGate: false, gate: false }]) {
+    for (const variant of [{}, { gate: false }, { gate: false, rolls: false }]) {
         const p = plan("mainstage", "build", { only: "tensionSwitch", caps: variant });
-        const gate = has(p, "fxtab.on").concat(has(p, "fx.on"), has(p, "xf.stab"));
+        const gate = has(p, "fx.on").filter(s => s.arg.effect === "gate").concat(has(p, "xf.stab"));
         a.equal(gate.length, 1, JSON.stringify(variant));
         a.ok(gate[0].beat > has(p, "play")[0].beat + 8, "the incoming is up before the chops");
         a.deepEqual(P.validateMove(p, { ...ctx, caps: { ...caps, ...variant } }), []);
@@ -78,13 +82,13 @@ test("Hard techno: 16–32 bar layers, bass swap on the 1, high-pass sweeps and 
         a.ok(p.lead >= 16 && p.lead <= 32, p.id + " lead " + p.lead);
         a.ok(has(p, "eq.swap").some(s => s.beat === 0), p.id + " swaps bass on the 1");
         if (has(p, "knob.filter", "out").some(s => s.arg.to > 0.5)) hpf++;
-        if (has(p, "fxtab.on", "out").some(s => s.arg.effect === "echo") || has(p, "fx.on", "out").some(s => s.arg === "echo")) echo++;
+        if (effect(p, "echo")) echo++;
     }
     a.ok(seen.size >= 3, [...seen].join(","));
     a.ok(hpf >= 4 && echo >= 1, `high-pass ${hpf}, echo ${echo}`);
 });
 
-test("Hypnotic: 32–64 bar weaves, fader blends, filter breathing, mid/high trades and a reverb wash", () => {
+test("Hypnotic: 32–64 bar weaves, fader blends, filter breathing, mid/high trades and a slow swirl", () => {
     const p = plan("hypnotic", "long", { only: "hypnoticWeave" });
     a.ok([32, 64].includes(p.lead), "lead " + p.lead);
     const trades = has(p, "eq.trade").map(s => s.arg.bands);
@@ -92,16 +96,17 @@ test("Hypnotic: 32–64 bar weaves, fader blends, filter breathing, mid/high tra
     a.ok(has(p, "eq.swap").some(s => s.beat === 0 && s.arg.beats === 4), "bass glides over four beats");
     a.ok(has(p, "knob.breathe").length, "filter breathing");
     a.ok(has(p, "fader.restore", "in").length, "channel-fader blend");
-    a.ok(has(p, "fxtab.on").some(s => s.arg.effect === "reverb"), "reverb wash where verified");
-    const dry = plan("hypnotic", "long", { only: "hypnoticWeave", caps: { songFXReverb: false } });
-    a.equal(has(dry, "fxtab.on").length, 0, "no reverb without a verified free slot");
+    a.ok(effect(p, "flanger") && effect(p, "echo"), "a slow flanger swirl and a dotted echo");
+    a.equal(has(p, "loop.rollTo").length, 0, "no fast loops in a hypnotic weave");
+    const dry = plan("hypnotic", "long", { only: "hypnoticWeave", caps: { flanger: false, echo: false } });
+    a.equal(has(dry, "fx.on").length, 0, "no effect without its proof");
     a.equal(has(dry, "play")[0].beat, has(p, "play")[0].beat, "the base move stays intact");
     const recent = [];
     for (let i = 0; i < 4; i++) recent.push(plan("hypnotic", "long", { recent }).id);
     a.ok(new Set(recent).size >= 3, recent.join(","));
 });
 
-test("Festival: drop swaps, double drops, cue drops and short builds; never an end-of-song loop halving", () => {
+test("Festival: drop swaps, double drops, cue drops and fast loops into the drop, never at the end of a song", () => {
     const ids = new Set();
     for (const at of ["breakdown", "build", "groove"]) {
         const recent = [];
@@ -110,16 +115,44 @@ test("Festival: drop swaps, double drops, cue drops and short builds; never an e
             if (!p) continue;
             recent.push(p.id); ids.add(p.id);
             a.ok(p.lead <= 16, p.id);
-            a.ok(!has(p, "loop.halve").length || has(p, "loop.build").every(s => s.arg.halvings <= 1), "lawful builds only");
+            a.ok(!has(p, "loop.halve").length && !has(p, "loop.build").length, "no halving builds");
+            if (has(p, "loop.rollTo").length) {
+                a.equal(p.landing != null && inMap[p.landing].name, "Drop", p.id);
+                a.deepEqual(has(p, "loop.rollOff").map(s => s.beat), [0], p.id);
+            }
         }
     }
     for (const id of ["dropSwap", "doubleDrop", "switchUp", "tensionSwitch"]) a.ok(ids.has(id), id + " in " + [...ids]);
-    // Near the end of the outgoing song a loop build is never planned.
-    const mid = plan("festival", "build", { only: "switchUp" });
-    a.ok(has(mid, "loop.build").every(s => s.arg.from === 4 && s.arg.halvings === 1), "mid-song 4 → 2 build at most");
-    const end = plan("festival", "build", { only: "switchUp", out: { map: outMap.slice(0, 4).concat(map([["Drop", 8], ["Trim", 0]])) } });
-    a.ok(end, "a switch-up still fits near the end");
-    a.equal(has(end, "loop.build").length + has(end, "loop.halve").length, 0, "no loop build near the end of a song");
+    // Near the end of the outgoing song, or into a slower one, nothing loops.
+    for (const recent of [[], ["a"], ["a", "b"]]) {
+        const near = { map: outMap.slice(0, 4).concat(map([["Drop", 8], ["Trim", 0]])) };
+        const end = plan("festival", "build", { only: "switchUp", recent, out: near });
+        a.ok(end, "a switch-up still fits near the end");
+        a.equal(has(end, "loop.rollTo").length, 0, "no fast loops near the end of a song");
+        const slower = plan("festival", "build", { only: "switchUp", recent, in: { bpm: 124.5, nativeBpm: 124.5 } });
+        a.ok(!slower || !has(slower, "loop.rollTo").length, "no fast loops into a slower song");
+    }
+});
+
+test("every mix colours the change with one of djay's effects, and builds into a drop", () => {
+    // Breakdowns and hypnotic layers stay open: an effect, but no fast loops.
+    const calm = ["hypnoticWeave", "breathingBlend", "pulseLayer", "hookReveal", "drumAnswer"];
+    let drops = 0, looped = 0;
+    for (const id of Object.keys(P.MOVES).filter(id => !P.MOVES[id].fixed))
+        for (const style of ["mainstage", "techno", "hypnotic", "festival", "auto", "edit", "latin", "cut"])
+            for (const at of Object.keys(WINDOWS)) for (const recent of [[], ["a"], ["a", "b"]]) {
+                const p = plan(style, at, { only: id, recent });
+                if (!p) continue;
+                a.ok(has(p, "fx.on", "out").length, `${style} ${id} without an effect`);
+                a.equal(has(p, "fx.on").length, has(p, "fx.off").length, id);
+                if (inMap[p.landing]?.name !== "Drop") a.equal(has(p, "loop.rollTo").length, 0, `${id} loops into ${inMap[p.landing]?.name}`);
+                else if (!calm.includes(id)) {
+                    drops++;
+                    if (has(p, "loop.rollTo").length) looped++;
+                    else a.ok(effect(p, "gate"), `${style} ${id} without a build`);
+                }
+            }
+    a.ok(drops > 100 && looped / drops > 0.6, `${looped} of ${drops} mixes into a drop use fast loops`);
 });
 
 test("Auto, edits, latin, cut and native still work", () => {
@@ -187,7 +220,7 @@ test("The energy arc rises through the set", () => {
 });
 
 test("four styles use different rhythms with the controls available on a dry mixer", () => {
-    const dry = { songFXEcho: false, songFXReverb: false, songFXGate: false, echo: false, gate: false, flanger: false };
+    const dry = { echo: false, gate: false, flanger: false };
     const edit = plan("edit", "groove", { only: "callResponse", caps: dry });
     a.ok(has(edit, "xf.stab").some(s => s.arg.beats === 2));
     a.ok(has(edit, "pad.juggle").some(s => s.arg.size === 3 && s.beat === -1));

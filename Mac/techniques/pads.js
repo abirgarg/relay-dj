@@ -14,12 +14,13 @@
 
     // Resolve the pad while masked. The normal play step keeps start
     // confirmation in the move runner and leaves the slam free on beat 0.
-    function cueDrop({ at = 0, entry, quantize = true } = {}) {
-        if (quantize !== true || !Number.isSafeInteger(at) || at % 32 || at > 0) return [];
-        const ready = prepare({ at: at - 8, entry });
-        if (!ready.length) return [];
-        ready[0].arg.required = 1;
-        return ready.concat({ beat: at, do: "play", deck: "in", lead: 0.3, label: "Cue drop" });
+    // `ready`: beats between the check of the cue and Play.
+    function cueDrop({ at = 0, entry, quantize = true, ready = 8 } = {}) {
+        if (quantize !== true || !Number.isSafeInteger(at) || at % 32 || at > 0 || !(ready >= 4)) return [];
+        const check = prepare({ at: at - ready, entry });
+        if (!check.length) return [];
+        check[0].arg.required = 1;
+        return check.concat({ beat: at, do: "play", deck: "in", lead: 0.3, label: "Cue drop" });
     }
 
     // One momentary roll, released before the next action. The playhead

@@ -5,7 +5,7 @@ const test = require("node:test"), a = require("node:assert/strict");
 const P = require("../Mac/Planner.js");
 
 const FULL = { sync: true, eq: true, filter: true, step: true, loops: true, rolls: true, fx: true, echo: true, flanger: true, gate: true,
-    drops: true, quantize: true, volume: true, gain: true, xfCurve: true, native: true, songFXEcho: true, songFXGate: true, songFXReverb: true };
+    drops: true, quantize: true, volume: true, gain: true, xfCurve: true, native: true };
 const map = list => list.map(([name, bars]) => ({ name, bars }));
 const outMap = map([["Intro", 16], ["Groove", 32], ["Breakdown", 16], ["Buildup", 8], ["Drop", 32], ["Groove", 32], ["Outro", 16], ["Trim", 0]]);
 const inMap = map([["Intro", 16], ["Groove", 16], ["Buildup", 8], ["Drop", 32], ["Breakdown", 16], ["Drop", 32], ["Outro", 16], ["Trim", 0]]);
@@ -97,8 +97,7 @@ test("the short-runway blends hand over at their swap too", () => {
 });
 
 test("each move turns off any optional control without leaving a hole", () => {
-    const optional = ["eq", "filter", "loops", "rolls", "fx", "echo", "flanger", "gate", "volume", "gain", "xfCurve", "sync",
-        "songFXEcho", "songFXGate", "songFXReverb", "quantize"];
+    const optional = ["eq", "filter", "loops", "rolls", "fx", "echo", "flanger", "gate", "volume", "gain", "xfCurve", "sync", "quantize"];
     for (const id of LIBRARY) {
         const full = force(id);
         for (const cap of optional) {
@@ -113,8 +112,9 @@ test("each move turns off any optional control without leaving a hole", () => {
             a.equal(at(p, s => s.do === "play").length, 1);
             a.equal(at(p, s => s.do === "pause")[0].beat - at(p, s => s.do === "play")[0].beat >= 1, true);
             if (p.lead === full.lead) {
-                const exit = s => s.filter(x => /^xf\.(ramp|cut|slam)$/.test(x.do)).at(-1);
-                a.deepEqual([exit(p.steps).do, exit(p.steps).beat], [exit(full.steps).do, exit(full.steps).beat], `${id} keeps its exit without ${cap}`);
+                // An effect may hold the fader open longer. The exit line stays.
+                const exit = steps => { const x = at({ steps }, s => /^xf\.(ramp|cut|slam)$/.test(s.do)).at(-1); return [x.do, x.beat + (x.arg.beats ?? 0)]; };
+                a.deepEqual(exit(p.steps), exit(full.steps), `${id} keeps its exit without ${cap}`);
             }
         }
     }
@@ -164,7 +164,7 @@ test("the glide aims at the set's slowly rising tempo plan", () => {
 test("pads: a cue drop via pad.prepare when quantized, roll stabs only on phrase ends; no cue writes", () => {
     const p = force("switchUp");
     const prep = at(p, s => s.do === "pad.prepare")[0];
-    a.deepEqual([prep.deck, prep.beat, prep.arg.role, prep.arg.required], ["in", -8, "drop", 1]);
+    a.deepEqual([prep.deck, prep.beat, prep.arg.role, prep.arg.required], ["in", -12, "drop", 1]);
     a.equal(prep.arg.entry, p.entry);
     for (const id of LIBRARY) for (const s of at(force(id), s => /^pad\./.test(s.do))) {
         a.ok(["pad.prepare", "pad.stab", "pad.juggle"].includes(s.do), id);
@@ -172,14 +172,15 @@ test("pads: a cue drop via pad.prepare when quantized, roll stabs only on phrase
     }
 });
 
-test("Song FX accents only with their verified flags, never alongside deck FX", () => {
+test("effects play on the outgoing deck, only with their own proof, and the switch turns all of them off", () => {
+    const effects = p => at(p, s => /^fx\.(set|on|ramp|rate|off)$/.test(s.do));
     for (const id of LIBRARY) {
-        const p = force(id);
-        const tab = at(p, s => /^fxtab\./.test(s.do)), deck = at(p, s => /^fx\.(on|off|echoThrow)$/.test(s.do));
-        a.ok(!(tab.length && deck.length), id);
-        for (const s of tab) a.equal(s.deck, "out");
-        const none = force(id, { ...FULL, songFXEcho: false, songFXGate: false, songFXReverb: false });
-        a.equal(at(none, s => /^fxtab\./.test(s.do)).length, 0, id);
+        const all = effects(force(id));
+        a.ok(all.length && all.every(s => s.deck === "out"), id);
+        for (const name of ["echo", "flanger", "gate"])
+            a.ok(effects(force(id, { ...FULL, [name]: false })).every(s => s.arg.effect !== name), `${id} without ${name}`);
+        a.equal(effects(force(id, { ...FULL, fx: false })).length, 0, id);
+        a.equal(effects(force(id, { ...FULL, echo: false, flanger: false, gate: false })).length, 0, id);
     }
 });
 
@@ -192,7 +193,7 @@ test("a dry echo exit uses a supported positive-beat loop fill, never a late pad
     const caps = { ...FULL, fx: false };
     const p = force("echoBlend", caps);
     a.ok(p.steps.some(s => s.do === "loop.fill" && s.beat === 31));
-    a.ok(p.steps.every(s => !/^fx(tab)?\.|^pad\./.test(s.do)));
+    a.ok(p.steps.every(s => !/^fx\.|^pad\./.test(s.do)));
     a.deepEqual(P.validateMove(p, ctx(caps)), []);
 });
 

@@ -7,6 +7,7 @@
         require("./structure.js");
         require("./loops.js");
         require("./songfx.js");
+        require("./knobs.js");
     }
 
     // Each gesture has a checked destination and an eased, checked return.
@@ -30,45 +31,82 @@
         return [...sweep(at, to, rise, curve), ...sweep(back, null, end - back, "sCurve")];
     }
 
+    // Into the song's own drop everything grows and lets go exactly on the 1.
+    const DROP = 0;
+    const lift = (beats, to) => T.knobs.liftIntoDrop({ at: DROP, beats, to });
+    const rolls = (ctx, beats) => T.loops.rollBuild({ drop: DROP, beats, intoDrop: ctx.intoDrop, outEndBeat: 4 * ctx.barsAfter });
+
     // All offsets are beats relative to the next verified phrase line.
     // Single-lane answers leave the kick and melody free to carry the song.
+    // Each entry: name, the controls it needs, its steps.
     const motifs = {
-        festivalRise: ["Festival rise", "filter", () => gesture("filter", -16, 0.65, 12, -2, 0, "exp")],
-        bassRelease: ["Bass release", "eq", () => gesture("low", -8, 0.3, 4, -2, 0, "easeIn")],
-        drumLift: ["Drum lift", "filter", () => gesture("filter", -8, 0.6, 4, -2)],
-        hatSnap: ["Hat return", "eq", () => gesture("high", -8, 0.3, 3, -2)],
-        deepSwell: ["Eight-bar swell", "filter", () => gesture("filter", -32, 0.35, 14, -16)],
-        slowShimmer: ["Slow hat fade", "eq", () => gesture("high", -24, 0.35, 10, -12)],
-        softFocus: ["Melody reveal", "filter", () => gesture("filter", -16, 0.4, 6, -8, 0, "easeOut")],
-        leadReturn: ["Lead return", "eq", () => gesture("mid", -16, 0.4, 6, -8)],
-        hatAnswer: ["Percussion answer", "eq", () => [
+        festivalRise: ["Festival rise", ["filter"], () => gesture("filter", -16, 0.65, 12, -2, 0, "exp")],
+        bassRelease: ["Bass release", ["eq"], () => gesture("low", -8, 0.3, 4, -2, 0, "easeIn")],
+        drumLift: ["Drum lift", ["filter"], () => gesture("filter", -8, 0.6, 4, -2)],
+        hatSnap: ["Hat return", ["eq"], () => gesture("high", -8, 0.3, 3, -2)],
+        deepSwell: ["Eight-bar swell", ["filter"], () => gesture("filter", -32, 0.35, 14, -16)],
+        slowShimmer: ["Slow hat fade", ["eq"], () => gesture("high", -24, 0.35, 10, -12)],
+        softFocus: ["Melody reveal", ["filter"], () => gesture("filter", -16, 0.4, 6, -8, 0, "easeOut")],
+        leadReturn: ["Lead return", ["eq"], () => gesture("mid", -16, 0.4, 6, -8)],
+        hatAnswer: ["Percussion answer", ["eq"], () => [
             ...gesture("high", -16, 0.4, 2, -12, -10), ...gesture("high", -7, 0.35, 2, -3)
         ]],
-        drumAnswer: ["Two drum swells", "filter", () => [
+        drumAnswer: ["Two drum swells", ["filter"], () => [
             ...gesture("filter", -16, 0.55, 2, -12, -10), ...gesture("filter", -7, 0.6, 2, -3)
         ]],
-        topShade: ["Soft hat dip", "eq", () => gesture("high", -6, 0.45, 2, -3)],
-        softShade: ["Gentle filter dip", "filter", () => gesture("filter", -6, 0.45, 2, -3)],
-        lastBeat: ["Last-beat roll", "roll", () => T.loops.phraseFill({ deck: "out", end: 0, size: 4, beats: 1 })],
-        echoAnswer: ["Echo answer", "echo", caps => T.songfx.echoTail({ at: -2, caps, wet: 0.2 })],
-        openSpace: ["Reverb swell", "reverb", caps => T.songfx.reverbWash({ at: 0, caps, wet: 0.2 })]
+        topShade: ["Soft hat dip", ["eq"], () => gesture("high", -6, 0.45, 2, -3)],
+        softShade: ["Gentle filter dip", ["filter"], () => gesture("filter", -6, 0.45, 2, -3)],
+        lastBeat: ["Last-beat roll", ["rolls"], () => T.loops.phraseFill({ deck: "out", end: 0, size: 4, beats: 1 })],
+        echoAnswer: ["Echo answer", ["echo"], caps => T.songfx.echoOut({ beats: 1, wet: 0.35, rate: 0.75, release: 0, caps })],
+        jetAnswer: ["Flanger swell", ["flanger"], caps => T.songfx.swirl({ beats: 16, wet: 0.35, caps })],
+        longSwirl: ["Slow flanger swirl", ["flanger"], caps => T.songfx.swirl({ beats: 24, wet: 0.35, caps })],
+        gateTease: ["Gate chops", ["gate"], caps => T.songfx.gateOut({ beats: 4, wet: 0.6, rate: 0.5, caps })],
+        // Only into the song's own drop.
+        dropRolls: ["Fast loops into the drop", ["rolls", "filter"], (caps, ctx) => [...lift(8, 0.65), ...rolls(ctx, 8)]],
+        jetRolls: ["Flanger rise and fast loops into the drop", ["flanger", "rolls", "filter"], (caps, ctx) => [
+            ...T.songfx.flangerRise({ beats: 16, caps }), ...lift(4, 0.6), ...rolls(ctx, 4)
+        ]],
+        gateRush: ["Gate chops into the drop", ["gate", "filter"], caps => [
+            ...T.songfx.gateBuild({ beats: 8, wet: 0.7, caps }), ...lift(8, 0.65)
+        ]],
+        jetEcho: ["Flanger rise and echo into the drop", ["flanger", "echo"], caps => [
+            ...T.songfx.flangerRise({ beats: 16, caps }),
+            ...T.songfx.echoOut({ beats: 2, wet: 0.5, rate: 0.5, release: 0, caps })
+        ]],
+        quickRolls: ["Quick loops into the drop", ["rolls"], (caps, ctx) => rolls(ctx, 4)]
     };
 
     // Lists are ordered by musical fit. A different phrase, a section
     // change or a recent gesture can move a quieter answer to the front.
     const styles = {
-        mainstage: ["drumLift", "hatSnap", "softFocus", "bassRelease", "festivalRise", "echoAnswer", "lastBeat"],
-        festival: ["festivalRise", "bassRelease", "echoAnswer", "drumLift", "lastBeat", "hatSnap"],
-        techno: ["hatSnap", "drumLift", "lastBeat", "bassRelease", "echoAnswer"],
-        hypnotic: ["deepSwell", "slowShimmer", "openSpace", "softFocus"],
-        edit: ["softFocus", "leadReturn", "echoAnswer", "openSpace", "hatSnap"],
-        latin: ["hatAnswer", "drumAnswer", "drumLift", "echoAnswer", "hatSnap"],
-        cut: ["lastBeat", "hatSnap", "drumLift", "bassRelease"]
+        mainstage: ["echoAnswer", "gateTease", "jetAnswer", "drumLift", "hatSnap", "softFocus", "bassRelease", "festivalRise", "lastBeat"],
+        festival: ["jetAnswer", "echoAnswer", "festivalRise", "gateTease", "bassRelease", "drumLift", "lastBeat", "hatSnap"],
+        techno: ["gateTease", "echoAnswer", "hatSnap", "jetAnswer", "drumLift", "lastBeat", "bassRelease"],
+        hypnotic: ["longSwirl", "deepSwell", "echoAnswer", "slowShimmer", "softFocus"],
+        edit: ["echoAnswer", "leadReturn", "jetAnswer", "softFocus", "hatSnap"],
+        latin: ["echoAnswer", "hatAnswer", "drumAnswer", "jetAnswer", "drumLift", "hatSnap"],
+        cut: ["gateTease", "lastBeat", "echoAnswer", "drumLift", "hatSnap", "bassRelease"]
+    };
+    const dropBuilds = {
+        mainstage: ["dropRolls", "jetRolls", "gateRush", "jetEcho", "quickRolls"],
+        festival: ["jetRolls", "dropRolls", "jetEcho", "gateRush", "quickRolls"],
+        techno: ["dropRolls", "gateRush", "jetRolls", "quickRolls", "jetEcho"],
+        hypnotic: ["jetEcho", "gateRush", "jetRolls", "quickRolls"],
+        edit: ["quickRolls", "jetEcho", "dropRolls", "gateRush"],
+        latin: ["quickRolls", "gateRush", "jetEcho", "dropRolls"],
+        cut: ["quickRolls", "dropRolls", "gateRush"]
     };
     const quiet = ["topShade", "softShade"];
     const builds = ["festivalRise", "bassRelease", "drumLift", "hatSnap"];
-    const spacious = ["openSpace", "softFocus", "slowShimmer", "deepSwell"];
+    const spacious = ["longSwirl", "softFocus", "echoAnswer", "slowShimmer", "deepSwell"];
     const hasVoice = name => ["labelled", "possible"].includes(T.structure.vocalRisk(name));
+
+    /// True when the line is the start of the song's own drop, or of its chorus
+    /// after an instrumental build.
+    function ownDrop(ctx) {
+        const role = T.structure.role(ctx.role), next = T.structure.role(ctx.nextRole);
+        return ctx.atEnd === true && !hasVoice(ctx.role) && role !== "drop" && (next === "drop" || (role === "build" && next === "hook"));
+    }
 
     function choices(ctx) {
         if (!ctx || !Number.isFinite(ctx.barsAhead) || ctx.barsAhead <= 0 ||
@@ -78,13 +116,14 @@
         const role = T.structure.role(ctx.role), next = T.structure.role(ctx.nextRole);
         if (style === "native" || role === "trim" || role === "outro" || next === "trim") return [];
         const caps = ctx.caps || {};
-        const vocal = ctx.vocal === true || hasVoice(ctx.role) || hasVoice(ctx.nextRole);
+        const intoDrop = ownDrop(ctx);
+        const vocal = !intoDrop && (ctx.vocal === true || hasVoice(ctx.role) || hasVoice(ctx.nextRole));
+        const rollable = caps.loops === true && caps.rolls === true && caps.quantize === true;
         const available = {
             eq: caps.eq === true, filter: caps.filter === true && caps.fx === true,
-            roll: caps.loops === true && caps.rolls === true && caps.quantize === true &&
-                role === "groove" && next !== "drop" && !vocal,
-            echo: caps.fx === true && caps.songFXEcho === true,
-            reverb: caps.fx === true && caps.songFXReverb === true
+            rolls: rollable && (intoDrop || (role === "groove" && next !== "drop" && !vocal)),
+            echo: caps.fx === true && caps.echo === true, flanger: caps.fx === true && caps.flanger === true,
+            gate: caps.fx === true && caps.gate === true
         };
         const profile = Object.hasOwn(styles, style) ? styles[style] : styles.mainstage;
         const energy = Number.isFinite(ctx.energy) ? ctx.energy : 0.5;
@@ -92,27 +131,33 @@
         const drive = energy >= 0.7 || (progress > 0.6 && energy >= 0.5);
         const recent = Array.isArray(ctx.recent) ? ctx.recent.slice(-4) : [];
         let order = profile;
-        if (vocal) order = [];
-        else if (role === "drop") order = [];
+        if (intoDrop) order = [...(Object.hasOwn(dropBuilds, style) ? dropBuilds[style] : dropBuilds.mainstage), ...builds];
+        // Voices and drops stay clean. An echo may carry their last beat over
+        // into an instrumental part.
+        else if (vocal || role === "drop") order = ctx.atEnd === true && next && !hasVoice(ctx.nextRole) ? ["echoAnswer"] : [];
         else if (role === "break" || role === "intro") order = spacious;
         else if (role === "build" || next === "drop")
-            order = ["hypnotic", "edit"].includes(style) ? ["softFocus", "slowShimmer", "openSpace"] : builds;
+            order = ["hypnotic", "edit"].includes(style) ? ["longSwirl", "softFocus", "slowShimmer"] : ["jetAnswer", ...builds];
         else if (!drive && energy < 0.4) order = [...spacious, ...profile];
-        else if (drive && style === "mainstage") order = ["bassRelease", "drumLift", "festivalRise", ...profile];
+        else if (drive && style === "mainstage") order = ["gateTease", "bassRelease", "jetAnswer", "drumLift", ...profile];
         else if (drive && style === "techno" && ctx.index % 3 === 2) order = ["lastBeat", ...profile];
         const budget = Math.min(32, 4 * ctx.barsAhead);
+        const context = { intoDrop, barsAfter: Number.isFinite(ctx.barsAfter) ? ctx.barsAfter : 0 };
+        const shares = (a, b) => !!b && a.some(control => b.includes(control));
         const options = [];
         for (const id of new Set([...order, ...quiet])) {
-            const [name, control, compose] = motifs[id];
-            if (!available[control]) continue;
-            const steps = compose(caps);
+            const [name, controls, compose] = motifs[id];
+            if (!controls.every(control => available[control])) continue;
+            const steps = compose(caps, context).map((step, i) => [step, i])
+                .sort((a, b) => a[0].beat - b[0].beat || a[1] - b[1]).map(x => x[0]);
             if (!steps.length || steps[0].beat - (steps[0].lead || 0) < -budget) continue;
+            if (controls.includes("rolls") && intoDrop && !steps.some(step => step.do === "loop.rollOff")) continue;
             // An accent is optional. Leave the phrase alone if the only
             // possible gesture would repeat the previous one.
             if (recent.at(-1) === id) continue;
             const last = recent.lastIndexOf(id);
             const cost = options.length + (last < 0 ? 0 : 2 + last) +
-                (motifs[recent.at(-1)]?.[1] === control ? 1.5 : 0);
+                (!intoDrop && shares(controls, motifs[recent.at(-1)]?.[1]) ? 1.5 : 0);
             options.push({ cost, plan: { id, name, steps } });
         }
         return options.sort((a, b) => a.cost - b.cost).map(x => x.plan);
@@ -131,7 +176,7 @@
     }
     function validateSoloAccent(plan, ctx) {
         const problem = (rule, message, beat = 0) => [{ rule, message, beat }];
-        if (!plan || !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > 8)
+        if (!plan || !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > 12)
             return problem("steps", "Expected one complete phrase accent");
         for (const step of plan.steps) {
             if (!step || step.deck !== "out" || !Number.isFinite(step.beat) || !Number.isInteger(4 * step.beat) ||

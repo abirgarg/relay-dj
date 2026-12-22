@@ -11,6 +11,7 @@ extension Engine {
         var target: Int?           // outgoing section whose end is the key moment; nil = the current one
         var entry: Int?            // incoming section to cue; nil = first downbeat
         var entryName = ""
+        var entryOffset = 0        // bars from the start of that section to the cue; negative = a run-up
         var lead = 0               // bars the incoming deck plays before the key moment
         var tail = 1               // bars the outgoing deck plays after it
         var tempo = ""
@@ -22,6 +23,16 @@ extension Engine {
         var controls = [String]()  // aspects the move relies on (evidence)
         var caps = [String: Bool]()  // capability flags the move was planned against
         var gridTarget: Double?    // absolute phrase line on a verified partial grid
+        /// The same steps, started where another plan has parked the song.
+        func cued(like p: HandoffPlan) -> HandoffPlan {
+            var plan = self
+            plan.entry = p.entry
+            plan.entryName = p.entryName
+            plan.entryOffset = p.entryOffset
+            plan.keyOffset = keyOffset + p.entryOffset
+            return plan
+        }
+        var entryText: String { entryOffset < 0 ? "\(-entryOffset) bars before its \(entryName)" : entryName.isEmpty ? "" : "from its \(entryName)" }
     }
 
     func movingCaps(from out: Int) -> [String: Bool] {
@@ -29,10 +40,11 @@ extension Engine {
         var available = caps
         available["xfCurve"] = caps["xfCurve"] != false && readXFCurve() != nil
         available["phraseJump"] = (0...1).allSatisfy { jumpSize($0)?.lowercased() == "phrase" }
-        for (name, enabled) in knobCapabilities(out) { available[name] = enabled }
+        available["earlyCue"] = available["phraseJump"] == true && caps["earlyCue"] != false
         for (name, enabled) in faderCapabilities(out) { available[name] = enabled }
-        // Song FX accents on the outgoing deck: only verified free effects.
+        // Echo, Flanger and Gate: only where djay itself named them on this deck.
         for (name, enabled) in songFXCapabilities(out) { available[name] = enabled }
+        available["fx"] = options.fx
         // Avoid undoing a user's existing kill, loop, filter or FX setting
         // when the move restores the controls it touched.
         if !options.eq || caps["eqSweep"] == false || decks.contains(where: { $0.eq.contains(where: { ($0 ?? 0) <= 0.01 }) }) { available["eq"] = false }
@@ -43,10 +55,7 @@ extension Engine {
             available["loops"] = false
             available["rolls"] = false
         }
-        if !options.fx { available["fx"] = false; available["brake"] = false }
-        if available["fx"] == true && (1...2).contains(where: { djay?.menuChecked(["Deck \($0)", "FX", "FX 1 Enabled"]) != false }) {
-            available["fx"] = false
-        }
+        if !options.fx { available["brake"] = false }
         if !options.sync { available["sync"] = false }
         available["drops"] = options.drops
         return available
@@ -78,7 +87,7 @@ extension Engine {
         let steps = try decodeMoveSteps(m["steps"])
         func int(_ k: String) -> Int? { (m[k] as? Int) ?? (m[k] as? Double).map { Int($0) } }
         return HandoffPlan(id: id, name: m["name"] as? String ?? id, steps: steps, target: int("boundary"), entry: int("entry"),
-                           entryName: m["entryName"] as? String ?? "", lead: int("lead") ?? 0, tail: int("tail") ?? 1,
+                           entryName: m["entryName"] as? String ?? "", entryOffset: min(0, int("entryOffset") ?? 0), lead: int("lead") ?? 0, tail: int("tail") ?? 1,
                            tempo: m["tempo"] as? String ?? "", harmony: m["harmony"] as? String ?? "",
                            exit: [m["exitFrom"] as? String ?? "", m["exitTo"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: " → "),
                            designedDrop: m["designedDrop"] as? Bool == true,
@@ -250,6 +259,7 @@ extension Engine {
             let before = key.map { now < $0.advanced(by: .seconds(-0.25)) } ?? true
             if seconds(since: lastGridSample) < 0.012 { return }
             lastGridSample = now
+            try settleRolls()
             if movesState.incomingStartSeconds != nil {
                 sampleGrid(into)
                 try sampleIncomingClock(into)
@@ -281,7 +291,7 @@ extension Engine {
                     }
                     movesState.incomingStartSeconds = seconds(since: started)
                     if let entry = p.entry {
-                        anchorIncomingGrid(into, entry: entry, at: ps.downbeat, period: 4 * beatSeconds)
+                        anchorIncomingGrid(into, entry: entry, offset: p.entryOffset, at: ps.downbeat, period: 4 * beatSeconds)
                     }
                     pendingStart = nil
                     setDeckState(ps.deck, "Playing")
@@ -302,7 +312,7 @@ extension Engine {
         var skippedLoops = Set<Int>()
         var overrunBars = 0.0   // the incoming intro loop ended early
         var dropVerified = false
-        defer { movesState.dispatchDeadline = nil; releaseUI() }
+        defer { movesState.dispatchDeadline = nil; releaseUI(); rollOff(out) }
         for (n, item) in ordered.enumerated() {
             let (offset, step) = item
             func due(_ s: MoveStep) -> ContinuousClock.Instant { key!.advanced(by: .seconds(s.beat * beatSeconds - s.lead(beatSeconds))) }
@@ -344,7 +354,7 @@ extension Engine {
                 note("Skipped late loop change · kept the track running")
                 continue
             }
-            if late && ["roll", "loop.roll", "loop.fill", "pad.stab", "pad.juggle", "eq.stab", "xf.stab",
+            if late && ["roll", "loop.roll", "loop.fill", "loop.rollTo", "pad.stab", "pad.juggle", "eq.stab", "xf.stab",
                         "jog.check", "jog.align", "jog.watch", "jog.bend", "phrase.check"].contains(step.action) {
                 note("Skipped a late \(step.label.lowercased())")
                 movesState.skipped += 1
@@ -364,7 +374,7 @@ extension Engine {
                     throw BridgeIssue("Deck or transport changed before the start. Control released.")
                 }
                 if p.designedDrop {
-                    guard p.id == "switchUp", step.beat == 0, p.lead == 0, p.keyOffset == 0,
+                    guard p.id == "switchUp", step.beat == 0, p.lead == 0, p.keyOffset == 0, p.entryOffset == 0,
                           byGrid, p.target != nil, p.caps["quantize"] == true, let entry = p.entry,
                           verifiedDropEntry(deck, entry: entry) else {
                         throw BridgeIssue("The mapped drop could not be verified. Play withheld.")
@@ -435,8 +445,8 @@ extension Engine {
         try await finishCrossfader()
         releaseUI()
         // The new live deck inherits the grid: at the key moment it sits on a
-        // known bar of its own song (its entry section start plus the lead).
-        if p.id != "native", grids[into] == nil || p.keyOffset != p.lead,
+        // known bar of its own song (its entry section start plus the offset).
+        if p.id != "native", grids[into] == nil || p.keyOffset - p.entryOffset != p.lead,
            let k = key, let entry = p.entry, let sb = startBar(into, entry), playing(into) {
             let period = (p.steps.contains { ["sync", "tempo.sync"].contains($0.action) } ? grids[out]?.period : nil) ?? barPeriod(into)
             grids[into] = BarGrid(anchor: k, bar: sb + Double(p.keyOffset) + overrunBars, period: period)
@@ -509,7 +519,7 @@ extension Engine {
         }
         if loopWentMissing(deck) { note("Loop on deck \(deck + 1) is off before its release") }
         let remaining = remainingClock(deck)
-        let status = flowState.progress[deck].observe(remaining: remaining, at: now, looping: ownedLoop.contains(deck))
+        let status = flowState.progress[deck].observe(remaining: remaining, at: now, looping: ownedLoop.contains(deck) || rollHidesClock(deck))
         switch status {
         case .advanced:
             if movesState.incomingMotionSeconds == nil, let remaining, baseline - remaining >= 0.9, now > start {
@@ -588,7 +598,7 @@ extension Engine {
         let a = decks[out], b = decks[into]
         let bpm = a.tempo ?? a.bpm ?? 120
         let spb = 60 / max(60, bpm)
-        let detail = [p.lead > 0 ? "\(p.lead) bars from \(p.entryName)" : p.entryName, p.harmony, p.tempo].filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = [p.entryText, p.harmony, p.tempo].filter { !$0.isEmpty }.joined(separator: " · ")
         let ordered = p.steps.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }
         var labels = [String](), display = [Int](repeating: 0, count: p.steps.count)
         for (offset, step) in ordered {
@@ -602,10 +612,10 @@ extension Engine {
         mix = m
         say("\(p.name) · deck \(out + 1) → \(into + 1)" + (detail.isEmpty ? "" : " · " + detail))
         if !cued {
-            if let e = p.entry, !maps[into].isEmpty { try await cueSection(into, e) } else { try await cueFirstBeat(into) }
+            if let e = p.entry, !maps[into].isEmpty { try await cueSection(into, e, back: -p.entryOffset) } else { try await cueFirstBeat(into) }
         }
         if !p.exit.isEmpty {
-            note("Key moment: \(p.exit) on deck \(out + 1)" + (p.lead > 0 ? " · deck \(into + 1) comes in \(p.lead) bars before, from its \(p.entryName)" : ""))
+            note("Key moment: \(p.exit) on deck \(out + 1)" + (p.lead > 0 ? " · deck \(into + 1) comes in \(p.lead) bars before, \(p.entryText)" : ""))
         }
         faderPath = []
         slamSent = nil
@@ -651,7 +661,7 @@ extension Engine {
                                    "landing": p.entry.flatMap { FlowPolicy.landing(maps[into], entry: $0, offset: p.keyOffset) }
                                        .map { maps[into][$0].name } ?? "unmapped",
                                    "capabilities": p.caps.filter { $0.value }.keys.sorted(),
-                                   "keyOffset": p.keyOffset, "tail": p.tail,
+                                   "keyOffset": p.keyOffset, "entryOffset": p.entryOffset, "tail": p.tail,
                                    "bpm": [a.tempo ?? a.bpm ?? 0, b.tempo ?? b.bpm ?? 0], "key": [a.key, b.key], "tempo": p.tempo,
                                    "harmony": p.harmony, "outgoingSection": a.section, "exit": p.exit, "entry": p.entryName, "lead": p.lead]
         info["incomingStartSeconds"] = start

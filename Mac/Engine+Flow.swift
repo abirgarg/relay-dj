@@ -94,7 +94,7 @@ extension Engine {
         out.append("Loops · " + (r.loopBeats.map { "length \($0.formatted()) beats; on/off, half, double" } ?? "not visible"))
         out.append("Sync · " + (c.has("Sync, Deck 1") ? "readable" : "not visible"))
         out.append("Sections · " + (c.has("Section, Deck 1") ? "names and bar countdown" : "not visible"))
-        out.append("FX · " + (caps["fx"] == true ? "FX 1 on/off via menu state" : "not available"))
+        out.append("FX · " + (caps["fx"] == true ? "Echo, Flanger and Gate in djay's FX bar, proven when a set starts" : "not available"))
         out.append("Library · " + (c.playlistTable != nil ? "song table visible" : "song table hidden") + (c.sourceIsAppleMusic ? ", Apple Music selected" : ""))
         return out
     }
@@ -538,6 +538,25 @@ extension Engine {
             if let now = jumpSize(deck), now != current { return now }
         }
         return jumpSize(deck) == current ? current : nil
+    }
+
+    /// Walk down djay's ladder to a length in beats, or back up to Phrase
+    /// (nil), with every press read back. The way is remembered, so cleanup can
+    /// undo it from any rung.
+    func setJumpSize(_ deck: Int, beats: Int?) async throws -> Bool {
+        for _ in 0..<8 {
+            guard let now = jumpSize(deck) else { return false }
+            if beats.map({ Parse.beats(now) == Double($0) }) ?? (now.lowercased() == "phrase") { return true }
+            if beats != nil {
+                guard let next = try await stepJumpSize(deck, up: false, from: now), next != now else { return false }
+                flowState.jumpSteps[deck].append((from: now, to: next, up: false))
+            } else {
+                guard let last = flowState.jumpSteps[deck].last, last.to == now,
+                      try await stepJumpSize(deck, up: !last.up, from: now) == last.from else { return false }
+                flowState.jumpSteps[deck].removeLast()
+            }
+        }
+        return false
     }
 
     func prepareJumpSize() async throws {
@@ -1265,21 +1284,13 @@ extension Engine {
         flowState.playedTitles = [normalized(first.title)]
         var openingPair: TrackRow?
         if adoption == nil, seconds(since: started) < 10.6 {
-            // One masked load only. Reuse the measured pair after Play. Do
-            // not open FX while joining a live set or waiting for a stream.
+            // One masked load only. Reuse the measured pair after Play.
             openingPair = try await pausedCandidate(eligible, used: &used, limit: 1,
                 deadline: started.advanced(by: .seconds(12.8)), progress: 1 / Double(estimate))
         }
         try await prepareTempoSession()
         await quantizeOn()
         if adoption == nil {
-            if openingPair != nil, options.fx, ownsPair(), seconds(since: started) < 11.6 {
-                try requirePausedDecks()
-                try await discoverSongFX(budget: min(0.8, 12 - seconds(since: started)))
-                try requirePausedDecks()
-            } else if options.fx {
-                evidence?.feature("fxtab", 0, "skipped · no verified parked pair within startup budget")
-            }
             try await playOpening(live)
         }
         var liveFrom = ContinuousClock.now
@@ -1362,6 +1373,9 @@ extension Engine {
                     say("Opening check complete · both decks paused.")
                     return
                 }
+                // The first song plays alone and the next one is parked: time
+                // to open djay's FX bar and prove the free effects.
+                try await prepareEffects()
             }
             let outgoing = played[index - 1]
             played.append(incoming)
@@ -1579,7 +1593,7 @@ extension Engine {
             guard let candidate = chosen, fitsRunway(candidate, live: live) else { break }
             do {
                 try await settling {
-                    if let entry = candidate.entry { try await cueSection(into, entry) }
+                    if let entry = candidate.entry { try await cueSection(into, entry, back: -candidate.entryOffset) }
                     else { try await cueFirstBeat(into) }
                 }
                 // Cued and still. From here on its Play button is Relay's.
@@ -1601,10 +1615,10 @@ extension Engine {
             var shown = mix
             shown.technique = ""; shown.steps = []; shown.stepIndex = -1
             shown.next = p.name + (p.exit.isEmpty ? "" : " · " + p.exit)
-            shown.detail = [p.entryName, p.lead > 0 ? "\(p.lead)-bar lead" : "", p.harmony, p.tempo].filter { !$0.isEmpty }.joined(separator: " · ")
+            shown.detail = [p.entryText, p.lead > 0 ? "\(p.lead)-bar lead" : "", p.harmony, p.tempo].filter { !$0.isEmpty }.joined(separator: " · ")
             markMove(p, from: live, in: &shown)
             mix = shown
-            note("Next: \(p.name)" + (p.exit.isEmpty ? "" : " on \(p.exit)") + (p.entryName.isEmpty ? "" : " · incoming from its \(p.entryName)"))
+            note("Next: \(p.name)" + (p.exit.isEmpty ? "" : " on \(p.exit)") + (p.entryName.isEmpty ? "" : " · incoming \(p.entryText)"))
             try await ride(live, plan: p)
         }
         try await checkLive(live)
@@ -1619,10 +1633,6 @@ extension Engine {
             try await checkLive(live)
             refresh()
             var urgent = try fixedPlan("emergency", out: live, outgoing: outgoing, incoming: incoming, index: index)
-            if let p = prepared {
-                urgent.entry = p.entry
-                urgent.entryName = p.entryName
-            }
             urgent.target = nil
             guard urgent.lead == 0, urgent.keyOffset == 0, !urgent.designedDrop,
                   let firstBeat = urgent.steps.map(\.beat).min(),
@@ -1635,6 +1645,7 @@ extension Engine {
                                                        firstBeat: firstBeat, tail: urgent.tail) else {
                 throw BridgeIssue("Insufficient verified bars for a safe overlap. The live deck keeps playing.")
             }
+            if let p = prepared { urgent = urgent.cued(like: p) }
             flowState.emergencyKey = now.advanced(by: .seconds(bars * grid.period))
             flowState.runwayMoves += 1
             note("Short runway · starting an eight-bar blend on the next phrase")
@@ -1711,9 +1722,16 @@ enum FlowPolicy {
         case refuse
     }
 
-    /// The section a song is in `offset` bars after `entry` starts, or nil past the map.
+    /// The section a song is in `offset` bars after `entry` starts (before it,
+    /// if negative), or nil outside the map.
     static func landing(_ map: [SongSection], entry: Int, offset: Int) -> Int? {
-        guard map.indices.contains(entry), offset >= 0 else { return nil }
+        guard map.indices.contains(entry) else { return nil }
+        var entry = entry, offset = offset
+        while offset < 0, entry > 0, map[entry - 1].name.lowercased() != "trim" {
+            entry -= 1
+            offset += map[entry].bars
+        }
+        guard offset >= 0 else { return nil }
         var bar = 0
         for i in entry..<map.count {
             if i > entry, map[i].name.lowercased() == "trim" { return nil }

@@ -150,6 +150,11 @@ final class Engine {
     func note(_ s: String) { notes.append(s) }
     func setDeckState(_ d: Int, _ s: String) {}
     func recoverPads(_ d: Int) async {}
+    var caps = [String: Bool]()
+    // Run-ups and fast loops belong to later mixes (cues.test.js, loops.test.js).
+    func startBar(_ d: Int, _ i: Int) -> Double? { fatalError() }
+    func setJumpSize(_ d: Int, beats: Int?) async throws -> Bool { fatalError() }
+    func rollHidesClock(_ d: Int) -> Bool { false }
     func prepareJumpSize() async throws {}
     func sampleGrid(_ d: Int) {}
     func sampleIncomingClock(_ d: Int, force: Bool) throws { fatalError() }

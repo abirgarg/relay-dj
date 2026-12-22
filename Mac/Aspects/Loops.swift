@@ -13,6 +13,12 @@ struct LoopsState {
     /// Loops that were already off when their release was due.
     var endedEarly = Set<Int>()
     var missing = [Int: Int]()
+    /// Fast loops: the roll key that is down now, and djay's own loop length.
+    struct Roll { var key: DjayKey; let beats: Double }
+    var roll = [Int: Roll]()
+    /// The last roll of each deck, until its loop reads off again.
+    struct RollEnd { let roll: Roll; let at: ContinuousClock.Instant; var tries = 0; var settled = false }
+    var rollEnd = [Int: RollEnd]()
 
     /// Whole loop lengths, in bars, that a song ran past a loop that ended
     /// early. `played` is bars since Play, at the release one bar before the exit.
@@ -145,6 +151,7 @@ extension Engine {
         var playing = Set([from])
         var exits = [Int: Double]()
         var fills = Set<Double>()
+        var rolling = [Int: (size: Double, drop: Double)]()
         let invalid = BridgeIssue("Invalid loop timing, length or phrase exit.")
         let ordered = steps.sorted { $0.beat < $1.beat }
         for (index, step) in ordered.enumerated() {
@@ -156,7 +163,7 @@ extension Engine {
                 continue
             }
             if step.action == "pause" || step.action == "brake" {
-                guard active[d] == nil, t >= (exits[d] ?? -.infinity) else { throw invalid }
+                guard active[d] == nil, rolling[d] == nil, t >= (exits[d] ?? -.infinity) else { throw invalid }
                 playing.remove(d)
                 continue
             }
@@ -177,7 +184,7 @@ extension Engine {
                     beats = size
                 default: beats = step.number ?? 4
                 }
-                guard active[d] == nil, !shortened.contains(d), t >= (exits[d] ?? -.infinity), (1...64).contains(beats),
+                guard active[d] == nil, rolling[d] == nil, !shortened.contains(d), t >= (exits[d] ?? -.infinity), (1...64).contains(beats),
                       beats.significand == 1, (presets[d] ?? beats) == beats else { throw invalid }
                 presets[d] = beats
                 if step.action == "loop.prep" { continue }
@@ -208,16 +215,24 @@ extension Engine {
                           t == exit - min(4, pass.beats / 2) else { throw invalid }
                 }
                 exits[d] = exit
+            case "loop.rollTo":
+                guard d == from, playing.contains(d), active[d] == nil, t >= (exits[d] ?? -.infinity),
+                      let size = a["size"], [3, 4, 5].contains(size), let drop = a["drop"], drop.onLoopGrid(4),
+                      (drop - 8..<drop).contains(t), (drop - t).onLoopGrid(pow(2, size - 5)),
+                      rolling[d].map({ $0.drop == drop && $0.size > size }) ?? true else { throw invalid }
+                rolling[d] = (size, drop)
+            case "loop.rollOff":
+                guard let last = rolling.removeValue(forKey: d), a["drop"] == last.drop, t == last.drop else { throw invalid }
             case "loop.fill", "loop.roll", "roll":
                 let duration = a["beats"] ?? (step.action == "roll" ? 2 : 1)
                 let size = a["size"] ?? (step.action == "roll" ? 3 : 4)
                 if index + 1 < ordered.count && ordered[index + 1].beat < t + duration { throw invalid }
-                guard playing.contains(d), active[d] == nil, t >= (exits[d] ?? -.infinity),
+                guard playing.contains(d), active[d] == nil, rolling[d] == nil, t >= (exits[d] ?? -.infinity),
                       validFill(size, duration, end: t + duration), fills.insert(t + duration).inserted else { throw invalid }
             default: throw invalid
             }
         }
-        guard active.isEmpty else { throw invalid }
+        guard active.isEmpty, rolling.isEmpty else { throw invalid }
         for deck in presets.keys.sorted() {
             if let beats = presets[deck] { try await loopSize(deck, beats) }
         }
@@ -346,6 +361,16 @@ extension Engine {
     }
 
     func tidyLoops(_ deck: Int) async {
+        rollOff(deck)
+        while loopsState.rollEnd[deck]?.settled == false, let link, flowState.hasControl, !link.cancelled {
+            do {
+                try await link.wait(0.05)
+                try settleRolls()
+            } catch {
+                evidence?.feature("roll", deck, "release failed")
+                return
+            }
+        }
         if ownedLoop.contains(deck) {
             do {
                 try await loopOff(deck)
@@ -377,6 +402,65 @@ extension Engine {
         evidence?.feature("roll", deck, "held")
     }
 
+    // MARK: Fast loops into a drop
+
+    /// djay's clock, bar count and loop length show the roll, not the song,
+    /// while a roll is held and for a moment after it.
+    func rollHidesClock(_ deck: Int) -> Bool {
+        loopsState.roll[deck] != nil || loopsState.rollEnd[deck].map { seconds(since: $0.at) < 0.3 } ?? false
+    }
+
+    /// Holds a roll of this size from now on. The next key goes down before the
+    /// last one comes up, or djay drops out of the roll (measured 22 Dec).
+    private func rollTo(_ deck: Int, size: Int) async throws {
+        guard let link, let djay else { throw CancellationError() }
+        let key = DjayKey.loopRoll(deck, size), last = loopsState.roll[deck]?.key
+        if last == nil {
+            let r = djay.read(deck), before = try readLoop(deck)
+            guard r.playKnown, r.playing, !before.active, !ownedLoop.contains(deck), loopsState.pending[deck] == nil,
+                  loopsState.rollEnd[deck]?.settled != false, quantizeReady(), ownsPair() else {
+                throw BridgeIssue("the deck isn't free for it")
+            }
+            try link.keyDown(key)
+            loopsState.rollEnd[deck] = nil
+            loopsState.roll[deck] = .init(key: key, beats: before.beats)
+        } else {
+            try link.keyDown(key)
+            loopsState.roll[deck]?.key = key
+        }
+        evidence?.feature("roll", deck, "held")
+        if let last, last != key {
+            defer { link.letGo(last) }
+            try await link.wait(0.015)
+        }
+    }
+
+    /// Never skipped and never late on purpose: the song runs on underneath, so
+    /// letting go always lands where it would have been.
+    func rollOff(_ deck: Int) {
+        guard let roll = loopsState.roll.removeValue(forKey: deck) else { return }
+        link?.letGo(roll.key)
+        loopsState.rollEnd[deck] = .init(roll: roll, at: .now)
+    }
+
+    /// Reads back that djay has left the roll. Called while other steps run.
+    func settleRolls() throws {
+        for deck in 0...1 {
+            guard var end = loopsState.rollEnd[deck], !end.settled,
+                  seconds(since: end.at) > 0.3 * Double(end.tries + 1) else { continue }
+            if (try? checkLoop(deck, active: false, beats: end.roll.beats)) != nil {
+                end.settled = true
+                evidence?.feature("roll", deck, "release verified")
+            } else {
+                end.tries += 1
+                // Pressing and letting go of the same key ends a stuck roll.
+                if end.tries == 2, djay?.toggleState("Loop", deck) == true { try link?.press(end.roll.key) }
+                guard end.tries < 6 else { throw BridgeIssue("The fast loop on deck \(deck + 1) didn't end.") }
+            }
+            loopsState.rollEnd[deck] = end
+        }
+    }
+
     func performLoops(_ step: MoveStep, _ ctx: StepContext) async throws {
         let d = ctx.deck, a = step.options
         guard step.deck != "mix" else { throw BridgeIssue("Choose a deck for the loop.") }
@@ -400,6 +484,15 @@ extension Engine {
                 throw BridgeIssue("Loop exit does not match the phrase.")
             }
             try await loopOff(d)
+        case "loop.rollTo":
+            guard d == ctx.from, let size = a["size"], [3, 4, 5].contains(size) else { throw BridgeIssue("Invalid fast loop.") }
+            // Decoration: a roll that can't start is left out, the mix plays on.
+            do { try await rollTo(d, size: Int(size)) } catch {
+                guard flowState.hasControl, !Task.isCancelled, link?.cancelled == false else { throw error }
+                evidence?.feature("roll", d, "skipped · \(error.localizedDescription)")
+                note("Fast loop on deck \(d + 1) skipped")
+            }
+        case "loop.rollOff": rollOff(d)
         case "loop.fill", "loop.roll":
             let size = a["size"] ?? 4, beats = a["beats"] ?? 1
             guard validFill(size, beats, end: step.beat + beats) else { throw BridgeIssue("Invalid roll fill.") }

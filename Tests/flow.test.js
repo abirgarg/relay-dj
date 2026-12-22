@@ -379,12 +379,18 @@ test("passive mapping adopts without a seek and tracks a relative phrase origin"
     assert.match(flow, /bar\(at: now\) - flowState\.observedBoundary\[live\]/);
 });
 
-test("Song FX discovery uses a measured paused pair once, before Play and never during adoption", () => {
+test("effects are set up once, while the first song plays alone, and never delay the music", () => {
     const set = flow.split("func runSet(")[1].split("func endCheckPlayback(")[0];
-    const pre = set.split("try await play(live)")[0];
+    const [pre, playing] = set.split("try await playOpening(live)");
+    assert.ok(playing, "one opening Play");
     assert.match(pre, /if adoption == nil, seconds[\s\S]*?try await pausedCandidate\(/);
-    assert.match(pre, /if adoption == nil \{\s*if openingPair != nil, options.fx, ownsPair\(\)[\s\S]*?try requirePausedDecks\(\)\s*try await discoverSongFX\(budget: min\(0\.8,[^\n]+\n\s*try requirePausedDecks\(\)/);
-    assert.equal((set.match(/discoverSongFX\(/g) || []).length, 1);
+    assert.doesNotMatch(pre, /prepareEffects/);
+    // After the second deck is parked, after a start test has ended, before the first mix.
+    assert.match(playing, /if index == 1 \{[\s\S]*?"bothDecksReadySeconds"[\s\S]*?if options\.startupTest \{[\s\S]*?return\s*\}[^}]*?try await prepareEffects\(\)\s*\}[\s\S]*?try await mixNext\(/);
+    assert.equal((flow.match(/prepareEffects\(/g) || []).length, 1);
+    // djay's FX bar closes last, because that redraws the window.
+    const cleanup = fs.readFileSync(path.join(__dirname, "../Mac/Engine+Cleanup.swift"), "utf8");
+    assert.match(cleanup, /await cleanUpPhrase\(\)\s*await closeEffectsBar\(\)\s*\}/);
     assert.match(set, /preloaded: openingPair\)\s*openingPair = nil/);
     assert.match(flow, /if queued != nil \{[\s\S]*?ownsPair\(\)[\s\S]*?CueProof.atStart\(decks\[deck\]\)/);
     assert.doesNotMatch(flow, /analysed\[\w+\.title\]/);

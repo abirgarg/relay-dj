@@ -63,12 +63,10 @@ final class Engine: ObservableObject, DeckOps {
     var ownedSync: Set<Int> = []
     var initialSync: [Bool]?        // SYNC per deck as Relay found it; put back at the end
     var ownedLoop: Set<Int> = []
-    var ownedFX: Set<Int> = []
     var loopLength: [Double?] = [nil, nil]
     var faderPath = [[Double]]()
     var started = ContinuousClock.now
     var caps = [String: Bool]()
-    var fxNames = ["", ""]
     var recentMoves = [String]()
     var stepDisplay = [Int]()
     var holdUI = false                 // true in the last moments before a timed step
@@ -124,7 +122,7 @@ final class Engine: ObservableObject, DeckOps {
         busy = true; result = ""; log = []; mix = LiveMix(); evidence = nil
         originalEQ = [[nil, nil, nil], [nil, nil, nil]]; filterTouched = []; maps = [[], []]; glideDeck = nil; initialQuantize = [nil, nil]
         grids = [nil, nil]; lastPress = [nil, nil]
-        ownedSync = []; ownedLoop = []; ownedFX = []; loopLength = [nil, nil]
+        ownedSync = []; ownedLoop = []; loopLength = [nil, nil]
         recentMoves = []; caps = [:]; initialSync = nil
         crossfaderState = CrossfaderState(); eqState = EQState(); knobsState = KnobsState(); songFXState = SongFXState(); phraseState = PhraseState()
         structureState = StructureState(); loopsState = LoopsState(); tempoState = TempoState(); padsState = PadsState()
@@ -168,6 +166,7 @@ final class Engine: ObservableObject, DeckOps {
 
     func finish() {
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
+        link?.releaseKeys()
         holdUI = false
         flushDisplay()
         for o in observers { NSWorkspace.shared.notificationCenter.removeObserver(o) }

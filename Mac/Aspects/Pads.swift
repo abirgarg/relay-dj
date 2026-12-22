@@ -308,7 +308,7 @@ extension Engine {
         guard padMasked(d, r), let track = StructureState.Track(r), structureState.loaded[d] == track,
               let i = index, maps[d].indices.contains(i), role.matches(maps[d][i].name),
               let first = startBar(d, i), let beat = Int(exactly: first * 4), beat >= 0,
-              beat.isMultiple(of: 32) else {
+              beat.isMultiple(of: 4) else {
             return try skip("masked phrase entry not verified")
         }
         func room() -> Double { min(1.5, (ctx.holdLimit ?? 1.5) - seconds(since: began)) }

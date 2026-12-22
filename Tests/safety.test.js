@@ -25,11 +25,25 @@ test("keystrokes are posted only to the verified djay pid, after a fresh guard",
     a.equal(posts.length, 4, "press: down+up, hold: down+up");
     for (const [name, text] of Object.entries(files)) if (name !== "DjayLink.swift") a.doesNotMatch(text, /postToPid/, name);
     const link = files["DjayLink.swift"];
-    const press = link.split("func press(")[1].split("func hold(")[0];
-    a.match(press, /try ensureControl\(\)\s*\n\s*down\.postToPid\(pid\)\s*\n\s*up\.postToPid\(pid\)/);
-    const hold = link.split("func hold(")[1].split("func setValue(")[0];
-    a.match(hold, /try ensureControl\(\)\s*\n\s*down\.postToPid\(pid\)/);
-    a.match(hold, /defer \{ up\.postToPid\(pid\) \}/, "a held key is always released");
+    const body = (from, to) => link.split(from)[1].split(to)[0];
+    a.match(body("func press(", "func events("), /try ensureControl\(\)\s*\n\s*down\.postToPid\(pid\)\s*\n\s*up\.postToPid\(pid\)/);
+    a.match(body("func keyDown(", "func letGo("), /guard held\[key\] == nil[\s\S]*try ensureControl\(\)\s*\n\s*down\.postToPid\(pid\)\s*\n\s*held\[key\] = up/);
+    a.doesNotMatch(body("func hold(", "func setValue("), /postToPid/);
+});
+
+test("a held key always comes up, whatever ends the session", () => {
+    const link = files["DjayLink.swift"], moves = files["Engine+Moves.swift"];
+    // The event that lets go is made before the key goes down, and needs no check.
+    a.match(link, /func letGo\(_ key: DjayKey\) \{ held\.removeValue\(forKey: key\)\?\.postToPid\(pid\) \}/);
+    a.match(link, /func releaseKeys\(\) \{ for key in Array\(held\.keys\) \{ letGo\(key\) \} \}/);
+    a.match(link, /func cancel\(\) \{ cancelled = true; releaseKeys\(\) \}/, "Release and quitting");
+    a.match(link, /func hold\([^{]+\{\s*try keyDown\(key\)\s*defer \{ letGo\(key\) \}/);
+    // A mix, an in-song move and clean-up each end their own rolls first.
+    a.match(moves, /defer \{ movesState\.dispatchDeadline = nil; releaseUI\(\); rollOff\(out\) \}/);
+    a.match(files["Engine+Solo.swift"], /\n\s*rollOff\(live\)/);
+    a.match(files["Engine+Cleanup.swift"], /func cleanUp\(after failure: Bool\) async \{\s*for deck in 0\.\.\.1 \{ rollOff\(deck\) \}/);
+    // Only the loop code holds a key down.
+    for (const [name, text] of Object.entries(files)) if (!["DjayLink.swift", path.join("Aspects", "Loops.swift")].includes(name)) a.doesNotMatch(text, /\.keyDown\(/, name);
 });
 
 test("every AX write or action is preceded by a guard within three lines", () => {
@@ -121,6 +135,27 @@ test("log lines never carry song titles into reports", () => {
     }
 });
 
+test("djay's effect choice, its manual pad and other panels are never pressed", () => {
+    const fx = files[path.join("Aspects", "SongFX.swift")];
+    a.doesNotMatch(all, /"(Previous|Next), FX|Manual FX"|Instant FX/);
+    // An effect's own name button is only looked up as proof.
+    a.doesNotMatch(fx, /\.press\([^\n]*effect\.label/);
+    // Everything the effects may press: djay's FX bar switch, a slot's own
+    // switch (or the same one in the menu), its two sliders and its division.
+    const pressed = [...fx.matchAll(/(?:djay|link)\.(?:press|perform|step|menu)\(.*/g)].map(m => m[0]);
+    a.deepEqual([...new Set(pressed.map(p => p.replace(/ \}$/, "")))].sort(), [
+        'djay.menu(path)',
+        'djay.press(djay.deckName("Enabled, FX \\(slot)", deck))',
+        'djay.press(djay.deckName("FX \\(slot) Parameter \\(now > goal ? "minus" : "plus")", deck))',
+        'djay.step(djay.deckName(Self.fxSlider(parameter, slot), deck), up: up)',
+        'link.perform(bar.switch, "AXPress")'
+    ]);
+    a.match(fx, /let path = \["Deck \\\(deck \+ 1\)", "FX", "FX \\\(use\.slot\) Enabled"\]/);
+    // It opens only when djay's other view switches are off, and only Relay's own is closed.
+    a.match(fx, /guard bar\.othersClosed else/);
+    a.match(fx, /guard songFXState\.openedBar,/);
+});
+
 test("blanket cue deletion is unreachable even inside the pad and shortcut adapters", () => {
     for (const [name,text] of Object.entries(files)) {
         const code = text.split("\n").map(l => l.split("//")[0]).join("\n");
@@ -170,9 +205,11 @@ test("menus: only Deck 1/2 paths and the exact Mixer curve choices are reachable
         }
         for slot in ["FX 1", "FX 2", "FX 3"] {
             precondition(MenuAllowlist.canPress([d, "FX", slot + " Enabled"]))
-            for effect in ["Echo", "Gate", "Flanger", "Reverb"] {
-                let path = [d, "FX", slot + " Assignment", effect]
-                precondition(MenuAllowlist.allows(path) && !MenuAllowlist.canPress(path))
+            // What an effect plays on: Relay reads the whole-deck entry only.
+            let whole = [d, "FX", slot + " Assignment", "Deck"]
+            precondition(MenuAllowlist.allows(whole) && !MenuAllowlist.canPress(whole))
+            for other in ["Drums", "Harmonic", "Vocals", "Echo", "Gate", "Flanger", "Reverb"] {
+                precondition(!MenuAllowlist.allows([d, "FX", slot + " Assignment", other]))
             }
         }
     }

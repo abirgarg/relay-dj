@@ -1,43 +1,18 @@
 import AppKit
 
-// Deck FX menu shortcuts are distinct from the separate Song FX tab.
-// An Enabled toggle alone never identifies the effect behind that slot.
-private enum FXSlot: Int, CaseIterable {
-    case one = 1, two, three
+// The colour filter on each deck, and the brake. Echo, Flanger and Gate are in
+// SongFX.swift.
 
-    var expected: String { ["Echo", "Flanger", "Gate"][rawValue - 1] }
-    var name: String { expected.lowercased() }
-
-    init?(name: String) {
-        guard let slot = FXSlot.allCases.first(where: { $0.name == name.lowercased() }) else { return nil }
-        self = slot
-    }
-
-    func toggle(_ deck: Int) -> [String] { ["Deck \(deck + 1)", "FX", "FX \(rawValue) Enabled"] }
-
-    @MainActor
-    func status(_ deck: Int, in djay: DjayControls) -> Bool? {
-        let path = toggle(deck)
-        let assignment = ["Deck \(deck + 1)", "FX", "FX \(rawValue) Assignment", expected]
-        // Echo 1 was exercised on the free layout. All other slots need
-        // positive free evidence before the adapter may admit them.
-        guard rawValue == 1, djay.menuAvailable(path), djay.menuAvailable(assignment),
-              djay.menuChecked(assignment) == true else { return nil }
-        return djay.menuChecked(path)
-    }
-}
-
-private enum KnobJob: Hashable { case breathe(Int), release(Int) }
+private enum KnobJob: Hashable { case breathe(Int) }
 
 struct KnobsState {
     fileprivate var original = [Int: Double]()
     fileprivate var target = [Int: Double]()
-    fileprivate var effect = [Int: FXSlot]()        // only switches we found off and turned on
     fileprivate var jobs = [KnobJob: (token: UUID, task: Task<Void, Never>)]()
 }
 
 extension Engine {
-    // MARK: Background jobs (breathing filter, echo release)
+    // MARK: Background job (breathing filter)
 
     // Jobs never block the move runner. Each checks its token before acting,
     // so a reset state or a newer request silently retires it.
@@ -207,113 +182,24 @@ extension Engine {
         }
     }
 
-    // MARK: FX
+    // MARK: Brake
 
-    func knobCapabilities(_ deck: Int) -> [String: Bool] {
-        var available = [String: Bool]()
-        for slot in FXSlot.allCases {
-            let free = options.fx && djay.flatMap { slot.status(deck, in: $0) } == false
-            available[slot.name] = free
-            available["fx\(slot.rawValue)"] = free
-        }
-        return available
-    }
-
-    // Gate can erase a beat. Brake stops a deck. Require fresh play status
-    // and an open incoming channel before either can take sound away.
-    private func incomingAudible(_ incoming: Int, fullyAcross: Bool) -> Bool {
-        guard let djay, let share = faderToward(incoming), ((fullyAcross ? 1.0 : 0.4)...1).contains(share),
-              !rampActive(.volume(incoming)), !rampActive(.gain(incoming)),
-              !fullyAcross || !rampActive(.crossfader) else { return false }
-        if let fade = automation.ramps[.crossfader], (incoming == 1 ? fade.to : 1 - fade.to) < share { return false }
+    // The brake stops a deck. The other song must be playing, fully across and
+    // open before it can take sound away.
+    private func playsAlone(_ incoming: Int) -> Bool {
+        guard let djay, faderToward(incoming) == 1, !rampActive(.crossfader),
+              !rampActive(.volume(incoming)), !rampActive(.gain(incoming)) else { return false }
         let r = djay.read(incoming)
         return r.playKnown && r.playing && (r.remaining ?? 0) > 2 &&
             (r.volume ?? 0) >= 0.5 && (r.gain ?? 0) > 0 &&
             (0.25...0.75).contains(r.filter ?? -1) && r.eq.contains { ($0 ?? 0) > 0.1 }
     }
 
-    // Return false only for an optional accent skipped before a write. Keep
-    // ownership through missing readback so guarded cleanup can reconcile it.
-    @discardableResult
-    private func switchEffect(_ slot: FXSlot, _ deck: Int, on: Bool, pausedCheck: Bool = false) async throws -> Bool {
-        guard let djay, let link else { throw CancellationError() }
-        if !on && knobsState.effect[deck] != slot { return false }
-        if on && pausedCheck { try requirePausedDecks() }
-        let covered = !on || pausedCheck || slot != .three || incomingAudible(1 - deck, fullyAcross: false)
-        // Recheck the assignment even when releasing a switch we owned.
-        guard flowState.hasControl, !link.cancelled else { throw CancellationError() }
-        let current = slot.status(deck, in: djay)
-        if on {
-            guard options.fx, covered, knobsState.effect[deck] == nil, current == false else {
-                evidence?.feature(slot.name, deck, "skipped")
-                return false
-            }
-            knobsState.effect[deck] = slot
-            ownedFX.insert(deck)
-        } else if current == nil {
-            throw BridgeIssue("Can't read FX \(slot.rawValue) on deck \(deck + 1).")
-        }
-        if current != on {
-            try djay.menu(slot.toggle(deck))
-            let began = ContinuousClock.now
-            repeat {
-                try await link.wait(0.008)
-                if djay.menuChecked(slot.toggle(deck)) == on { break }
-            } while seconds(since: began) < 0.25
-            guard slot.status(deck, in: djay) == on else {
-                evidence?.feature(slot.name, deck, "failed")
-                throw BridgeIssue("Couldn't confirm FX \(slot.rawValue) on deck \(deck + 1).")
-            }
-        }
-        if !on {
-            knobsState.effect[deck] = nil
-            ownedFX.remove(deck)
-        }
-        evidence?.feature(slot.name, deck, on ? "on" : "restored")
-        return true
-    }
-
-    func fx(_ deck: Int, _ on: Bool) async throws {
-        if !on { stopJob(.release(deck)) }
-        try await switchEffect(.one, deck, on: on)
-    }
-
-    /// `fx.echoThrow {beats}`: Echo on now (the last beat or word), off
-    /// exactly `beats` beats after this step began, so the repeats carry over
-    /// the cut. Waits inline when the next step leaves room, otherwise hands
-    /// the release to a timed job and returns at once.
-    private func echoThrow(_ deck: Int, beats: Double, beat: Double, holdLimit: Double?) async throws {
-        guard beats.isFinite, (0.5...8).contains(beats), (beats * 4).rounded() == beats * 4,
-              beat.isFinite, beat > 0 else { throw BridgeIssue("Invalid echo throw.") }
-        let began = ContinuousClock.now
-        let length = beats * beat
-        let release = began.advanced(by: .seconds(length))
-        stopJob(.release(deck))
-        guard try await switchEffect(.one, deck, on: true) else { return }
-        evidence?.extra["echoThrowBeats"] = beats
-        if (holdLimit ?? .infinity) >= length + 0.05 {
-            guard let link else { throw CancellationError() }
-            while ContinuousClock.now < release {
-                let left = ContinuousClock.now.duration(to: release)
-                let s = Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18
-                try await link.wait(min(0.008, max(0, s)))
-                try automationTick()
-            }
-            try await switchEffect(.one, deck, on: false)
-            return
-        }
-        let key = KnobJob.release(deck)
-        startJob(key, label: "echo", deck: deck) { [unowned self] token in
-            try await sleep(until: release, key, token)
-            try await switchEffect(.one, deck, on: false)
-        }
-    }
-
     func brake(_ deck: Int) async throws {
         guard let link, let djay else { throw CancellationError() }
         let outgoing = djay.read(deck)
         guard options.fx, djay.menuAvailable(["Deck \(deck + 1)", "Brake"]),
-              outgoing.playKnown, outgoing.playing, incomingAudible(1 - deck, fullyAcross: true) else {
+              outgoing.playKnown, outgoing.playing, playsAlone(1 - deck) else {
             evidence?.feature("brake", deck, "skipped")
             return
         }
@@ -336,13 +222,6 @@ extension Engine {
         throw BridgeIssue("Couldn't confirm the brake stop on deck \(deck + 1).")
     }
 
-    // `{slot: 1|2|3}` or the legacy effect name ("echo", "flanger", "gate").
-    private func requestedSlot(_ step: MoveStep) -> FXSlot? {
-        if let n = step.options["slot"] { return FXSlot(rawValue: Int(exactly: n) ?? 0) }
-        if let n = step.number { return FXSlot(rawValue: Int(exactly: n) ?? 0) }
-        return (step.text ?? step.strings["effect"]).flatMap { FXSlot(name: $0) }
-    }
-
     func performKnobs(_ step: MoveStep, _ ctx: StepContext) async throws {
         switch step.action {
         case "knob.filter":
@@ -358,16 +237,6 @@ extension Engine {
             guard step.deck == "in" || step.deck == "out" else { throw BridgeIssue("Invalid filter breathing.") }
             try breathe(ctx.deck, depth: step.options["depth"] ?? 0.1, every: step.options["every"] ?? 8,
                         beats: step.options["beats"] ?? 32, beat: ctx.beat)
-        case "fx.on", "fx.off":
-            guard step.deck == "out", let slot = requestedSlot(step) else {
-                throw BridgeIssue("Invalid effect request.")
-            }
-            if step.action == "fx.off" { stopJob(.release(ctx.from)) }
-            try await switchEffect(slot, ctx.from, on: step.action == "fx.on")
-        case "fx.echoThrow":
-            guard step.deck == "out" else { throw BridgeIssue("Only the outgoing deck can throw an echo.") }
-            try await echoThrow(ctx.from, beats: step.options["beats"] ?? step.number ?? 2,
-                                beat: ctx.beat, holdLimit: ctx.holdLimit)
         case "fx.brake":
             guard step.deck == "out" else { throw BridgeIssue("Only the outgoing deck can brake.") }
             guard (ctx.holdLimit ?? 1) >= 1 else {
@@ -379,16 +248,11 @@ extension Engine {
         }
     }
 
-    /// Exact restore: stop jobs, release only the FX switch Relay turned on,
-    /// and return the filter to the very value Relay first read.
+    /// Exact restore: stop the job and return the filter to the very value
+    /// Relay first read.
     func tidyKnobs(_ deck: Int) async {
         stopJob(.breathe(deck))
-        stopJob(.release(deck))
         guard flowState.hasControl, link?.cancelled == false else { return }
-        if let slot = knobsState.effect[deck] {
-            do { try await switchEffect(slot, deck, on: false) }
-            catch { evidence?.feature(slot.name, deck, "failed") }
-        }
         if knobsState.original[deck] != nil {
             do { try await filterReset(deck) }
             catch { note("Couldn't restore the filter on deck \(deck + 1).") }
@@ -399,9 +263,8 @@ extension Engine {
         for deck in 0...1 { await tidyKnobs(deck) }
     }
 
-    /// Live check on two paused decks: filter sweep and back, a short
-    /// breathing cycle, each free FX slot toggled and read back, and an echo
-    /// throw that must release itself. Everything is left as found.
+    /// Live check on two paused decks: filter sweep and back, and a short
+    /// breathing cycle. Everything is left as found.
     func extrasKnobs(_ attempt: (String, () async throws -> Void) async throws -> Void) async throws {
         try requirePausedDecks()
         for deck in 0...1 {
@@ -426,37 +289,6 @@ extension Engine {
                 }
                 guard self.knobsState.jobs[.breathe(deck)] == nil, self.knobsState.original[deck] == nil else {
                     throw BridgeIssue("The filter didn't breathe back to where it was.")
-                }
-            }
-            await tidyKnobs(deck)
-            for slot in FXSlot.allCases {
-                try requirePausedDecks()
-                guard options.fx, let djay, slot.status(deck, in: djay) == false else {
-                    evidence?.feature(slot.name, deck, "unavailable")
-                    continue
-                }
-                try await attempt("FX \(slot.rawValue) (\(slot.name)) on deck \(deck + 1)") {
-                    guard try await self.switchEffect(slot, deck, on: true, pausedCheck: true) else {
-                        throw BridgeIssue("The effect is unavailable.")
-                    }
-                    try await self.switchEffect(slot, deck, on: false)
-                }
-                await tidyKnobs(deck)
-            }
-            guard options.fx, let djay, FXSlot.one.status(deck, in: djay) == false else { continue }
-            try await attempt("Echo throw on deck \(deck + 1)") {
-                try self.requirePausedDecks()
-                // Force the timed release path: two beats at 0.4 s.
-                try await self.echoThrow(deck, beats: 2, beat: 0.4, holdLimit: 0)
-                guard self.knobsState.effect[deck] == .one else { throw BridgeIssue("Echo didn't switch on.") }
-                let began = ContinuousClock.now
-                while self.knobsState.effect[deck] != nil, self.seconds(since: began) < 2 {
-                    try await self.idle(0.05)
-                }
-                let late = self.seconds(since: began)
-                self.evidence?.extra["echoReleaseSeconds"] = late
-                guard self.knobsState.effect[deck] == nil, djay.menuChecked(FXSlot.one.toggle(deck)) == false else {
-                    throw BridgeIssue("Echo didn't release itself.")
                 }
             }
             await tidyKnobs(deck)

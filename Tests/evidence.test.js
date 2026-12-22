@@ -194,33 +194,20 @@ function extras() {
     r.handoffs = [];
     r.loads.pop();
     r.checks = [{label:"Filter",result:"verified"}];
-    r.songFXCapabilities = [];
-    for (const deck of [1,2]) {
-        r.songFXCapabilities.push({songFXGate:true, songFXEcho:true, songFXReverb:true});
-        const read = (control, outcome) => r.features.push({control, deck, outcome});
-        for (const name of ["echo","flanger","gate"]) {
-            read(name,"on");
-            read(name,"restored");
-        }
-        for (const name of ["gate","echo","reverb"]) {
-            const control = "fxtab." + name;
-            read(control,"on");
-            read(control+".wetDry","two steps confirmed");
-            read(control+".parameter","two steps confirmed");
-            read(control,"off");
-            read(control,"assignment, switch, beat and levels restored");
-        }
-    }
+    const names = ["fx.echo","fx.flanger","fx.gate"], read = (control, deck, outcome) => r.features.push({control, deck, outcome});
+    for (const deck of [1,2]) for (const name of names) read(name, deck, "ready");
+    for (const deck of [1,2]) for (const name of names) for (const outcome of ["on","off","restored"]) read(name, deck, outcome);
     return r;
 }
 test("schema 3 extras cannot promote skipped or unavailable effects, even outside attempted checks", () => {
     rejectEdits(extras, [
         r => r.features.push({deck:1,control:"gate",outcome:"unavailable"}),
-        r => r.features.push({deck:2,control:"fxtab.gate",outcome:"skipped · no verified free slot"}),
+        r => r.features.push({deck:2,control:"fx.gate",outcome:"skipped · switch didn't answer"}),
+        r => r.features.push({deck:2,control:"fx.gate",outcome:"restore pending"}),
         r => r.features.push({deck:2,control:"tempo",outcome:"lane checks skipped"}),
-        r => r.songFXCapabilities[1].songFXEcho = false, r => delete r.songFXCapabilities,
         r => r.features.pop(), r => r.features.shift(), r => r.features.reverse(),
-        r => r.features = r.features.filter(f => f.control !== "fxtab.echo.parameter"),
+        r => r.features = r.features.filter(f => f.control !== "fx.echo" || f.deck !== 2),
+        r => r.features = r.features.filter(f => f.outcome !== "off"),
         r => r.checks[0].result = "unavailable", r => r.clocks.unshift(clock(1,35)),
         r => r.handoffs = current().handoffs, r => r.loads[0].deck = 2
     ]);

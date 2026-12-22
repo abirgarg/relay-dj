@@ -45,24 +45,14 @@
     // its end is a known downbeat. Keep coordinates in original map bars.
     const validOrigin = (list, origin) => origin === 0 || (list.length > 0 && origin === list[0].end);
 
-    // Phrase lines of one song: every section boundary plus every 8-bar line
-    // inside a section, and the end of the measured map. `level` is the
-    // largest of 64/32/16/8 dividing the bar (0 when off the 8-bar grid), so
-    // a 32-bar hypnotic phrase is level >= 32. `aligned` = on the 8-bar grid.
-    function phraseLines(map, { unit = UNIT, originBar = 0 } = {}) {
-        const list = sections(map);
-        if (!list.length || ![8, 16, 32, 64].includes(unit) || !validOrigin(list, originBar)) return [];
-        const level = bar => [64, 32, 16, 8].find(n => onLine(bar - originBar, n)) || 0;
-        const lines = [];
-        for (const s of list) {
-            lines.push({ bar: s.start, level: level(s.start), aligned: onLine(s.start - originBar, unit), boundary: true,
-                index: s.index, name: s.name, role: s.role });
-            for (let bar = originBar + Math.ceil((s.start + 1 - originBar) / unit) * unit; bar < s.end; bar += unit)
-                lines.push({ bar, level: level(bar), aligned: true, boundary: false, index: s.index, name: s.name, role: s.role });
-        }
-        const end = list[list.length - 1].end;
-        lines.push({ bar: end, level: level(end), aligned: onLine(end - originBar, unit), boundary: true, index: null, name: "end", role: "end" });
-        return lines;
+    // A labelled change is where the music turns, whatever its bar number:
+    // djay's sections often last 17, 18 or 25 bars (31 of 40 measured starts were
+    // off a fixed 8-bar grid). Whole phrases count from the start of the section
+    // that they are in.
+    function isLine(list, bar, unit = UNIT) {
+        if (!Number.isSafeInteger(bar)) return false;
+        const s = list.find(x => bar >= x.start && bar < x.end);
+        return s ? onLine(bar - s.start, unit) : list.length > 0 && bar === list[list.length - 1].end;
     }
 
     // Per-style phrase lengths for the transition designer. `leads` are the
@@ -79,8 +69,8 @@
     // How good a key moment is, from phrase structure alone. `from`/`to` are
     // the outgoing sections either side of beat 0, `landing` the incoming
     // section starting there (null inside one long groove), `cue` the
-    // incoming section the deck starts from. Higher is better.
-    function scoreKeyMoment({ from, to, landing = null, cue = null, lead = 0, outBar = 0, bars = 0,
+    // incoming section the deck starts in, at bar `entryBar`. Higher is better.
+    function scoreKeyMoment({ from, to, landing = null, cue = null, lead = 0, entryBar = cue?.start ?? 0, bars = 0,
         target = bars, style = "" } = {}) {
         if (!from || !Number.isFinite(lead) || !Number.isFinite(bars)) return -Infinity;
         const rules = phraseRules(style);
@@ -88,7 +78,8 @@
         let score = landing ? 2 : 0;
         if (lead === rules.preferred) score += 1;
         else if (rules.leads.includes(lead)) score += 0.4;
-        if (onLine(outBar, rules.keyLine)) score += 0.5;
+        // A section of whole phrases ends where the ear expects it.
+        if (onLine(from.end - from.start, rules.keyLine)) score += 0.5;
         if (drop && ["build", "break", "peak", "drop"].includes(from.role)) score += 3;
         if (drop && to?.role === "drop") score += 1;
         if (cue?.role === "groove" && lead >= 16) score += 1;
@@ -96,19 +87,48 @@
         // hides the entry; landing a groove on a drop wastes the drop.
         if (to?.role === "outro" && lead >= 16) score += 0.5;
         if (!landing && from.role === "build") score -= 1;
-        score -= Math.abs(bars - target) / 8 + (cue?.start ?? 0) / 64;
+        score -= Math.abs(bars - target) / 8 + entryBar / 64;
         return score;
     }
 
-    // Section boundaries inside the overlap must fall on the other song's
-    // 4-bar lines. Returns {clashes, halfLines}; both songs' entry lines are
-    // already on the 8-bar grid, so the bar difference stays constant.
-    function overlapFit(a, b, { outBar, inBar, lead, tail, cueStart, originBar }) {
+    // Changes of either song inside the overlap, counted from beat 0, that miss
+    // the other song's 4-bar lines (clashes) or 8-bar lines (halfLines). They
+    // cost points: labels can be a bar off, so they never rule a pair out.
+    function overlapFit(a, b, { outBar, inBar, lead, tail, entryBar }) {
         let clashes = 0, halfLines = 0;
-        const check = bar => { if (bar % 4) clashes++; else if (bar % UNIT) halfLines++; };
-        for (const s of a) if (s.start > outBar - lead && s.start <= outBar + tail) check(s.start - originBar);
-        for (const s of b) if (s.start > cueStart && s.start <= inBar + tail) check(s.start);
+        const check = bars => { if (bars % 4) clashes++; else if (bars % UNIT) halfLines++; };
+        for (const s of a) if (s.start > outBar - lead && s.start <= outBar + tail) check(s.start - outBar);
+        for (const s of b) if (s.start > entryBar && s.start <= inBar + tail) check(s.start - inBar);
         return { clashes, halfLines };
+    }
+
+    // Where the incoming can start for one lead: on a section start, or (caps.
+    // earlyCue) a whole number of phrases before its own drop, hook or groove.
+    function cues(b, ctx, { entry, lead, loop, repeated, dropCut }) {
+        const drops = ctx.caps?.drops !== false, list = [];
+        for (const cue of b) {
+            if (entry !== undefined && entry !== cue.index) continue;
+            if (!drops && cue !== b[0]) continue;
+            if (dropCut && cue.role !== "drop") continue;
+            if (loop && (cue.end - cue.start < loop.bars || cue.role !== "groove")) continue;
+            const keyOffset = lead - repeated, inBar = cue.start + keyOffset;
+            if (loop && keyOffset < loop.bars) continue;
+            const landing = b.find(s => s.start === inBar);
+            // A phrase inside one long groove is valid. Avoid a mid-section
+            // landing after crossing an unrelated section.
+            if (!landing && !(cue.role === "groove" && inBar < cue.end && onLine(keyOffset))) continue;
+            list.push({ cue, entry: cue, entryOffset: 0, keyOffset, entryBar: cue.start, inBar, landing });
+        }
+        // djay's longest beat jump is 128 beats, and it has to be proven first.
+        if (dropCut || loop || !drops || !lead || lead > 32 || ctx.caps?.earlyCue !== true) return list;
+        for (const landing of b) {
+            const entryBar = landing.start - lead;
+            if (!["drop", "peak", "groove"].includes(landing.role) || entryBar <= 0) continue;
+            if (entry !== undefined && entry !== landing.index || b.some(s => s.start === entryBar)) continue;
+            const cue = b.find(s => entryBar >= s.start && entryBar < s.end);
+            list.push({ cue, entry: landing, entryOffset: -lead, keyOffset: 0, entryBar, inBar: landing.start, landing });
+        }
+        return list;
     }
 
     // ctx has the same shape as Planner.planHandoff. A restriction (section
@@ -125,12 +145,12 @@
         if (Number.isFinite(out.bpm) && out.bpm > 0 && Number.isFinite(inc.bpm) && inc.bpm > 0 &&
             (inc.bpm <= 0.94 * out.bpm || inc.bpm > 1.06 * out.bpm)) return [];
         const { boundary, entry, lead, tail = 0, prepBars = 3, preRollBeats = 0,
-            delaySeconds = 0, dropCut = false, loop = null, strict = true, gridErrorMs = 0 } = options;
+            delaySeconds = 0, dropCut = false, loop = null, gridErrorMs = 0 } = options;
         const { min = 0, max = 96, target = (min + max) / 2 } = window;
         if (![min, max, target, prepBars, preRollBeats, delaySeconds, tail, gridErrorMs].every(nonnegative) || min > max) return [];
         if (delaySeconds && !(Number.isFinite(out.bpm) && out.bpm > 0)) return [];
         const prep = prepBars + preRollBeats / 4 + (delaySeconds ? delaySeconds * out.bpm / 240 : 0);
-        if (typeof dropCut !== "boolean" || typeof strict !== "boolean" || !quarter(preRollBeats)) return [];
+        if (typeof dropCut !== "boolean" || !quarter(preRollBeats)) return [];
         if (dropCut && (ctx.caps?.drops === false || loop || (lead !== undefined && lead !== 0))) return [];
         if (loop && (ctx.caps?.loops === false || ![4, 8, 16].includes(loop.bars) ||
             !Number.isSafeInteger(loop.passes) || loop.passes < 2 || !onLine(loop.passes * loop.bars))) return [];
@@ -145,31 +165,25 @@
         for (let i = 0; i + 1 < a.length; i++) {
             const from = a[i], to = a[i + 1], outBar = from.end, bars = outBar - now;
             if (boundary !== undefined && boundary !== from.index) continue;
-            if (!onLine(outBar - originBar) || bars < min || bars > max || a[a.length - 1].end - outBar < tail + 1) continue;
+            if (outBar < originBar || bars < min || bars > max || a[a.length - 1].end - outBar < tail + 1) continue;
             if (dropCut && !["build", "peak", "drop"].includes(from.role)) continue;
-            for (const cue of b) {
-                if (entry !== undefined && entry !== cue.index) continue;
-                if (ctx.caps?.drops === false && cue !== b[0]) continue;
-                if (!onLine(cue.start) || (dropCut && cue.role !== "drop")) continue;
-                if (loop && (cue.end - cue.start < loop.bars || cue.role !== "groove")) continue;
-                for (const n of choices) {
-                    const keyOffset = n - repeated, inBar = cue.start + keyOffset;
-                    if (bars < prep + n || (loop && keyOffset < loop.bars) || !onLine(inBar)) continue;
-                    if (b[b.length - 1].end - inBar < tail + 4) continue;
-                    const landing = b.find(s => s.start === inBar);
-                    // A phrase inside one long groove is valid. Avoid a
-                    // mid-section landing after crossing an unrelated section.
-                    if (!landing && !(cue.role === "groove" && inBar < cue.end)) continue;
-                    const fit = overlapFit(a, b, { outBar, inBar, lead: n, tail, cueStart: cue.start, originBar });
-                    if (strict && fit.clashes) continue;
-                    let score = scoreKeyMoment({ from, to, landing, cue, lead: n, outBar: outBar - originBar, bars, target, style: ctx.style });
-                    score -= 2 * fit.clashes + 0.25 * fit.halfLines;
+            for (const n of choices) {
+                if (bars < prep + n) continue;
+                for (const c of cues(b, ctx, { entry, lead: n, loop, repeated, dropCut })) {
+                    const { cue, landing, entryBar, inBar } = c;
+                    // Parking before a section takes a few more seconds.
+                    if (b[b.length - 1].end - inBar < tail + 4 || c.entryOffset && bars < prep + n + 4) continue;
+                    const fit = overlapFit(a, b, { outBar, inBar, lead: n, tail, entryBar });
+                    let score = scoreKeyMoment({ from, to, landing, cue, lead: n, entryBar, bars, target, style: ctx.style });
+                    score -= 0.75 * fit.clashes + 0.25 * fit.halfLines + (c.entryOffset ? 0.3 : 0);
+                    // A song joined at its drop still needs a few phrases to play.
+                    if (c.entryOffset && b[b.length - 1].end - inBar < 40) score -= 3;
                     let confidence = (landing ? 1 : 0.85) * (loop ? 0.9 : 1) * Math.pow(0.95, fit.halfLines) *
-                        Math.pow(0.5, fit.clashes) * (from.role === "unknown" ? 0.9 : 1) *
+                        Math.pow(0.8, fit.clashes) * (from.role === "unknown" ? 0.9 : 1) *
                         (out.partial ? 0.8 : 1) * (inc.partial ? 0.8 : 1) * gridTrust;
                     confidence = Math.round(confidence * 1000) / 1000;
-                    plans.push({ boundary: from.index, bars, entry: cue.index, entryName: cue.name,
-                        lead: n, keyOffset, outBar, originBar, inBar, entryBar: cue.start, exitFrom: from.name, exitTo: to.name,
+                    plans.push({ boundary: from.index, bars, entry: c.entry.index, entryName: c.entry.name, entryOffset: c.entryOffset,
+                        lead: n, keyOffset: c.keyOffset, outBar, originBar, inBar, entryBar, exitFrom: from.name, exitTo: to.name,
                         landing: landing?.index ?? null, designedDrop: dropCut, score,
                         // incoming bar = outgoing bar + offsetBars across the
                         // whole overlap after any loop release.
@@ -232,14 +246,15 @@
             outBar = end;
         }
         if (ctx.entry !== undefined && ctx.in?.map !== undefined) {
-            const start = b.find(s => s.index === ctx.entry)?.start;
-            if (start === undefined || (entryBar !== undefined && start !== entryBar)) invalid = true;
+            const back = ctx.entryOffset ?? 0, section = b.find(s => s.index === ctx.entry)?.start;
+            const start = section === undefined ? undefined : section + back;
+            if (start === undefined || !Number.isSafeInteger(back) || back > 0 || (entryBar !== undefined && start !== entryBar)) invalid = true;
             entryBar = start;
         }
         if (ctx.keyOffset !== undefined) {
             if (!nonnegative(ctx.keyOffset) || !Number.isSafeInteger(ctx.keyOffset)) invalid = true;
             else if (entryBar !== undefined) {
-                const end = entryBar + ctx.keyOffset;
+                const end = entryBar - (ctx.entryOffset ?? 0) + ctx.keyOffset;
                 if (inBar !== undefined && inBar !== end) invalid = true;
                 inBar = end;
             }
@@ -249,7 +264,13 @@
             if (ctx.out?.map !== undefined && !["build", "peak", "drop"].includes(a.find(s => s.end === outBar)?.role)) invalid = true;
             if (ctx.in?.map !== undefined && b.find(s => s.start === entryBar)?.role !== "drop") invalid = true;
         }
-        return { outBar, inBar, entryBar, origin, invalid };
+        // Without a map, bars count from the song's first phrase.
+        const line = (list, bar, unit) => list.length ? isLine(list, bar, unit) : onLine(bar - origin, unit);
+        const offPhrase = (list, bar, unit) => bar !== undefined && (!nonnegative(bar) || !line(list, bar, unit));
+        return { outBar, inBar, entryBar, invalid,
+            // A cue a few phrases before a section lies on that section's grid.
+            off: unit => [offPhrase(a, outBar, unit), offPhrase(b, inBar, unit),
+                offPhrase(b, entryBar, unit) && !(ctx.entryOffset < 0 && onLine(ctx.entryOffset, unit) && entryBar >= 0)] };
     }
 
     // Phrase rules every move must keep. Returns [] when clean, otherwise
@@ -257,7 +278,8 @@
     //  grid      - every step on the quarter-beat grid
     //  bar       - every layer start (incoming play, cutTo, step.layer) on a bar line
     //  keyMoment - slams, cuts, bass swaps (and step.key) on a phrase line
-    //  phrase    - beat 0 on both songs' phrase lines; the incoming cue on its own
+    //  phrase    - beat 0 on both songs' phrase lines; the incoming cue on its own,
+    //              or whole phrases before the section it leads into
     //  overlap   - the overlap opens on an outgoing phrase line and the
     //              outgoing exits on an incoming phrase line (never mid-phrase)
     // ctx = {phraseBars = 8, outBar, inBar, entryBar} or the maps with
@@ -275,11 +297,12 @@
             if (isKeyMoment(s) && s.beat % line) add("keyMoment", s, `Key moment off a ${unit}-bar phrase line at beat ${s.beat}`);
         }
         const valid = steps.filter(s => quarter(s?.beat));
-        const { outBar, inBar, entryBar, origin, invalid } = positions(ctx);
+        const { outBar, inBar, entryBar, invalid, off } = positions(ctx);
+        const [outOff, inOff, entryOff] = off(unit);
         if (invalid) add("phrase", null, "Plan positions disagree with measured sections");
-        if (outBar !== undefined && (!nonnegative(outBar) || !onLine(outBar - origin, unit))) add("phrase", null, `Beat 0 is bar ${outBar} of the outgoing song, off its phrase grid`);
-        if (inBar !== undefined && (!nonnegative(inBar) || !onLine(inBar, unit))) add("phrase", null, `Beat 0 is bar ${inBar} of the incoming song, off its phrase grid`);
-        if (entryBar !== undefined && (!nonnegative(entryBar) || !onLine(entryBar, unit))) add("phrase", null, `The incoming cue at bar ${entryBar} is off its phrase grid`);
+        if (outOff) add("phrase", null, `Beat 0 is bar ${outBar} of the outgoing song, off its phrase grid`);
+        if (inOff) add("phrase", null, `Beat 0 is bar ${inBar} of the incoming song, off its phrase grid`);
+        if (entryOff) add("phrase", null, `The incoming cue at bar ${entryBar} is off its phrase grid`);
         const starts = valid.filter(isLayerStart).sort((x, y) => x.beat - y.beat);
         for (const s of starts) {
             if (s.beat % line) add("overlap", s, "Incoming layer starts mid-phrase");
@@ -305,7 +328,7 @@
         return v;
     }
 
-    const api = { role, sections, phraseLines, phraseRules, scoreKeyMoment, alignEntry, candidates, phaseOffset, quantizePolicy, layer, check, phraseViolations };
+    const api = { role, sections, isLine, phraseRules, scoreKeyMoment, alignEntry, candidates, phaseOffset, quantizePolicy, layer, check, phraseViolations };
     T.phrase = api;
     if (typeof module !== "undefined") module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

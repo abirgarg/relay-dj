@@ -146,28 +146,16 @@
             (r.kind !== "set" || t.p99 < 15);
     }
     function effects(r) {
-        // Swift reports unavailable assignments directly in features, outside
-        // the list of attempted checks. Discovery alone cannot verify a ride.
-        if (!pair(r.songFXCapabilities)) return false;
-        return [1, 2].every(d => {
-            const caps = r.songFXCapabilities[d - 1];
-            function observed(steps) {
-                let index = 0;
-                return r.features.some(f => {
-                    const [control, outcome] = steps[index];
-                    if (f.deck === d && f.control === control && f.outcome === outcome) index++;
-                    return index === steps.length;
-                });
-            }
-            return caps && ["echo", "flanger", "gate"].every(name => observed([[name, "on"], [name, "restored"]])) &&
-                ["Gate", "Echo", "Reverb"].every(name => {
-                    const key = "fxtab." + name.toLowerCase();
-                    return caps["songFX" + name] === true && observed([
-                        [key, "on"], [key + ".wetDry", "two steps confirmed"], [key + ".parameter", "two steps confirmed"],
-                        [key, "off"], [key, "assignment, switch, beat and levels restored"]
-                    ]);
-                });
-        });
+        // Finding an effect proves nothing. Each one has to be switched on, off
+        // and put back, in that order, on both decks.
+        const cycle = ["ready", "on", "off", "restored"];
+        return [1, 2].every(d => ["fx.echo", "fx.flanger", "fx.gate"].every(name => {
+            let index = 0;
+            return r.features.some(f => {
+                if (f.deck === d && f.control === name && f.outcome === cycle[index]) index++;
+                return index === cycle.length;
+            });
+        }));
     }
     function proof(r) {
         const first = r.clocks[0], last = r.clocks[r.clocks.length - 1];

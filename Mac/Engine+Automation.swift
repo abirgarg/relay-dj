@@ -102,6 +102,13 @@ extension Engine {
             } catch {
                 if error is CrossfaderTakeover { flowState.hasControl = false }
                 automation.ramps[lane] = nil
+                // An effect is decoration: drop its sweep and play on. The next
+                // wait still stops everything if djay itself is out of reach.
+                if case let .songFX(deck, slot, _) = lane, flowState.hasControl, link?.cancelled == false,
+                   !(error is CancellationError) {
+                    songFXLaneLost(deck, slot: slot, error)
+                    continue
+                }
                 automation.failed += 1
                 evidence?.feature("lane.\(lane.kind)", lane.deck ?? 0, "failed")
                 throw error
@@ -156,7 +163,7 @@ extension Engine {
         // Direct lanes share the same readback, safety and restoration
         // rules as the corresponding technique. Never bypass ownership.
         switch lane {
-        case .songFX: throw BridgeIssue("Use the verified Song FX tab controls.")
+        case .songFX: throw BridgeIssue("Effects have their own steps.")
         case .tempo:
             try await performTempo(step, ctx)
         case .eq(let d, let band):

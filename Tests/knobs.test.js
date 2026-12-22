@@ -42,63 +42,50 @@ test("HPF climbs into the swap and LPF opens under it with separate readbacks", 
     }
 });
 
-test("FX builds clear the final beat, echo catches it, brake follows the handoff", () => {
-    for (const at of [0, 4, 12]) {
-        for (const effect of ["flanger", "gate", "echo"]) {
-            const pair = effect === "echo" ? knobs.echoThrow({ at }) : knobs.build({ at, effect, beats: 16 });
-            assert.deepEqual(pair.map(s => s.beat), effect === "echo" ? [at - 1, at + 1] : [at - 16, at - 1]);
-            assert.deepEqual(pair.map(s => s.do), ["fx.on", "fx.off"]);
-            assert.ok(pair.every(s => s.arg === effect && s.deck === "out" && s.label));
-        }
+test("under fast loops the bass thins out and the full sound lands exactly on the drop", () => {
+    for (const at of [0, 32]) for (const beats of [4, 8, 16]) {
+        const steps = knobs.liftIntoDrop({ at, beats, to: 0.6 });
+        assert.deepEqual(steps.map(s => [s.beat - at, s.do, s.deck, s.arg.to]),
+            [[-beats, "knob.filter", "out", 0.6], [-0.25, "knob.filter", "out", 0.5], [1, "knob.confirm", "out", 0.5]]);
+        assert.ok(steps[0].beat + steps[0].arg.beats < steps[1].beat);
+        assert.equal(steps[1].beat + steps[1].arg.beats, at);
+        assert.deepEqual(knobViolations(steps, { outgoingEnds: false, dropAt: at }), []);
+        // The same quick return anywhere else is a jump.
+        assert.ok(knobViolations(knobs.liftIntoDrop({ at, beats }), { outgoingEnds: false }).some(v => v.rule === "filter-jump"));
+        assert.ok(knobViolations(knobs.liftIntoDrop({ at, beats }), { dropAt: at + 4 }).some(v => v.rule === "filter-jump"));
     }
     assert.deepEqual(knobs.brake().map(s => [s.beat, s.do, s.deck]), [[1, "fx.brake", "out"]]);
 });
 
-test("reject unreachable targets, wrong FX names, early brakes and off-grid cues", () => {
+test("reject unreachable targets, early brakes and off-grid cues", () => {
     for (const at of [-0.2, NaN, Infinity, null, "2"]) {
         for (const build of Object.values(builders)) assert.throws(() => build({ at }), RangeError);
     }
     for (const beats of [0, 1, 2.2, -8, NaN]) {
-        for (const build of [knobs.hpfOut, knobs.lpfIn, knobs.build]) assert.throws(() => build({ beats }), RangeError);
+        for (const build of [knobs.hpfOut, knobs.lpfIn, knobs.filterRise, knobs.liftIntoDrop]) assert.throws(() => build({ beats }), RangeError);
     }
     for (const to of [0, 0.45, 0.5, 0.62, 1]) assert.throws(() => knobs.hpfOut({ to }), RangeError);
     for (const from of [0, 0.23, 0.5, 0.65, 1]) assert.throws(() => knobs.lpfIn({ from }), RangeError);
-    for (const effect of ["echo", "Gate Pro", 3, ""]) assert.throws(() => knobs.build({ effect }), RangeError);
+    for (const to of [0.5, 0.8]) assert.throws(() => knobs.liftIntoDrop({ to }), RangeError);
     for (const at of [0, -1, -2]) assert.throws(() => knobs.brake({ at }), RangeError);
 });
 
 test("no knob builder changes transport, tempo, loops, EQ or crossfader position", () => {
-    const allowed = new Set(["knob.filter", "knob.confirm", "fx.on", "fx.off", "fx.brake", "knob.breathe", "fx.echoThrow"]);
+    const allowed = new Set(["knob.filter", "knob.confirm", "fx.brake", "knob.breathe"]);
     for (const s of Object.values(builders).flatMap(build => build())) {
         assert.ok(allowed.has(s.do) && Number.isInteger(4 * s.beat) && s.label);
     }
 });
 
-test("FX require checked assignments and guarded menu access, with no assignment changes", () => {
+test("the brake waits until the new song is alone, and no control is written directly", () => {
     const source = fs.readFileSync(path.join(__dirname, "../Mac/Aspects/Knobs.swift"), "utf8");
-    assert.match(source, /menuChecked\(assignment\) == true/);
-    assert.match(source, /menuAvailable\(assignment\)/);
-    assert.match(source, /menuAvailable\(path\)/);
-    assert.doesNotMatch(source, /\.press\(\.fx|\.menu\(assignment\)|AXUIElementPerformAction|AXUIElementSetAttributeValue/);
-    assert.match(source, /incomingAudible\(1 - deck, fullyAcross: true\)[\s\S]+link\.press\(\.brake\(deck\)\)/);
+    assert.doesNotMatch(source, /AXUIElementPerformAction|AXUIElementSetAttributeValue|menuChecked|Assignment/);
+    assert.match(source, /playsAlone\(1 - deck\)[\s\S]+link\.press\(\.brake\(deck\)\)/);
 });
 
-test("unknown and disabled FX are silent, positive slot evidence enables timed accents", () => {
-    for (const caps of [{}, { echo: false }, { fx1: 1, gate: "true" }]) {
-        for (const build of [knobs.echoThrow, knobs.gateBuild, knobs.flangerSweep]) assert.deepEqual(build({ caps }), []);
-    }
-    const caps = { fx1: true, gate: true, fx2: true };
-    assert.equal(knobs.echoThrow({ beats: 2, caps })[0].do, "fx.echoThrow");
-    assert.deepEqual(knobs.gateBuild({ caps }).map(s => s.arg.slot), [3, 3]);
-    assert.deepEqual(knobs.flangerSweep({ caps }).map(s => s.arg.slot), [2, 2]);
-    assert.deepEqual(knobViolations(knobs.tensionBuild({ caps })), []);
-});
-
-test("knob validator catches missing releases, filter jumps, lane overlaps and overlapping effects", () => {
-    const [first] = knobs.echoThrow();
-    const issues = knobViolations([first, ...knobs.gateBuild({ at: 4 }),
-        ...knobs.breathe({ at: 4 }), { do: "knob.filter", beat: 6, deck: "in", arg: { beats: 0.5, to: 0.7 } }]);
-    for (const rule of ["echo-without-off", "fx-overlap", "filter-off-neutral", "filter-jump", "filter-overlap"])
+test("knob validator catches filter jumps, interrupted breathing and a filter left open", () => {
+    const issues = knobViolations([...knobs.breathe({ at: 4 }), { do: "knob.filter", beat: 6, deck: "in", arg: { beats: 0.5, to: 0.7 } }]);
+    for (const rule of ["filter-off-neutral", "filter-jump", "filter-overlap"])
         assert.ok(issues.some(s => s.rule === rule), rule);
     assert.deepEqual(knobViolations(knobs.lowpassIntro()), []);
     for (const depth of [0, 0.12, 0.25]) assert.throws(() => knobs.breathe({ depth }), RangeError);

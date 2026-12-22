@@ -20,6 +20,8 @@ struct Flow {
     var hasControl = true
     var live: Int? = 0
     var loadedTitles: [String?] = ["a", "b"]
+    var jumpSteps: [[(from: String, to: String, up: Bool)]] = [[], []]
+    var jumpChanged = Set<Int>()
 }
 final class Deck {
     var labels = ["Trim", "Intro", "Drop", "Groove", "Drop"]
@@ -35,13 +37,23 @@ final class Deck {
     /// showing the section it came from, for a while or for good, and the
     /// name follows within 165 ms.
     var staleCount = false, lateNames = 0
+    /// djay's jump lengths. A jump back lands `into` seconds into a section.
+    static let ladder = ["8 Beats", "16 Beats", "32 Beats", "64 Beats", "128 Beats", "Loop Size", "Phrase"]
+    var into = 0.0, menus = 0, backs = 0, overshoot = 0.0
+    var beforeMenu: (() throws -> Void)?, hiddenMenus = 0
+    var place: Double { at < bars.count ? start(at) + into : duration }
+    func recoveringWindow(_ body: () throws -> Void) async throws { try body() }
+    func menuAvailable(_ path: [String]) -> Bool {
+        hiddenMenus = max(0, hiddenMenus - 1)
+        return hiddenMenus == 0
+    }
     private var shown: Int?, oldName: String?, nameLeft = 0
     var afterPress: (() -> Void)?
     var beforeRewind: (() throws -> Void)?
     func start(_ i: Int) -> Double { (i == 0 ? 0 : offset) + Double(bars[0..<i].reduce(0, +)) * 240 / bpm }
     var duration: Double { start(bars.count) + tail }
     func read(_ d: Int) -> DeckReading {
-        let elapsed = at < bars.count ? start(at) : duration
+        let elapsed = place
         let name = nameLeft > 0 ? oldName! : at < labels.count ? labels[at] : ""
         nameLeft = max(0, nameLeft - 1)
         let known = unanalysed == 0
@@ -61,13 +73,27 @@ final class Deck {
         shown = staleCount ? shown ?? bars[at] : nil
     }
     func press(_ key: Key) throws {
-        guard case .beatJump(1, forward: true) = key else { fatalError("unsafe seek") }
+        guard case .beatJump(1, let forward) = key else { fatalError("unsafe seek") }
+        guard forward else {
+            // Back by a number of beats, wherever that lands.
+            backs += 1
+            if !frozen {
+                let target = max(0, place - (Double(jump.split(separator: " ")[0])! + overshoot) * 60 / bpm)
+                leave()
+                at = bars.indices.last { start($0) <= target + 0.001 }!
+                into = target - start(at)
+            }
+            afterPress?()
+            return
+        }
+        precondition(jump == "Phrase", "a phrase jump at \(jump)")
         jumps += 1
         if !frozen, at + 1 < labels.count {
             let from = bars[at]
             leave()
             if staleCount { shown = from }
             at += 1
+            into = 0
         }
         afterPress?()
     }
@@ -76,11 +102,20 @@ final class Deck {
         ContinuousClock.Instant.now = .now.advanced(by: .seconds(seconds))
     }
     func menu(_ path: [String]) throws {
+        if path.count == 3 {
+            precondition(path[0] == "Deck 2" && path[1] == "Beat Jump")
+            try beforeMenu?()
+            menus += 1
+            let i = Self.ladder.firstIndex(of: jump)! + (path[2] == "Increase Length" ? 1 : -1)
+            jump = Self.ladder[min(Self.ladder.count - 1, max(0, i))]
+            return
+        }
         precondition(path == ["Deck 2", "Go to Beginning"])
         try beforeRewind?()
         rewinds += 1
         leave()
         at = 0
+        into = 0
     }
 }
 final class Engine {
@@ -90,6 +125,7 @@ final class Engine {
     var structureState = StructureState()
     var flowState = Flow()
     var flowPreparationExpired = false
+    var caps = [String: Bool]()
     var decks = [DeckReading(), DeckReading()]
     var maps: [[SongSection]] = [[], []]
     var evidence: Evidence? = Evidence()
@@ -259,6 +295,69 @@ do {
     let fresh = try await other.scanStructure(1)
     precondition(fresh.first?.name == "Intro" && other.deck.jumps == 5)
     _ = deck
+}
+// A run-up: parked whole bars before a section, proven by clock and name,
+// with djay's jump length back at Phrase. In real songs, whatever the count
+// and the name show for a moment.
+var parked = 0
+for song in songs {
+    for stale in [false, true] {
+        let s = Engine(), deck = s.deck
+        deck.bpm = song.bpm; deck.labels = song.names; deck.bars = song.bars
+        deck.offset = song.offset; deck.tail = song.tail
+        deck.staleCount = stale; deck.lateNames = stale ? 2 : 0
+        let map = try await s.scanStructure(1)
+        for i in map.indices where map[i].name != "Trim" {
+            for bars in [8, 16, 32] where s.startBar(1, i)! >= Double(bars) {
+                try await s.cueSection(1, i, back: bars)
+                precondition(abs(deck.place - (deck.start(i) - Double(bars) * 240 / song.bpm)) < 0.001, "\(i) \(bars)")
+                precondition(deck.jump == "Phrase" && s.flowState.jumpSteps[1].isEmpty && s.flowState.jumpChanged == [1])
+                parked += 1
+            }
+        }
+        // The next plain cue starts from the beginning again.
+        try await s.cueSection(1, 2)
+        precondition(deck.at == 2 && deck.into == 0)
+    }
+}
+precondition(parked > 60, "\(parked)")
+// djay doesn't move, moves too far, or hides its menu: the set carries on
+// without run-ups, from the same map, with the jump length at Phrase.
+for spoil in 0..<3 {
+    let s = Engine(), deck = s.deck
+    let map = try await s.scanStructure(1)
+    deck.beforeMenu = {
+        if spoil == 0, deck.jump == "64 Beats" { deck.frozen = true }
+        if spoil == 1 { deck.overshoot = 4 }
+        if spoil == 2, deck.menus == 2 { deck.hiddenMenus = 8 }
+    }
+    do {
+        try await s.cueSection(1, 4, back: 8)
+        fatalError("accepted run-up \(spoil)")
+    } catch let problem as CueMismatch {
+        precondition(problem.detail.contains("run-up"), problem.detail)
+        precondition(s.flowState.hasControl && deck.at == 0 && deck.jump == "Phrase", "\(spoil) \(deck.jump)")
+        precondition(s.caps["earlyCue"] == false && s.structureState.cache.count == 1)
+    }
+    deck.frozen = false
+    let again = try await s.scanStructure(1)
+    precondition(again == map)
+    try await s.cueSection(1, 4)
+    precondition(deck.at == 4)
+}
+// Someone else changes the jump length, the song or the deck meanwhile.
+for scenario in 0..<4 {
+    let s = Engine(), deck = s.deck
+    _ = try await s.scanStructure(1)
+    deck.beforeMenu = {
+        guard deck.menus == 2 else { return }
+        if scenario == 0 { deck.playing = true }
+        if scenario == 1 { deck.title = "replacement" }
+        if scenario == 2 { s.flowState.hasControl = false }
+        if scenario == 3 { deck.live = false }
+    }
+    do { try await s.cueSection(1, 4, back: 16); fatalError("run-up continued after takeover \(scenario)") }
+    catch { precondition(!(error is CueMismatch) && deck.backs == 0, "\(scenario) \(error)") }
 }
 for scenario in 0...6 {
     let s = Engine()

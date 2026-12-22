@@ -448,8 +448,9 @@ extension Engine {
     }
 
     /// Verify every landing along the path by its name and djay's clock. Two
-    /// sections named Drop differ by when they start.
-    func cueSection(_ deck: Int, _ index: Int) async throws {
+    /// sections named Drop differ by when they start. `back`: park that many
+    /// whole bars before the section, so that the song runs up into it.
+    func cueSection(_ deck: Int, _ index: Int, back: Int = 0) async throws {
         let before = try pausedReading(deck)
         // The same song (pausedReading checked). Only djay's analysis can differ.
         guard let track = StructureState.Track(before), track == structureState.loaded[deck] else {
@@ -464,7 +465,7 @@ extension Engine {
             flowState.hasControl = false
             throw BridgeIssue("Deck \(deck + 1)'s Beat Jump length changed. Control released.")
         }
-        let limit = min(14, 2.1 + 1.8 * Double(index), max(0, preparationTimeAvailable()))
+        let limit = min(back > 0 ? 18 : 14, 2.1 + 1.8 * Double(index) + (back > 0 ? 4 : 0), max(0, preparationTimeAvailable()))
         structureState.deadline = .now.advanced(by: .seconds(limit))
         defer { structureState.deadline = nil }
         if !CueProof.atStart(before) || !CueProof.same(before.sectionName, map[0].name) {
@@ -482,8 +483,51 @@ extension Engine {
             }
             current = hop.landed
         }
-        evidence?.feature("sectionCue", deck, "verified \(index) · \(CueProof.describe(map[index].name, map[index].bars))")
+        if back > 0 {
+            guard try await runUp(deck, bars: back, into: index, from: current, track: track) else {
+                // Not again in this set. The map itself is still good.
+                caps["earlyCue"] = false
+                try await rejectCue(deck, track: nil, reason: "No proven run-up of \(back) bars")
+            }
+        }
+        evidence?.feature("sectionCue", deck, "verified \(index) · \(CueProof.describe(map[index].name, map[index].bars))" + (back > 0 ? " · \(back) bars before it" : ""))
         refresh()
+    }
+
+    /// One beat jump back from the start of section `index`. djay's jump size
+    /// goes to that length and back to Phrase, and the clock and the name of
+    /// the section prove the landing.
+    private func runUp(_ deck: Int, bars: Int, into index: Int, from here: DeckReading,
+                       track: StructureState.Track) async throws -> Bool {
+        guard let link, [8, 16, 32].contains(bars), let start = sectionStart(deck, index),
+              let line = startBar(deck, index), line >= Double(bars),
+              let landing = maps[deck].indices.last(where: { (startBar(deck, $0) ?? .infinity) <= line - Double(bars) }) else { return false }
+        let name = maps[deck][landing].name, aim = start + Double(bars) * 240 / track.bpm
+        var landed = false
+        if canPrepareSection, try await setJumpSize(deck, beats: 4 * bars), canPrepareSection,
+           try pausedReading(deck, track: track)?.remaining == here.remaining {
+            try link.press(.beatJump(deck, forward: false))
+            let began = ContinuousClock.now
+            var previous: DeckReading?
+            while !landed, canPrepareSection, seconds(since: began) < 1.65 {
+                try await link.wait(0.055)
+                try await checkSourceDuringSeek()
+                let r = try pausedReading(deck)
+                guard StructureState.Track(r) == track, let now = r.remaining, abs(now - aim) <= 1, CueProof.same(r.sectionName, name) else {
+                    previous = nil
+                    continue
+                }
+                landed = previous?.remaining == now && previous?.sectionName == r.sectionName
+                previous = r
+            }
+        }
+        // Mapping and cueing need Phrase again, whatever happened here.
+        var phrase = try await setJumpSize(deck, beats: nil)
+        if !phrase {
+            try await link.wait(0.3)
+            phrase = try await setJumpSize(deck, beats: nil)
+        }
+        return phrase && landed
     }
 
     /// For an opening track, djay may still be analysing. The parked start
@@ -625,8 +669,9 @@ extension Engine {
         } else {
             keyOut = plan.gridTarget ?? (plan.target ?? position(out)?.index).flatMap { startBar(out, $0 + 1) }
         }
-        let entry = (plan.entry ?? firstIn).flatMap { startBar(incoming, $0) }
-        let keyIn = entry.map { $0 + Double(plan.keyOffset) }
+        let section = (plan.entry ?? firstIn).flatMap { startBar(incoming, $0) }
+        let entry = section.map { $0 + Double(plan.entryOffset) }
+        let keyIn = section.map { $0 + Double(plan.keyOffset) }
         mix.decks[out].moveBar = keyOut
         mix.decks[out].entryBar = nil
         mix.decks[incoming].moveBar = keyIn

@@ -20,7 +20,6 @@ protocol DeckOps: AnyObject {
     func loopOff(_ deck: Int) async throws
     func roll(_ deck: Int, size: Int, seconds: Double) async throws
     func brake(_ deck: Int) async throws
-    func fx(_ deck: Int, _ on: Bool) async throws
     func stepStarted(_ index: Int, _ label: String)
     /// Namespaced steps ("xf.ramp", "pad.set", …), routed to their aspect.
     func performExtended(_ step: MoveStep, from: Int, beat: Double, holdLimit: Double?) async throws
@@ -115,8 +114,6 @@ struct MoveStep {
         case "cutTo": return "Drop"
         case "roll": return "Roll 1/" + ["16", "8", "4", "2", "1"][max(0, min(4, Int(options["size"] ?? 3) - 1))]
         case "brake": return "Brake"
-        case "fxOn": return "Echo on"
-        case "fxOff": return "Echo off"
         default:
             // Builders label their steps; a few helper steps come unlabelled.
             let names = ["jog.check": "Check phase", "jog.align": "Nudge into phase", "jog.watch": "Ride the jog",
@@ -162,8 +159,6 @@ struct MoveRunner {
             if let holdLimit { seconds = min(seconds, holdLimit) }
             if seconds > 0.08 { try await ops.roll(deck, size: Int(step.options["size"] ?? 3), seconds: seconds) }
         case "brake": try await ops.brake(deck)
-        case "fxOn": try await ops.fx(deck, true)
-        case "fxOff": try await ops.fx(deck, false)
         default:
             guard !step.namespace.isEmpty else { throw BridgeIssue("Unknown transition step \(step.action).") }
             try await ops.performExtended(step, from: from, beat: beat, holdLimit: holdLimit)

@@ -83,8 +83,8 @@ private struct StyleChoice: Identifiable {
 }
 private let styles = [
     StyleChoice(id: "mainstage", name: "Mainstage techno", detail: "Drops, layered grooves and hypnotic weaves, chosen for each pair of sections."),
-    StyleChoice(id: "techno", name: "Hard techno", detail: "16–32-bar layers, bass swap on the one, high-pass sweeps and echo throws. A new song every one to two minutes.", inspiration: "Charlotte de Witte"),
-    StyleChoice(id: "hypnotic", name: "Hypnotic", detail: "32–64-bar weaves with channel-fader blends, filter breathing and a reverb wash.", inspiration: "Boris Brejcha"),
+    StyleChoice(id: "techno", name: "Hard techno", detail: "16–32-bar layers, bass swap on the one, fast loops into drops, gate chops and echo exits. A new song every one to two minutes.", inspiration: "Charlotte de Witte"),
+    StyleChoice(id: "hypnotic", name: "Hypnotic", detail: "32–64-bar weaves with channel-fader blends, filter breathing and a slow flanger.", inspiration: "Boris Brejcha"),
     StyleChoice(id: "festival", name: "Festival", detail: "Drop swaps, double drops, cue drops and short tension builds.", inspiration: "Martin Garrix"),
     StyleChoice(id: "auto", name: "Auto", detail: "Any move from the library, chosen for each pair of songs."),
     StyleChoice(id: "edit", name: "Live edits", detail: "Short cuts and cue drops.", inspiration: "Fred again.."),
@@ -221,7 +221,7 @@ struct Home: View {
                 Text("Tools").font(.headline)
                 toolRow("EQ and bass swaps", $eq)
                 toolRow("Loops and rolls", $loops)
-                toolRow("Echo and brake", $fx)
+                toolRow("Echo, flanger, gate and brake", $fx)
                 toolRow("Beatmatch with Sync", $sync)
                 toolRow("Find drops for build-ups", $drops)
                 toolRow("Taste from Favourite Songs", $favorites)

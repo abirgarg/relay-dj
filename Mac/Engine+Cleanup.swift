@@ -104,6 +104,7 @@ extension Engine {
     }
 
     func cleanUp(after failure: Bool) async {
+        for deck in 0...1 { rollOff(deck) }     // first: this one needs no control
         cancelRamps(on: nil)
         crossfaderState.pending = nil
         guard flowState.hasControl, !Task.isCancelled, let link, !link.cancelled, (try? link.ensureControl()) != nil else { return }
@@ -122,5 +123,6 @@ extension Engine {
         await cleanUpJog()
         await cleanUpTempo()
         await cleanUpPhrase()
+        await closeEffectsBar()
     }
 }

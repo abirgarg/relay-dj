@@ -113,14 +113,16 @@ test("banned 6: any silence gap", () => {
 });
 
 test("capabilities gate every step", () => {
-    const echo = base().concat(T.knobs.echoThrow({ at: 16, caps: { echo: true } }));
-    a.ok(P.validateMove({ steps: echo, lead: 8 }, { caps: { eq: true, step: true } }).some(v => v.rule === "caps"));
-    const tab = base().concat(T.songfx.echoTail({ at: 16, caps: { songFXEcho: true } }));
-    a.ok(P.validateMove({ steps: tab, lead: 8 }, { caps: { eq: true, step: true } }).some(v => v.rule === "caps"));
-    a.deepEqual(P.validateMove({ steps: tab, lead: 8 }, { caps: { eq: true, step: true, songFXEcho: true } }), []);
-    const both = tab.concat(T.knobs.echoThrow({ at: 8, caps: { echo: true } }));
-    a.ok(P.validateMove({ steps: both, lead: 8 }, { caps: { eq: true, step: true, songFXEcho: true, echo: true } }).some(v => v.rule === "songfx"),
-        "deck FX and Song FX never share a move");
+    const caps = { eq: true, step: true }, check = (steps, more) => P.validateMove({ steps, lead: 8 }, { caps: { ...caps, ...more } });
+    const echo = base().concat(T.songfx.echoOut({ at: 16, caps: { echo: true } }));
+    a.ok(check(echo).some(v => v.rule === "caps"));
+    a.ok(check(echo, { fx: true }).some(v => v.rule === "caps"), "the switch alone proves no effect");
+    a.deepEqual(check(echo, { fx: true, echo: true }), []);
+    a.ok(check(echo, { fx: false, echo: true }).length, "effects switched off");
+    const loops = base().concat(T.loops.rollBuild({ intoDrop: true, outEndBeat: 200 })), into = { intoDrop: true, outEndBeat: 200 };
+    const rolled = more => P.validateMove({ steps: loops, lead: 8 }, { caps: { ...caps, ...more }, ...into });
+    a.ok(rolled({ quantize: true }).some(v => v.rule === "caps"), "fast loops need the roll keys");
+    a.deepEqual(rolled({ rolls: true, quantize: true }), []);
 });
 
 // ---- property test
@@ -136,8 +138,8 @@ function randomMap() {
     return out;
 }
 const CAPS = ["eq", "filter", "loops", "rolls", "sync", "step", "native", "quantize", "volume", "gain", "xfCurve", "echo", "flanger", "gate",
-    "drops", "brake", "fx", "songFXEcho", "songFXGate", "songFXReverb", "keyShift", "keyRestoreSafe", "keyMatch"];
-const VERBS = /^(play|pause|sync|transition|xf\.(ramp|cut|slam|stab|curve)|eq\.(ramp|restore|swap|trade|check|carve|stab|release)|knob\.(filter|confirm|breathe)|fx\.(on|off|echoThrow)|fxtab\.(prepare|on|ramp|off|restore)|loop\.(prep|extend|hold|build|halve|release|fill)|tempo\.(prepare|sync|match|check|glide)|pad\.(prepare|stab|juggle)|jog\.(align|watch|check|bend)|fader\.(ramp|restore|check|matchGain)|key\.(shift|match)|phrase\.check)$/;
+    "drops", "brake", "fx", "earlyCue", "keyShift", "keyRestoreSafe", "keyMatch"];
+const VERBS = /^(play|pause|sync|transition|xf\.(ramp|cut|slam|stab|curve)|eq\.(ramp|restore|swap|trade|check|carve|stab|release)|knob\.(filter|confirm|breathe)|fx\.(set|on|ramp|rate|off)|loop\.(prep|extend|hold|release|fill|rollTo|rollOff)|tempo\.(prepare|sync|match|check|glide)|pad\.(prepare|stab|juggle)|jog\.(align|watch|check|bend)|fader\.(ramp|restore|check|matchGain)|key\.(shift|match)|phrase\.check)$/;
 const STYLES = ["mainstage", "techno", "hypnotic", "festival", "auto", "edit", "latin", "cut", "native"];
 
 test("property: every planned move in every style passes every rule and validator", () => {
@@ -208,11 +210,8 @@ test("historical fader curves and isolation strokes govern gate coverage", () =>
     a.equal(sim.positionAt(-24), 0.5);
     a.equal(sim.positionAt(24), 0.75);
     a.equal(sim.positionAt(32), 1);
-    const caps = { eq: true, step: true, gate: true, songFXGate: true };
-    for (const [rule, gate] of [
-        ["fx", T.knobs.gateBuild({ at: 0, beats: 8, caps })],
-        ["songfx", T.songfx.gateChop({ at: 0, caps })]
-    ]) {
+    const caps = { eq: true, step: true, fx: true, gate: true };
+    for (const [rule, gate] of [["fx", T.songfx.gateBuild({ at: 0, beats: 8, caps })], ["fx", T.songfx.gateOut({ at: 0, beats: 4, caps })]]) {
         const check = steps => P.validateMove({ steps, lead: 8 }, { caps });
         a.deepEqual(check(base().concat(gate)), []);
         const early = gate.map(s => ({ ...s, beat: s.beat - 26 }));
@@ -220,9 +219,10 @@ test("historical fader curves and isolation strokes govern gate coverage", () =>
         const stab = T.crossfader.stabs({ at: -3, every: 0.5, beats: 1, gate: "in", bpm: 128 });
         a.ok(check(base().concat(gate, stab)).some(x => x.rule === rule), "isolation inside gate");
         for (let i = 0; i < gate.length; ++i) {
-            const missing = gate.filter((_, j) => j !== i);
-            a.ok(check(base().concat(missing)).some(x => x.rule === rule), "missing " + gate[i].do);
-            a.ok(check(base().concat(gate, gate[i])).some(x => x.rule === rule), "duplicate " + gate[i].do);
+            // Doubling the speed is optional, and setting it twice changes nothing.
+            const missing = gate.filter((_, j) => j !== i), matters = gate[i].do !== "fx.rate";
+            a.equal(check(base().concat(missing)).some(x => x.rule === rule), matters, "missing " + gate[i].do);
+            a.equal(check(base().concat(gate, gate[i])).some(x => x.rule === rule), matters, "duplicate " + gate[i].do);
         }
     }
 });

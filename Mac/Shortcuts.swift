@@ -18,7 +18,6 @@ enum DjayKey: Hashable, CustomStringConvertible {
     case cue(Int, Int)                 // jump to an existing cue point 1…4
     case startCue(Int)                 // jump to Start CUE
     case eqUp(Int, Band), eqDown(Int, Band), eqKill(Int, Band)
-    case fx1(Int), fx2(Int)
     case tempo(Int, up: Bool)
     case keyLock(Int)
     case matchKey(Int)
@@ -48,8 +47,6 @@ enum DjayKey: Hashable, CustomStringConvertible {
         case .eqUp(let d, let b): return "Deck \(d + 1) \(b.rawValue) +"
         case .eqDown(let d, let b): return "Deck \(d + 1) \(b.rawValue) −"
         case .eqKill(let d, let b): return "Deck \(d + 1) \(b.rawValue) kill"
-        case .fx1(let d): return "Deck \(d + 1) FX 1"
-        case .fx2(let d): return "Deck \(d + 1) FX 2"
         case .tempo(let d, let up): return "Deck \(d + 1) tempo \(up ? "+" : "−")"
         case .keyLock(let d): return "Deck \(d + 1) key lock"
         case .matchKey(let d): return "Deck \(d + 1) match key"
@@ -104,8 +101,6 @@ enum DjayKey: Hashable, CustomStringConvertible {
             return deck(i, (K.l(["s", "d", "f"][Band.allCases.firstIndex(of: b)!]), ctrl), (K.l(["h", "j", "k"][Band.allCases.firstIndex(of: b)!]), ctrl))
         case .eqKill(let i, let b):
             return deck(i, (K.l(["x", "c", "v"][Band.allCases.firstIndex(of: b)!]), ctrl), (K.l(["b", "n", "m"][Band.allCases.firstIndex(of: b)!]), ctrl))
-        case .fx1(let i): return deck(i, (K.d(5), []), (K.d(6), []))
-        case .fx2(let i): return deck(i, (K.d(5), opt), (K.d(6), opt))
         case .tempo(let i, let up): return deck(i, (K.d(up ? 4 : 3), [ctrl, opt]), (K.d(up ? 8 : 7), [ctrl, opt]))
         case .keyLock(let i): return deck(i, (K.d(5), [ctrl, opt]), (K.d(6), [ctrl, opt]))
         case .matchKey(let i): return deck(i, (K.d(2), shift), (K.d(9), shift))

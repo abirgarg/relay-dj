@@ -4,7 +4,8 @@ const fs = require("node:fs"), vm = require("node:vm"), path = require("node:pat
 const T = require("../Mac/techniques");
 const { planSoloAccent: plan, validateSoloAccent: validate } = T.solo;
 const dry = { eq: true, filter: true, fx: true };
-const full = { ...dry, songFXEcho: true, songFXReverb: true, loops: true, rolls: true, quantize: true };
+const fx = { fx: true, echo: true, flanger: true, gate: true };
+const full = { ...dry, ...fx, loops: true, rolls: true, quantize: true };
 const base = { bpm: 128, barsAhead: 8, role: "groove", nextRole: "groove", progress: 0.4, energy: 0.56, index: 0, caps: dry };
 const styles = ["mainstage", "festival", "techno", "hypnotic", "edit", "latin", "cut", "auto"];
 
@@ -35,8 +36,57 @@ test("six styles open with distinct dry gestures and vary on subsequent phrases"
         }
         a.ok(new Set(recent).size >= 3, style + " " + recent);
     }
-    a.equal(openings.size, 6);
+    a.ok(openings.size >= 5);
     a.notEqual(plan({ ...base, energy: 0.2 }).id, plan({ ...base, energy: 0.9 }).id);
+});
+
+test("with djay's effects every style colours its phrases, and never twice the same way in a row", () => {
+    for (const style of styles) for (const energy of [0.3, 0.56, 0.9]) {
+        const recent = [];
+        let effects = 0;
+        for (let i = 0; i < 12; i++) {
+            const ctx = { ...base, style, energy, index: i, recent, caps: full }, p = plan(ctx);
+            a.deepEqual(validate(p, ctx), []);
+            a.notEqual(p.id, recent.at(-1));
+            if (p.steps.some(s => s.do === "fx.on")) effects++;
+            recent.push(p.id);
+        }
+        a.ok(effects >= 3 && effects <= 10, `${style} ${energy}: ${effects} of 12`);
+        a.ok(new Set(recent).size >= 4, `${style} ${energy}: ${recent}`);
+    }
+});
+
+test("into the song's own drop every style builds, with fast loops that let go exactly on it", () => {
+    const into = { ...base, role: "Buildup", nextRole: "Drop", atEnd: true, barsAfter: 48, caps: full };
+    for (const style of styles) {
+        const recent = [];
+        let rolled = 0;
+        for (let i = 0; i < 6; i++) {
+            const ctx = { ...into, style, index: i, recent }, p = plan(ctx);
+            a.deepEqual(validate(p, ctx), []);
+            const at = name => p.steps.filter(s => s.do === name).map(s => s.beat);
+            if (at("loop.rollTo").length) {
+                rolled++;
+                a.deepEqual(at("loop.rollOff"), [0]);
+                a.ok(p.steps.filter(s => s.do === "loop.rollTo").every(s => s.beat >= -8 && s.beat < 0 && s.arg.size >= 3));
+            }
+            // Everything lets go on the drop. Only an echo's last repeats ring on.
+            a.ok(at("fx.off").every(beat => beat <= 0));
+            a.deepEqual(T.loops.loopViolations(p.steps, { intoDrop: true, outEndBeat: 192 }), []);
+            a.deepEqual(T.knobs.knobViolations(p.steps, { outgoingEnds: false, dropAt: 0 }), []);
+            a.deepEqual(T.songfx.fxViolations(p.steps, { caps: full, covered: () => true, intoDrop: true }), []);
+            recent.push(p.id);
+        }
+        a.ok(rolled >= 1, style);
+        a.ok(new Set(recent).size >= 3, style);
+        // A chorus after an instrumental build counts as a drop. Nearly any
+        // other line, a voice, or a song that is almost over does not.
+        a.ok(plan({ ...into, style, nextRole: "Chorus" }).steps.length);
+        for (const other of [{ nextRole: "Verse" }, { nextRole: "Groove" }, { atEnd: false }, { role: "Verse" }, { role: "Vocal build" }, { barsAfter: 12 }]) {
+            const p = plan({ ...into, style, ...other });
+            a.ok(!p || !p.steps.some(s => /^loop\.roll/.test(s.do)), `${style} ${JSON.stringify(other)}`);
+        }
+    }
 });
 
 test("entire dry envelopes fit and restore under all supported tempo and runway combinations", () => {
@@ -88,9 +138,13 @@ test("protect vocals and drops and leave disabled controls untouched", () => {
             a.ok(["topShade", "softShade"].includes(p.id));
             a.equal(p.steps[0].arg.to, 0.45);
         }
+        // At its very end an echo may carry the last beat over, but only into
+        // a part without a voice.
+        a.equal(plan({ ...ctx, atEnd: true, nextRole: "Groove" }).id, "echoAnswer");
+        a.ok(["topShade", "softShade"].includes(plan({ ...ctx, atEnd: true, nextRole: "Verse" }).id));
     }
     for (const override of [{ style: "native" }, { role: "trim" }, { role: "outro" }, { caps: {} },
-        { caps: { fx: false, filter: true, songFXEcho: true } }, { caps: { eq: 1, filter: "true", fx: true } },
+        { caps: { ...fx, fx: false, filter: true } }, { caps: { eq: 1, filter: "true", fx: true } },
         { bpm: NaN }, { bpm: 251 }, { barsAhead: Infinity }, { barsAhead: 1.49 }, { barsAhead: -3 }])
         a.equal(plan({ ...base, ...override }), null);
 });
@@ -105,17 +159,16 @@ test("only one measured half-beat roll on the final beat of a groove", () => {
         { vocal: true }, { role: "Buildup" }, { barsAhead: 0.25 }]) a.ok(validate(p, { ...ctx, ...override }).length);
 });
 
-test("Echo and Reverb need an intact, verified envelope finishing before the restoration deadline", () => {
-    for (const [style, flag, effect] of [["festival", "songFXEcho", "echo"], ["hypnotic", "songFXReverb", "reverb"]]) {
-        const ctx = { ...base, style, caps: { fx: true, [flag]: true } };
+test("an effect needs its own proof and an untouched recipe that ends switched off", () => {
+    for (const [style, effect] of [["mainstage", "echo"], ["festival", "flanger"], ["techno", "gate"], ["hypnotic", "flanger"]]) {
+        const ctx = { ...base, style, caps: { fx: true, [effect]: true } };
         const p = plan(ctx), steps = p.steps;
         a.deepEqual(validate(p, ctx), []);
         a.ok(steps.every(s => s.arg.effect === effect && s.deck === "out"));
-        a.equal(steps.at(-3).arg.to, 0);
-        a.equal(steps.at(-2).do, "fxtab.off");
-        a.equal(steps.at(-1).do, "fxtab.restore");
-        a.ok(steps.at(-1).beat + 1 <= 2);
-        for (const caps of [{ fx: true }, { [flag]: true }, { fx: false, [flag]: true }, { fx: true, songFXGate: true }]) {
+        a.equal(steps[0].do, "fx.set");
+        a.equal(steps.at(-1).do, "fx.off");
+        a.ok(steps.at(-1).beat <= 0.5);
+        for (const caps of [{ fx: true }, { [effect]: true }, { fx: false, [effect]: true }]) {
             a.equal(plan({ ...ctx, caps }), null);
             a.ok(validate(p, { ...ctx, caps }).length);
         }

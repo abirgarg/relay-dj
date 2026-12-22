@@ -1,8 +1,8 @@
 // Offline bridge test. Runs the bundled technique modules and Planner.js
 // through JavaScriptCore, then every move of every style through the real
 // MoveStep parser and MoveRunner in both deck directions. An in-memory mixer
-// simulates every namespaced step (crossfader, EQ, filter, deck FX, Song FX,
-// loops, tempo, pads, jog, channel faders) and checks what a DJ would hear:
+// simulates every namespaced step (crossfader, EQ, filter, effects, loops,
+// tempo, pads, jog, channel faders) and checks what a DJ would hear:
 // no crossfader move toward a silent deck, no lane collisions, no outgoing
 // stop while it is in the mix, and every incoming control restored at the end.
 // No AX, keyboard or audio I/O.
@@ -23,14 +23,21 @@ private final class SimMixer: DeckOps {
     var eq = [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]], eqBusy = [String: Double]()
     var filter = [0.5, 0.5], filterBusy = [-1e9, -1e9]
     var volume = [1.0, 1.0], gain = [0.5, 0.5]
-    var fx = [Set<String>(), Set<String>()], fxUntil = [-1e9, -1e9]
-    var tabPrepared: String?, tabOn = false
+    struct Effect {
+        let setAt: Double, rated: Bool
+        var onAt: Double?, offAt: Double?
+        var busy = [String: Double]()
+    }
+    var effects = [String: Effect]()    // on the outgoing deck
+    var bareGate: (from: Double, to: Double?)?      // chops with nothing underneath
+    var rolling: Int?                   // the held fast loop: 5 = 1 beat, 4 = 1/2, 3 = 1/4
+    let intoDrop: Bool                  // the incoming's drop lands on beat 0
     var loops = [false, false], armed = [false, false]
     var synced = false, jogged = 0, pads = 0
     var playAt: Double?, exitAt: Double?, filled = Set<Double>()
     var failures = [String]()
 
-    init(from: Int) { self.from = from; live = [from] }
+    init(from: Int, intoDrop: Bool) { self.from = from; self.intoDrop = intoDrop; live = [from] }
 
     func fail(_ message: String) { failures.append("beat \(now): \(message)") }
     func expect(_ ok: Bool, _ message: @autoclosure () -> String) { if !ok { fail(message()) } }
@@ -47,6 +54,8 @@ private final class SimMixer: DeckOps {
         if target == 1 { exitAt = now + beats }
         xfFrom = xf(now); xfTarget = target; xfStart = now; xfEnd = now + max(0, beats); xfBusy = xfEnd
     }
+    func sounding(_ effect: String) -> Bool { effects[effect].map { $0.onAt != nil && $0.offAt == nil } ?? false }
+    var covered: Bool { xf(now) >= 0.4 && live.contains(to) }
     var masked: Bool { xf(now) <= 0.005 && !live.contains(to) }
     func band(_ name: String?) -> Int { ["low": 0, "mid": 1, "high": 2][name ?? "low"] ?? 0 }
     func eqLane(_ deck: Int, _ b: Int, beats: Double) {
@@ -70,8 +79,8 @@ private final class SimMixer: DeckOps {
         expect(deck == from, "pause on the incoming deck")
         expect(now >= xfEnd - 1e-9 && xf(now) >= 0.995, "outgoing paused while still in the mix")
         expect(live.contains(to), "outgoing paused before the incoming plays")
-        expect(fx[from].isEmpty || now >= fxUntil[from], "outgoing paused with an effect on")
-        expect(!tabOn, "outgoing paused with a Song FX accent on")
+        expect(!effects.keys.contains(where: sounding), "outgoing paused with an effect on")
+        expect(rolling == nil, "outgoing paused in a fast loop")
         live.remove(deck)
     }
     func fade(toward deck: Int, from: Double, to: Double, seconds: Double) async throws { fail("blocking fade in a new move") }
@@ -144,34 +153,47 @@ private final class SimMixer: DeckOps {
         case "knob.breathe":
             expect(now >= filterBusy[d] - 1e-9 && live.contains(d), "breathing on a busy or stopped filter")
             filterBusy[d] = now + (o["beats"] ?? 32)
+        case "fx.set":
+            let name = s["effect"] ?? "?"
+            expect(step.deck == "out" && ["echo", "flanger", "gate"].contains(name) && effects[name] == nil, "effect set up twice or on the wrong deck")
+            expect((0.05...1).contains(o["wet"] ?? -1) && (name == "flanger") == (o["rate"] == nil), "effect without a level or a division")
+            effects[name] = Effect(setAt: now, rated: o["rate"] != nil)
         case "fx.on":
-            let name = step.text ?? ["1": "echo", "2": "flanger", "3": "gate"]["\(Int(o["slot"] ?? 0))"] ?? "?"
-            expect(step.deck == "out" && fx[d].isEmpty && now >= fxUntil[d] && !tabOn, "overlapping effects")
-            if name == "gate" { expect(xf(now) >= 0.4 && live.contains(to), "gate without an audible incoming") }
-            fx[d].insert(name)
+            guard let name = s["effect"], let e = effects[name] else { return fail("effect on before its set-up") }
+            expect(e.onAt == nil && now >= e.setAt + 2, "no time to set the effect up")
+            expect(live.contains(from) && xf(now) < 0.99, "effect on a song that nobody hears")
+            expect(effects.keys.filter(sounding).count < 2 && !(name == "gate" ? sounding("echo") : name == "echo" && sounding("gate")), "crowded effects")
+            if name == "gate", !covered { bareGate = (now, nil) }
+            effects[name]!.onAt = now
+        case "fx.ramp":
+            guard let name = s["effect"], let lane = s["lane"], sounding(name) else { return fail("sweep of an effect that is off") }
+            expect(now >= (effects[name]!.busy[lane] ?? -1e9) - 1e-9 && (0...1).contains(o["to"] ?? -1), "two sweeps on one effect control")
+            effects[name]!.busy[lane] = now + (o["beats"] ?? 4)
+        case "fx.rate":
+            guard let name = s["effect"], sounding(name), effects[name]!.rated else { return fail("division of an effect that is off") }
+            expect([0.25, 0.5, 0.75, 1].contains(o["rate"] ?? 0), "unknown division")
         case "fx.off":
-            let name = step.text ?? ["1": "echo", "2": "flanger", "3": "gate"]["\(Int(o["slot"] ?? 0))"] ?? "?"
-            expect(fx[d].remove(name) != nil, "effect off without on")
-        case "fx.echoThrow":
-            expect(fx[d].isEmpty && now >= fxUntil[d], "echo over another effect")
-            fxUntil[d] = now + (o["beats"] ?? 2)
-        case "fxtab.prepare":
-            expect(step.deck == "out" && tabPrepared == nil && fx[d].isEmpty, "Song FX prepared twice or over deck FX")
-            tabPrepared = s["effect"]
-        case "fxtab.on":
-            expect(tabPrepared == s["effect"] && !tabOn, "Song FX on without preparation")
-            if s["effect"] == "gate" { expect(xf(now) >= 0.4 && live.contains(to), "gate chops without an audible incoming") }
-            tabOn = true
-        case "fxtab.ramp": expect(tabPrepared == s["effect"], "Song FX ramp without ownership")
-        case "fxtab.off": expect(tabOn, "Song FX off without on"); tabOn = false
-        case "fxtab.restore": expect(tabPrepared != nil && !tabOn, "Song FX restore while on"); tabPrepared = nil
+            guard let name = s["effect"], sounding(name) else { return fail("effect off without on") }
+            expect(effects[name]!.busy.values.allSatisfy { $0 <= now + 1e-9 }, "effect off during its sweep")
+            expect(now - effects[name]!.onAt! <= (name == "flanger" ? 32 : 8), "effect on for too long")
+            if name == "gate" { bareGate?.to = now }
+            effects[name]!.offAt = now
+        case "loop.rollTo":
+            let size = Int(o["size"] ?? 0)
+            expect(step.deck == "out" && live.contains(from) && !loops[from], "fast loop on a stopped or looping deck")
+            expect(intoDrop && o["drop"] == 0 && now >= -8 && now < 0, "fast loop away from a drop")
+            expect((3...5).contains(size) && size < (rolling ?? 6), "fast loops get shorter, down to a quarter beat")
+            rolling = size
+        case "loop.rollOff":
+            expect(rolling != nil && now == 0, "fast loop not released on the drop")
+            rolling = nil
         case "loop.prep": expect(!loops[d], "resizing an active loop")
         case "loop.extend":
             expect(!loops[d], "loop already active")
             loops[d] = true
             if !live.contains(d) { armed[d] = true; expect(masked, "intro loop armed on an audible deck") }
         case "loop.hold", "loop.build":
-            expect(live.contains(d) && !loops[d], "hold a playing groove once")
+            expect(live.contains(d) && !loops[d] && rolling == nil, "hold a playing groove once")
             loops[d] = true
         case "loop.halve": expect(loops[d] && step.deck == "out", "halving outside a build")
         case "loop.release":
@@ -180,7 +202,7 @@ private final class SimMixer: DeckOps {
             expect(exit.truncatingRemainder(dividingBy: 32) == 0 && now == exit - min(4, length / 2), "incorrect loop release")
             loops[d] = false
         case "loop.fill", "loop.roll", "pad.stab", "pad.juggle":
-            expect(live.contains(d) && !loops[d], "fill on a stopped or looping deck")
+            expect(live.contains(d) && !loops[d] && (d == to || rolling == nil), "fill on a stopped or looping deck")
             expect((o["beats"] ?? 1) <= 1, "fill longer than a beat")
             if step.namespace == "pad" {
                 let juggle = step.action == "pad.juggle"
@@ -225,8 +247,10 @@ private final class SimMixer: DeckOps {
         expect(eq[to].allSatisfy { abs($0 - 0.5) < 1e-9 }, "incoming EQ restored")
         expect(abs(filter[to] - 0.5) < 1e-9, "incoming filter neutral")
         expect(abs(volume[to] - 1) < 1e-9, "incoming channel fully open")
-        expect(fx[0].isEmpty && fx[1].isEmpty && !tabOn && tabPrepared == nil, "effects released")
-        expect(!loops[0] && !loops[1], "loops released")
+        expect(effects.values.allSatisfy { $0.onAt != nil && $0.offAt != nil }, "every effect used and released")
+        // Half of every chop is silence: alone it may only lead into a drop.
+        if let bareGate { expect(intoDrop && bareGate.to == 0 && exitAt == 0, "chops leave holes in the music") }
+        expect(!loops[0] && !loops[1] && rolling == nil, "loops released")
     }
 }
 
@@ -247,12 +271,14 @@ private enum StyleRunner {
 
     static func map(_ list: [(String, Int)]) -> [[String: Any]] { list.map { ["name": $0.0, "bars": $0.1] } }
 
-    static func run(_ rows: [[String: Any]], label: String, designedDrop: Bool = false) async throws -> Int {
+    static var effects = 0, fastLoops = 0        // plans that use them
+
+    static func run(_ rows: [[String: Any]], label: String, designedDrop: Bool = false, intoDrop: Bool = false) async throws -> Int {
         let steps = rows.compactMap(MoveStep.init)
         guard !steps.isEmpty, steps.count == rows.count else { throw SimFailure(description: "\(label): unparsable steps") }
         let ordered = steps.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }.map(\.element)
         for from in 0...1 {
-            let mixer = SimMixer(from: from)
+            let mixer = SimMixer(from: from, intoDrop: intoDrop)
             let runner = MoveRunner(ops: mixer, from: from, beat: 60 / 128)
             for (index, step) in ordered.enumerated() {
                 mixer.now = step.beat
@@ -263,6 +289,8 @@ private enum StyleRunner {
                 throw SimFailure(description: "\(label) deck \(from + 1)→\(2 - from): " + mixer.failures.prefix(4).joined(separator: "; "))
             }
         }
+        if steps.contains(where: { $0.action == "fx.on" }) { effects += 1 }
+        if steps.contains(where: { $0.action == "loop.rollTo" }) { fastLoops += 1 }
         return steps.count
     }
 
@@ -279,9 +307,8 @@ private enum StyleRunner {
         let incoming = map([("Intro", 16), ("Groove", 16), ("Buildup", 8), ("Drop", 32), ("Breakdown", 16), ("Drop", 32), ("Outro", 16), ("Trim", 0)])
         let windows: [(index: Int, left: Double, target: Double)] = [(1, 30, 30), (1, 30, 46), (1, 30, 54), (2, 10, 12), (0, 12, 44), (1, 30, 100)]
         let full: [String: Bool] = ["eq": true, "filter": true, "loops": true, "rolls": true, "sync": true, "step": true, "native": true,
-            "quantize": true, "volume": true, "gain": true, "xfCurve": true, "echo": true, "flanger": true, "gate": true, "drops": true,
-            "songFXEcho": true, "songFXGate": true, "songFXReverb": true]
-        let manual = full.merging(["sync": false, "songFXEcho": false, "songFXGate": false, "songFXReverb": false]) { _, b in b }
+            "quantize": true, "volume": true, "gain": true, "xfCurve": true, "echo": true, "flanger": true, "gate": true, "drops": true]
+        let manual = full.merging(["sync": false, "echo": false, "flanger": false, "gate": false]) { _, b in b }
         let bare: [String: Bool] = ["step": true, "quantize": true, "drops": true]
         let filterOnly = bare.merging(["filter": true]) { _, b in b }
         var total = 0, moves = 0
@@ -305,7 +332,11 @@ private enum StyleRunner {
                         if capsName == "full" || capsName == "manual tempo" { throw SimFailure(description: "\(style)/\(id) has no plan with \(capsName) controls") }
                         continue
                     }
-                    total += try await run(rows, label: "\(style)/\(id) (\(capsName))", designedDrop: plan["designedDrop"] as? Bool == true)
+                    // The section of the incoming that starts on beat 0.
+                    let names = incoming.compactMap { $0["name"] as? String }, bars = incoming.compactMap { $0["bars"] as? Int }
+                    let landing = (plan["entry"] as? Int).map { bars[..<$0].reduce(0, +) + (plan["keyOffset"] as? Int ?? 0) }
+                    let intoDrop = names.indices.contains { names[$0] == "Drop" && bars[..<$0].reduce(0, +) == landing }
+                    total += try await run(rows, label: "\(style)/\(id) (\(capsName))", designedDrop: plan["designedDrop"] as? Bool == true, intoDrop: intoDrop)
                     moves += 1
                 }
                 print("Offline \(style) · \(id) · both directions passed")
@@ -337,6 +368,7 @@ private enum StyleRunner {
                 moves += 1
             }
         }
-        print("Style runner: \(moves) plans, \(total) steps, both directions, no failures")
+        guard effects > 0, fastLoops > 0 else { throw SimFailure(description: "\(effects) plans with effects, \(fastLoops) with fast loops") }
+        print("Style runner: \(moves) plans, \(total) steps, both directions, no failures; \(effects) use effects, \(fastLoops) build into a drop with fast loops")
     }
 }

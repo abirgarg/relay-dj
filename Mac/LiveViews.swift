@@ -193,7 +193,7 @@ struct StepMark: Hashable {
             case "play", "cutTo", "transition": self = .play
             case "xf", "slam", "xfade", "fade", "fader", "pause": self = .fader
             case "eq", "eqKill", "eqRestore", "lowKill", "lowRestore": self = .eq
-            case "knob", "fx", "fxtab", "filterStep", "fxOn", "fxOff", "brake": self = .filter
+            case "knob", "fx", "filterStep", "brake": self = .filter
             case "loop", "loopSet", "loopHalf", "loopOff", "roll": self = .loop
             case "pad": self = .pad
             case "tempo", "sync", "jog": self = .tempo
