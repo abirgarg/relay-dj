@@ -280,6 +280,31 @@ final class Controls {
                 await e.cleanUpLoops()
                 precondition(e.c.active[deck] && e.c.presses.isEmpty && !e.ownedLoop.contains(deck))
             }
+            // Set 14: the loop was already off when its release came due.
+            let gone = try await armed()
+            precondition(!gone.loopWentMissing(deck))
+            gone.c.active[deck] = false
+            precondition(!gone.loopWentMissing(deck) && gone.loopWentMissing(deck) && !gone.loopWentMissing(deck))
+            try await gone.loopOff(deck)
+            precondition(gone.c.presses.isEmpty && !gone.ownedLoop.contains(deck) && gone.loopsState.endedEarly == [deck])
+            await gone.cleanUpLoops()
+            precondition(gone.c.sizes == [0.25, 8] && !gone.c.active[deck] && gone.loopLength[deck] == nil)
+            // A stray "off" reading: the loop is really on, so release it normally.
+            let stray = try await armed()
+            stray.c.active[deck] = false
+            stray.c.afterToggleRead = { stray.c.active[deck] = true }
+            try await stray.loopOff(deck)
+            precondition(stray.c.presses == ["Loop\(deck)"] && !stray.c.active[deck] && stray.loopsState.endedEarly.isEmpty)
+            for spoil in 0..<3 {
+                let e = try await armed()
+                e.c.active[deck] = false
+                if spoil == 0 { e.c.decks[deck].playing = false }
+                if spoil == 1 { e.flowState.loadedTitles[deck] = "new" }
+                if spoil == 2 { e.owns = false }
+                await refused { try await e.loopOff(deck) }
+                precondition(e.c.presses.isEmpty && e.loopsState.endedEarly.isEmpty)
+            }
+
             let late = try await armed()
             late.c.delayed = true
             late.c.delayedWaits = 34
@@ -318,6 +343,9 @@ final class Controls {
             await lost.cleanUpLoops()
             precondition(lost.c.presses.isEmpty)
         }
+        // 8-bar loop, 2 passes, release at bar 15 of playing time.
+        precondition(LoopsState.overrun(played: 15.4, bars: 8) == 8 && LoopsState.overrun(played: 14.5, bars: 8) == 8)
+        precondition(LoopsState.overrun(played: 7.3, bars: 8) == 0 && LoopsState.overrun(played: 6.6, bars: 8) == 0)
         let resize = Engine()
         resize.c.delayed = true
         resize.c.delayedWaits = 34

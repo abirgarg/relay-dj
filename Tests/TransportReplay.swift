@@ -38,6 +38,7 @@ final class Engine: DeckOps {
     var started = ContinuousClock.now
     var lastPress: [ContinuousClock.Instant?] = [nil, nil]
     var grids: [BarGrid?] = [nil, nil]
+    var loopsState = LoopsState(), loopEnds: Double?, notes = [String]()
     var ownedLoop = Set<Int>(), filterTouched = Set<Int>()
     var evidence: CheckEvidence? = CheckEvidence()
     var decks = [DeckReading(), DeckReading()]
@@ -145,7 +146,11 @@ final class Engine: DeckOps {
         precondition(time < 60, "Unbounded transport wait")
         if let requested, time - requested >= activeDelay {
             decks[into].playing = true
-            if !frozen { decks[into].remaining = 180 - floor(time - requested - activeDelay) }
+            let played = time - requested - activeDelay
+            // An 8-bar loop at 120 BPM is 16 s. It repeats only while it is on.
+            let jumps = loopEnds.map { floor(min(played, $0) / 16) * 16 } ?? 0
+            if let loopEnds { decks[into].loopOn = played < loopEnds }
+            if !frozen { decks[into].remaining = 180 - floor(played - jumps) }
         }
         if let arrowAt, !jammed {
             let p = min(1, (time - arrowAt) / nativeDuration)
@@ -171,7 +176,12 @@ final class Engine: DeckOps {
     func performSongFX(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
     func performPhrase(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
     func performStructure(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
-    func performLoops(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
+    // The release finds the loop already off: same state loopOff leaves.
+    func performLoops(_ step: MoveStep, _ ctx: StepContext) async throws {
+        precondition(step.action == "loop.release" && loopEnds != nil && !decks[ctx.deck].loopOn)
+        ownedLoop.remove(ctx.deck)
+        loopsState.endedEarly.insert(ctx.deck)
+    }
     func performTempo(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
     func performPads(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
     func performJog(_ step: MoveStep, _ ctx: StepContext) async throws { fatalError() }
@@ -193,7 +203,7 @@ final class Engine: DeckOps {
     func setDeckState(_ d: Int, _ s: String) {}
     func refresh() {}
     func releaseUI() { holdUI = false }
-    func note(_ s: String) {}
+    func note(_ s: String) { notes.append(s) }
     func say(_ s: String) {}
     func cueSection(_ d: Int, _ i: Int) async throws { fatalError() }
     func cueFirstBeat(_ d: Int) async throws { fatalError() }
@@ -310,6 +320,27 @@ final class Engine: DeckOps {
 }
 
 for out in 0...1 {
+    // Set 14: an 8-bar intro loop planned for two passes ends on its own.
+    for (ends, bar) in [(5.0, 16.0), (20, 8)] {
+        let e = Engine(out)
+        e.maps[e.into] = [SongSection(name: "Intro", bars: 32)]
+        e.decks[e.into].loopOn = true
+        e.loopEnds = ends
+        e.ownedLoop = [e.into]
+        var plan = Engine.HandoffPlan(id: "layerBlend", name: "Replay", steps: [
+            MoveStep(["beat": -64, "do": "play", "deck": "in"])!,
+            MoveStep(["beat": -4, "do": "loop.release", "deck": "in", "arg": ["at": 0, "beats": 32]])!,
+            MoveStep(["beat": 0, "do": "xf.slam", "deck": "mix"])!,
+            MoveStep(["beat": 1, "do": "pause", "deck": "out"])!])
+        plan.entry = 0; plan.lead = 16; plan.keyOffset = 8
+        let key = ContinuousClock.now.advanced(by: .seconds(32.25))
+        e.flowState.emergencyKey = key
+        try await e.handoff(from: out, plan: plan, index: 1, cued: true)
+        precondition(e.flowState.live == e.into && e.toggles == [e.into, out] && e.ownedLoop.isEmpty)
+        let grid = e.grids[e.into]!
+        precondition(abs(grid.bar(at: key) - bar) < 0.1, "bar \(grid.bar(at: key)), wanted \(bar)")
+        precondition(e.notes.filter { $0.contains("is off before its release") }.count == 1)
+    }
     let series = Engine(out)
     for move: Engine.Move in [.ramp, .slam, .native, .ramp, .slam, .native] {
         if series.mix.handoffs > 0 { series.reload() }

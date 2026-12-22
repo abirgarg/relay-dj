@@ -299,6 +299,7 @@ extension Engine {
         let ordered = p.steps.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }
         var slamMs: Int?
         var skippedLoops = Set<Int>()
+        var overrunBars = 0.0   // the incoming intro loop ended early
         var dropVerified = false
         defer { movesState.dispatchDeadline = nil; releaseUI() }
         for (n, item) in ordered.enumerated() {
@@ -410,6 +411,11 @@ extension Engine {
             let holdLimit = n + 1 < ordered.count ? max(0, -seconds(since: due(ordered[n + 1].element)) - 0.05) : nil
             let runner = MoveRunner(ops: self, from: out, beat: beatSeconds)
             try await runner.perform(step, index: offset, holdLimit: holdLimit)
+            if step.action == "loop.release", loopDeck == into, loopsState.endedEarly.remove(into) != nil,
+               let before = movesState.incomingClockBefore, let left = remainingClock(into), let beats = step.options["beats"] {
+                overrunBars = LoopsState.overrun(played: (before - left) / (4 * beatSeconds), bars: beats / 4)
+                note("Loop on deck \(into + 1) had already ended · song is \(Int(overrunBars)) bars further on")
+            }
             if step.action == "tempo.check" {
                 let actual = djay.read(out)
                 if let bpm = TempoState.live(actual), (40...250).contains(bpm) {
@@ -432,7 +438,7 @@ extension Engine {
         if p.id != "native", grids[into] == nil || p.keyOffset != p.lead,
            let k = key, let entry = p.entry, let sb = startBar(into, entry), playing(into) {
             let period = (p.steps.contains { ["sync", "tempo.sync"].contains($0.action) } ? grids[out]?.period : nil) ?? barPeriod(into)
-            grids[into] = BarGrid(anchor: k, bar: sb + Double(p.keyOffset), period: period)
+            grids[into] = BarGrid(anchor: k, bar: sb + Double(p.keyOffset) + overrunBars, period: period)
         }
         return MoveTiming(key: key ?? .now, slamMs: slamMs, byGrid: byGrid,
                           corrections: (grids[out]?.corrections ?? corrections0) - corrections0,
@@ -499,6 +505,7 @@ extension Engine {
             flowState.hasControl = false
             throw BridgeIssue("Playback changed during the layer. Control released.")
         }
+        if loopWentMissing(deck) { note("Loop on deck \(deck + 1) is off before its release") }
         let remaining = remainingClock(deck)
         let status = flowState.progress[deck].observe(remaining: remaining, at: now, looping: ownedLoop.contains(deck))
         switch status {

@@ -10,6 +10,16 @@ struct LoopsState {
     var title = [Int: String]()
     var expected = [Int: Double]()
     var halvings = [Int: Int]()
+    /// Loops that were already off when their release was due.
+    var endedEarly = Set<Int>()
+    var missing = [Int: Int]()
+
+    /// Whole loop lengths, in bars, that a song ran past a loop that ended
+    /// early. `played` is bars since Play, at the release one bar before the exit.
+    static func overrun(played: Double, bars: Double) -> Double {
+        guard played.isFinite, bars > 0 else { return 0 }
+        return max(0, ((played - (bars - 1)) / bars).rounded()) * bars
+    }
 }
 
 private extension Double {
@@ -228,9 +238,23 @@ extension Engine {
             throw error
         }
         loopsState.pending[deck] = nil
+        loopsState.endedEarly.remove(deck)
+        loopsState.missing[deck] = nil
         ownedLoop.insert(deck)
         loopsState.halvings[deck] = 0
         evidence?.feature("loop\(Int(beats))", deck, "on")
+    }
+
+    /// Read-only. True once, when an owned loop has read off twice in a row,
+    /// so the log shows when it went. loopOff decides what to do about it.
+    func loopWentMissing(_ deck: Int) -> Bool {
+        guard ownedLoop.contains(deck), loopsState.pending[deck] == nil,
+              djay?.toggleState("Loop", deck) == false else {
+            if (loopsState.missing[deck] ?? 0) < 2 { loopsState.missing[deck] = nil }
+            return false
+        }
+        loopsState.missing[deck, default: 0] += 1
+        return loopsState.missing[deck] == 2
     }
 
     private func checkBuildRunway(_ deck: Int) throws {
@@ -272,11 +296,27 @@ extension Engine {
             _ = try await pollLoop(deck, active: true, beats: beats / 2)
         }
         if loopsState.pending[deck] != .release {
-            let now = try readLoop(deck)
+            var now = try readLoop(deck)
+            if !now.active, loopsState.pending[deck] == nil {
+                // One stray reading must not leave a real loop running.
+                try await link?.wait(0.05)
+                now = try readLoop(deck)
+            }
             if loopsState.pending[deck] == .halve, now.beats == beats / 2 {
                 beats = now.beats
                 loopsState.expected[deck] = beats
                 evidence?.feature("loopHalf", deck, "late")
+            }
+            // The loop is already off, on our song, at our length, and the song
+            // plays on. There is nothing to release, so press nothing.
+            if !now.active, now.beats == beats, loopsState.pending[deck] == nil, ownsPair(),
+               loopsState.title[deck] == flowState.loadedTitles[deck],
+               case let r = djay.read(deck), r.playKnown, r.playing {
+                ownedLoop.remove(deck)
+                loopsState.halvings[deck] = nil
+                loopsState.endedEarly.insert(deck)
+                evidence?.feature("loopExit", deck, "already off")
+                return
             }
             guard now.active, now.beats == beats else {
                 forgetLoop(deck)
