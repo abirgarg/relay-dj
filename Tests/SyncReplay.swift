@@ -80,7 +80,8 @@ final class Mixer {
         precondition(!decks.allSatisfy { $0.playing }, "nudge during the layer")
         if decks[d].sync { linkedNudges += 1 }
         // djay 6.0.2 nudges never extinguish SYNC.
-        decks[d].pitch! += up ? Lane.tempoStep : -Lane.tempoStep
+        let step = 0.1 / decks[d].bpm!       // djay's own step
+        decks[d].pitch! += up ? step : -step
         nudges += 1
     }
 }
@@ -123,7 +124,7 @@ final class Engine {
     func automationTick() throws {
         for (lane, ramp) in automation.ramps {
             var next = ramp
-            let result = try next.advance(at: mixer.now, quantum: Lane.tempoStep, learn: false, gap: 0.04,
+            let result = try next.advance(at: mixer.now, quantum: Lane.tempoStep(bpm: mixer.decks[lane.deck!].bpm), learn: false, gap: 0.04,
                 read: { self.laneValue(lane) }, send: { try self.mixer.nudge(lane.deck!, up: $0) })
             automation.ramps[lane] = result.finished ? nil : next
         }
@@ -249,11 +250,11 @@ await blend.park()
 // Set 16: planning interrupts a tempo ride. Every real position must be
 // confirmed through djay's rounded display; a lost press must not be.
 for k in -48...48 {
-    let sent = Double(k) * Lane.tempoStep
+    let step = Lane.tempoStep(bpm: Engine().mixer.decks[0].bpm), sent = Double(k) * step
     for lost in [false, true] {
         let e = Engine()
         e.mixer.decks[0].playing = true
-        e.mixer.decks[0].pitch = lost ? sent - 2 * Lane.tempoStep : sent
+        e.mixer.decks[0].pitch = lost ? sent - 2 * step : sent
         e.automation.ramps[.tempo(0)] = Ramp(lane: .tempo(0), from: 0, to: sent, start: e.mixer.now, seconds: 1,
                                              curve: .linear, sent: sent, lastSend: nil, lastRead: e.mixer.now)
         e.tempoState.gliding = 0

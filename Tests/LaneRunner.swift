@@ -70,7 +70,7 @@ struct LaneRunner {
                     Sim(.volume(1), start, 1, 0.87, 1, 0.01, curve, learn: true),
                     Sim(.gain(0), start, 0.42, 0.52, 1, 0.02, curve, learn: true),
                     Sim(.filter(0), start, 0.5, 0.7, 2, 0.05, curve, learn: true),
-                    Sim(.tempo(1), start, -0.022, 0, 3, Lane.tempoStep, curve)
+                    Sim(.tempo(1), start, -0.022, 0, 3, Lane.tempoStep(bpm: 128), curve)
                 ]
                 for ms in stride(from: 0, through: 5200, by: 8) {
                     for i in live.indices { try live[i].tick(ms, delay: latency) }
@@ -118,19 +118,45 @@ struct LaneRunner {
             fatalError("Missing dispatch accepted")
         } catch is BridgeIssue { precondition(missing.sends == 1 && !missing.completed) }
 
-        // djay's tempo step is 1/12 % behind a 0.1 % display. Long meetings
-        // must arrive from any hidden offset (SYNC leaves arbitrary pitches).
-        for goal in [-0.043, -0.022, -0.001, 0.001, 0.021, 0.042] {
-            for hidden in [-0.00045, -0.0002, 0, 0.0003, 0.00049] {
-                for latency in [8, 48, 160] {
-                    var sim = Sim(.tempo(1), start, 0, goal, 8, Lane.tempoStep, .sCurve)
-                    sim.position = hidden
-                    for ms in stride(from: 0, through: 11000, by: 8) { try sim.tick(ms, delay: latency) }
-                    precondition(sim.completed, "tempo \(goal) from \(hidden) never arrived")
-                    precondition(sim.sends <= Int(abs(goal) / Lane.tempoStep) + 6, "tempo hunted: \(sim.sends)")
+        // One tempo press is 0.1 BPM, behind a 0.1 % display. Long meetings must
+        // arrive at any song's BPM, from any hidden offset (SYNC leaves arbitrary pitches).
+        precondition(abs(60 * Lane.tempoStep(bpm: 134) - 0.0448) < 0.0001)
+        precondition(abs(60 * Lane.tempoStep(bpm: 140) - 0.0429) < 0.0001)
+        precondition([nil, 0, -5, .nan, 900].allSatisfy { Lane.tempoStep(bpm: $0) == 0.0008 })
+        for bpm in [100.0, 110, 120, 128, 134, 140, 150, 174] {
+            let step = Lane.tempoStep(bpm: bpm)
+            for goal in [-0.043, -0.022, -0.001, 0.001, 0.021, 0.042] {
+                for hidden in [-0.00045, -0.0002, 0, 0.0003, 0.00049] {
+                    for latency in [8, 48, 160] {
+                        var sim = Sim(.tempo(1), start, 0, goal, 8, step, .sCurve)
+                        sim.position = hidden
+                        for ms in stride(from: 0, through: 11000, by: 8) { try sim.tick(ms, delay: latency) }
+                        precondition(sim.completed, "tempo \(goal) from \(hidden) at \(bpm) BPM never arrived")
+                        precondition(sim.sends <= Int(abs(goal) / step) + 6, "tempo hunted: \(sim.sends)")
+                    }
                 }
             }
         }
+        // Quick rides at every BPM, with djay's display trailing the presses.
+        for bpm in [100.0, 110, 120, 128, 134, 140, 150, 174] {
+            for curve in [Curve.linear, .constantPower, .sCurve, .easeIn, .easeOut, .exp, .log] {
+                for latency in [8, 48, 96, 160] {
+                    var sim = Sim(.tempo(1), start, -0.022, 0, 3, Lane.tempoStep(bpm: bpm), curve)
+                    for ms in stride(from: 0, through: 7000, by: 8) { try sim.tick(ms, delay: latency) }
+                    precondition(sim.completed, "\(curve) at \(bpm) BPM never arrived")
+                }
+            }
+        }
+        // Set 19: counting 1/12 % per press on a 140 BPM song ends in the live
+        // failure, "stopped following its automation".
+        var miscounted = false
+        for goal in [-0.043, -0.022, 0.021, 0.042] {
+            var sim = Sim(.tempo(1), start, 0, goal, 8, Lane.tempoStep(bpm: 140), .sCurve)
+            sim.q = 0.01 / 12
+            do { for ms in stride(from: 0, through: 13000, by: 8) { try sim.tick(ms, delay: 48) } }
+            catch is BridgeIssue { miscounted = true }
+        }
+        precondition(miscounted, "the replay no longer shows what a wrong step does")
         print("PASS · tempo arrives through a rounded display")
         // A step learned too small (a rounded display): adopt the reading and
         // never travel more than the presses of one read interval past the goal.

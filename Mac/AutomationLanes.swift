@@ -110,10 +110,14 @@ struct CrossfaderTakeover: LocalizedError {
 }
 
 extension Lane {
-    /// One tempo press in djay 6.0.2 is 1/12 %, not the 0.1 % its display
-    /// suggests: 25 presses read 2.1 %, 50 read 4.2 % (measured live 22 Dec,
-    /// paused and playing, no press lost at any cadence).
-    static let tempoStep = 0.01 / 12
+    /// One tempo press in djay 6.0.2 moves the song by 0.1 BPM, so its size as
+    /// a pitch depends on the song's own BPM. Measured live 22 Dec: 20, 40 and
+    /// 60 presses read 1.5, 3.0 and 4.5 % at 134 BPM, and 1.4, 2.8 and 4.2 %
+    /// at 140 BPM. (An earlier fixed 1/12 % was only right at 120 BPM.)
+    static func tempoStep(bpm: Double?) -> Double {
+        guard let bpm, (40...250).contains(bpm) else { return 0.1 / 125 }
+        return 0.1 / bpm
+    }
     /// How far a rounded display can be from the real value.
     var displayError: Double {
         if case .tempo = self { return 0.0005 }
@@ -212,7 +216,7 @@ struct Ramp {
             if ahead && learned == nil {
                 stalledSince = nil
                 sent = nearest
-            } else if abs(nearest - sent) > q * 0.6 && learned == nil {
+            } else if abs(nearest - sent) > max(q * 0.6, rounding + 0.00001) && learned == nil {
                 if moved || stalledSince == nil { stalledSince = now }
                 if let stalledSince, elapsed(stalledSince) >= 0.6 {
                     throw BridgeIssue("The \(lane) stopped following its automation.")
@@ -220,7 +224,9 @@ struct Ramp {
                 if nearlyThere || sinceSend >= 0.25 { return (false, nil) }
             } else {
                 stalledSince = nil
-                sent = nearest
+                // Behind a rounded display, a late reading and a hidden offset
+                // look the same: correct only once the last press has landed.
+                if rounding == 0 || sinceSend >= 0.25 { sent = nearest }
             }
             if t >= 1 && abs(actual - to) <= q * 0.501 && abs(nearest - sent) <= q * 0.501,
                // A rounded display can already show the goal while the last

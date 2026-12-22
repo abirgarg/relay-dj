@@ -9,7 +9,7 @@
 (function (root) {
     const T = root.RelayTechniques || (root.RelayTechniques = {});
 
-    const NUDGE_PCT = 1 / 6;        // a live pulse is two presses of 1/12 % each
+    const NUDGE_BPM = 0.2;          // a live pulse is two presses of 0.1 BPM each
     const TOLERANCE_MS = 15;        // a kick flam starts to be audible around here
     const SLIP_FRACTION = 0.45;     // never "nudge" away half a beat: that's a grid problem
     const RESIDUAL_PCT = 0.05;      // what a tempo display rounded to 0.1 % can hide
@@ -22,10 +22,10 @@
     /// Offline estimate. The live fallback always uses a single step.
     /// offsetMs: measured phase offset (positive = incoming late).
     /// bpm: live tempo, only used to refuse beat slips.
-    /// bendPct: tempo change per pulse in percent (1/6 for nudge keys).
+    /// bendPct: tempo change per pulse in percent (by default the two-press nudge).
     /// maxMs: the longest the bend may be held (from the step's hold limit).
     /// Returns {fix, dir, presses, pct, holdMs, correctedMs, residualMs, reason}.
-    function phaseFix({ offsetMs, bpm, bendPct = NUDGE_PCT, maxMs = 1500, maxPresses = 1,
+    function phaseFix({ offsetMs, bpm, bendPct = 100 * NUDGE_BPM / bpm, maxMs = 1500, maxPresses = 1,
                         minHoldMs = 120, toleranceMs = TOLERANCE_MS } = {}) {
         const none = reason => ({ fix: false, dir: 0, presses: 0, pct: 0, holdMs: 0, correctedMs: 0,
                                   residualMs: finite(offsetMs) ? Math.abs(offsetMs) : 0, reason });
@@ -115,7 +115,7 @@
         return align({ at: from + WARMUP_BEATS + 1, toleranceMs });
     }
 
-    const api = { NUDGE_PCT, TOLERANCE_MS, WARMUP_BEATS, phaseFix, driftPerBar, needsWatch, align, bend, watch, forLayer };
+    const api = { NUDGE_BPM, TOLERANCE_MS, WARMUP_BEATS, phaseFix, driftPerBar, needsWatch, align, bend, watch, forLayer };
     T.jog = api;
     if (typeof module !== "undefined") module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

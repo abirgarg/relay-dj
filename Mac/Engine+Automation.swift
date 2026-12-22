@@ -19,7 +19,7 @@ extension Engine {
     func laneQuantum(_ lane: Lane) -> Double {
         switch lane {
         case .crossfader: return 0.02
-        case .tempo: return Lane.tempoStep
+        case .tempo(let d): return Lane.tempoStep(bpm: decks[d].bpm)
         default: return automation.quantum[lane.kind] ?? 0.05
         }
     }

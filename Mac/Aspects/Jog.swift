@@ -7,7 +7,8 @@ struct JogState {
         let up: Bool
         let paused: Bool
         var returning = false
-        /// One press is 1/12 % behind a 0.1 % display, so it can be invisible.
+        /// One press is 0.1 BPM (0.07 % at 140) behind a 0.1 % display, so it
+        /// can be invisible.
         /// Two always show, as one or two tenths.
         static let presses = 2
         func reached(_ actual: Double) -> Bool {
