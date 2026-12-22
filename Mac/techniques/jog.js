@@ -9,10 +9,10 @@
 (function (root) {
     const T = root.RelayTechniques || (root.RelayTechniques = {});
 
-    const NUDGE_PCT = 0.1;          // one tempo nudge key = 0.1 %
+    const NUDGE_PCT = 1 / 6;        // a live pulse is two presses of 1/12 % each
     const TOLERANCE_MS = 15;        // a kick flam starts to be audible around here
     const SLIP_FRACTION = 0.45;     // never "nudge" away half a beat: that's a grid problem
-    const RESIDUAL_PCT = 0.05;      // tempo matching to 0.1 % steps leaves up to half a step
+    const RESIDUAL_PCT = 0.05;      // what a tempo display rounded to 0.1 % can hide
     const WARMUP_BEATS = 32;        // a fresh incoming grid is trusted after ~14 s of display seconds
 
     const finite = x => typeof x === "number" && Number.isFinite(x);
@@ -22,7 +22,7 @@
     /// Offline estimate. The live fallback always uses a single step.
     /// offsetMs: measured phase offset (positive = incoming late).
     /// bpm: live tempo, only used to refuse beat slips.
-    /// bendPct: tempo change per press in percent (0.1 for nudge keys).
+    /// bendPct: tempo change per pulse in percent (1/6 for nudge keys).
     /// maxMs: the longest the bend may be held (from the step's hold limit).
     /// Returns {fix, dir, presses, pct, holdMs, correctedMs, residualMs, reason}.
     function phaseFix({ offsetMs, bpm, bendPct = NUDGE_PCT, maxMs = 1500, maxPresses = 1,

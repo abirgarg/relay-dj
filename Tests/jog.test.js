@@ -38,13 +38,13 @@ test("phaseFix picks the gentlest bend that fits and corrects exactly", () => {
             assert.ok(Math.abs(f.correctedMs + f.residualMs - Math.abs(offsetMs)) < 0.2);
             if (f.presses > 1) {
                 // One press fewer must not have fitted.
-                assert.ok(Math.abs(offsetMs) / ((f.presses - 1) * 0.001) > maxMs || f.presses === 20);
+                assert.ok(Math.abs(offsetMs) / ((f.presses - 1) / 600) > maxMs || f.presses === 20);
             }
             if (f.reason === "full") assert.ok(f.residualMs <= 1);
         }
     }
     const f = jog.phaseFix({ offsetMs: 20, bpm: 128, maxMs: 2000, maxPresses: 20 });
-    assert.deepEqual([f.presses, f.holdMs, f.pct], [10, 2000, 1]);
+    assert.deepEqual([f.presses, f.holdMs, f.pct], [7, 1714, 1.167]);
     assert.equal(f.reason, "full");
 });
 
@@ -52,8 +52,8 @@ test("phaseFix caps the bend and reports what is left", () => {
     const f = jog.phaseFix({ offsetMs: 100, bpm: 126, maxMs: 1000, maxPresses: 10 });
     assert.equal(f.presses, 10);
     assert.equal(f.holdMs, 1000);
-    assert.equal(f.correctedMs, 10);
-    assert.equal(f.residualMs, 90);
+    assert.equal(f.correctedMs, 16.7);
+    assert.equal(f.residualMs, 83.3);
     assert.equal(f.reason, "partial");
 });
 
@@ -135,7 +135,7 @@ test("forLayer stays out of synced and short layers", () => {
 
 test("default estimate is a partial single step and bad watch spans are rejected", () => {
     const f = jog.phaseFix({ offsetMs: 35, bpm: 128 });
-    assert.deepEqual([f.presses, f.pct, f.correctedMs, f.reason], [1, 0.1, 1.5, "partial"]);
+    assert.deepEqual([f.presses, f.pct, f.correctedMs, f.reason], [1, 0.167, 2.5, "partial"]);
     for (const beats of [NaN, Infinity, 0, -1, 4097]) assert.deepEqual(jog.watch({ beats }), []);
     assert.deepEqual(jog.bend({ dir: 0 }), []);
 });
@@ -173,7 +173,7 @@ class Engine {
     func tempoAllowsJog(_ d: Int) -> Bool { allowed }
     func ownsPair() -> Bool { true }
     func rampActive(_ lane: Lane) -> Bool { false }
-    func laneValue(_ lane: Lane) -> Double? { pitch }
+    func laneValue(_ lane: Lane) -> Double? { (pitch * 1000).rounded() / 1000 }
     func feature(_ name: String, _ d: Int, _ value: String) {}
     func seconds(since: ContinuousClock.Instant) -> Double { time }
     func sampleGrid(_ d: Int) {}
@@ -182,7 +182,7 @@ class Engine {
     func press(_ k: Key) throws {
         if case let .tempo(d, up) = k {
             writes.append((d + 1) * (up ? 1 : -1))
-            if ignore != writes.count { pitch += up ? 0.001 : -0.001 }
+            if ignore != (writes.count + 1) / 2 { pitch += (up ? 0.01 : -0.01) / 12 }   // a lost pulse
         }
     }
     func run(_ action: String = "jog.align", _ d: Int = 1, _ limit: Double = 3) async throws {
@@ -216,7 +216,7 @@ class Engine {
         e.drift = drift(40)
         try await e.run("jog.bend")
         try await e.run("jog.align", 0)
-        precondition(e.writes == [-2,2,1,-1,2,-2,-1,1] && abs(e.pitch - 0.012) < 1e-8)
+        precondition(e.writes == [-2,-2,2,2,1,1,-1,-1,2,2,-2,-2,-1,-1,1,1] && abs(e.pitch - 0.012) < 1e-8)
         for failed in 1...3 {
             let f = Engine()
             f.drift = drift(50)
@@ -224,14 +224,14 @@ class Engine {
             f.takeover = failed == 3
             do { try await f.run(); fatalError("missing failure") } catch {}
             await f.cleanUpJog()
-            precondition(f.writes == (failed == 2 ? [2,-2] : [2]))
+            precondition(f.writes == (failed == 2 ? [2,2,-2,-2] : [2,2]))
         }
         let parked = Engine()
         do { try await parked.extrasJog { _, body in try await body() }; fatalError() } catch {}
         precondition(parked.writes.isEmpty)
         parked.paused = true
         try await parked.extrasJog { _, body in try await body() }
-        precondition(parked.writes == [2,-2,-2,2] && parked.jogState.pending == nil)
+        precondition(parked.writes == [2,2,-2,-2,-2,-2,2,2] && parked.jogState.pending == nil)
     }
 }
 `);

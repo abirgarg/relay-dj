@@ -27,6 +27,7 @@ final class Mixer {
     func read(_ d: Int) -> DeckReading {
         var r = decks[d]
         r.tempo = r.bpm! * (1 + r.pitch!)
+        r.pitch = (r.pitch! * 1000).rounded() / 1000      // djay's display
         return r
     }
     func toggleState(_ name: String, _ d: Int) -> Bool? {
@@ -69,7 +70,7 @@ final class Mixer {
             decks[d].sync = true
             decks[other].sync = true
             let pitch = read(other).tempo! / decks[d].bpm! - 1
-            decks[d].pitch = (pitch * 1000).rounded() / 1000
+            decks[d].pitch = pitch       // exact; only the display is rounded
         }
     }
     func nudge(_ d: Int, up: Bool) throws {
@@ -79,7 +80,7 @@ final class Mixer {
         precondition(!decks.allSatisfy { $0.playing }, "nudge during the layer")
         if decks[d].sync { linkedNudges += 1 }
         // djay 6.0.2 nudges never extinguish SYNC.
-        decks[d].pitch! += up ? 0.001 : -0.001
+        decks[d].pitch! += up ? Lane.tempoStep : -Lane.tempoStep
         nudges += 1
     }
 }
@@ -121,7 +122,7 @@ final class Engine {
     func automationTick() throws {
         for (lane, ramp) in automation.ramps {
             var next = ramp
-            let result = try next.advance(at: mixer.now, quantum: 0.001, learn: false, gap: 0.04,
+            let result = try next.advance(at: mixer.now, quantum: Lane.tempoStep, learn: false, gap: 0.04,
                 read: { self.laneValue(lane) }, send: { try self.mixer.nudge(lane.deck!, up: $0) })
             automation.ramps[lane] = result.finished ? nil : next
         }
@@ -173,12 +174,12 @@ extension Engine {
             default: try await performTempo(s, ctx)
             }
         }
-        let linked = mixer.decks[into].pitch!
+        let linked = mixer.read(into).pitch!      // as displayed, like Relay sees it
         mixer.decks[out].playing = false
         flowState.live = into
         await tidyTempo(out)
         precondition(!mixer.decks[out].sync && !ownedSync.contains(out))
-        precondition(abs(mixer.decks[out].pitch! - tempoState.originalPitch[out]!) < 0.0005)
+        precondition(abs(mixer.read(out).pitch! - tempoState.originalPitch[out]!) < 0.0005)
         if !finish {
             try await idle(12)
             precondition(glideDeck == into && tempoState.gliding == into && rampActive(.tempo(into)))
@@ -188,7 +189,7 @@ extension Engine {
         await glideStep()
         precondition(glideDeck == nil && tempoState.gliding == nil && !rampsActive)
         precondition(tempoState.requestedBpm == nil && evidence!.failures.isEmpty, "\(evidence!.failures)")
-        let pitch = mixer.decks[into].pitch!
+        let pitch = mixer.read(into).pitch!
         if name == "first" { precondition(abs(pitch - 0.005) < 0.0005, "one percent cap") }
         if name == "blend" { precondition(abs(pitch + 0.003) < 0.0005, "lost 121.6 BPM target") }
         if ["second", "third"].contains(name) { precondition(abs(pitch) < 0.0005, "release at own tempo") }
@@ -210,7 +211,7 @@ extension Engine {
         precondition(evidence!.syncAfter == initialSync && evidence!.syncKept == [])
         precondition(mixer.decks.map(\.keyLock) == locks)
         for d in 0...1 where !mixer.decks[d].sync {
-            precondition(abs(mixer.decks[d].pitch! - tempoState.originalPitch[d]!) < 0.0005,
+            precondition(abs(mixer.read(d).pitch! - tempoState.originalPitch[d]!) < 0.0005,
                          "lost deck \(d + 1)'s original pitch")
         }
     }

@@ -7,7 +7,13 @@ struct JogState {
         let up: Bool
         let paused: Bool
         var returning = false
-        var target: Double { pitch + (up ? 0.001 : -0.001) }
+        /// One press is 1/12 % behind a 0.1 % display, so it can be invisible.
+        /// Two always show, as one or two tenths.
+        static let presses = 2
+        func reached(_ actual: Double) -> Bool {
+            let tenths = (actual - pitch) * 1000 * (up ? 1 : -1)
+            return tenths > 0.9 && tenths < 2.1
+        }
     }
     var pending: Pulse?
 
@@ -37,14 +43,18 @@ extension Engine {
         return abs(actual - target) < 0.000001
     }
 
-    private func confirmJog(_ d: Int, _ target: Double) async throws {
+    private func jogMoved(_ p: JogState.Pulse) -> Bool {
+        laneValue(.tempo(p.deck)).map(p.reached) ?? false
+    }
+
+    private func confirmJog(_ d: Int, _ arrived: () -> Bool) async throws {
         guard let link else { throw CancellationError() }
         // djay redraws the tempo readout about once a second.
         for _ in 0..<110 {
-            if jogAt(d, target) { return }
+            if arrived() { return }
             try await link.wait(0.01)
         }
-        guard jogAt(d, target) else { throw BridgeIssue("Jog pitch unverified on deck \(d + 1).") }
+        guard arrived() else { throw BridgeIssue("Jog pitch unverified on deck \(d + 1).") }
     }
 
     private func restoreJog() async throws {
@@ -53,13 +63,13 @@ extension Engine {
         if p.paused { try requirePausedDecks() }
         if !p.returning {
             // Never chase a changed pitch, a new song, or another owner's SYNC.
-            guard let link, jogAvailable(d), jogAt(d, p.target) else {
+            guard let link, jogAvailable(d), jogMoved(p) else {
                 throw BridgeIssue("Can't safely reverse the jog on deck \(d + 1).")
             }
-            try link.press(.tempo(d, up: !p.up))
             jogState.pending?.returning = true
+            for _ in 0..<JogState.Pulse.presses { try link.press(.tempo(d, up: !p.up)) }
         }
-        try await confirmJog(d, p.pitch)
+        try await confirmJog(d) { jogAt(d, p.pitch) }
         jogState.pending = nil
         evidence?.feature("jog", d, "original pitch restored")
     }
@@ -83,11 +93,11 @@ extension Engine {
         }
         let p = JogState.Pulse(deck: d, pitch: pitch, up: up, paused: paused)
         let sent = ContinuousClock.now
-        try link.press(.tempo(d, up: up))
         jogState.pending = p
         do {
-            try await confirmJog(d, p.target)
-            evidence?.feature("jog", d, up ? "+0.1% verified" : "-0.1% verified")
+            for _ in 0..<JogState.Pulse.presses { try link.press(.tempo(d, up: up)) }
+            try await confirmJog(d) { jogMoved(p) }
+            evidence?.feature("jog", d, up ? "+2 steps verified" : "-2 steps verified")
             while seconds(since: sent) < hold {
                 try await link.wait(min(0.01, max(0, hold - seconds(since: sent))))
                 if !paused { sampleGrid(0); sampleGrid(1) }
@@ -133,7 +143,7 @@ extension Engine {
     func extrasJog(_ attempt: (String, () async throws -> Void) async throws -> Void) async throws {
         try requirePausedDecks()
         for up in [true, false] {
-            try await attempt("Jog · deck 2 \(up ? "+" : "−")0.1% and return") {
+            try await attempt("Jog · deck 2 \(up ? "+" : "−")2 tempo steps and return") {
                 try await jogPulse(1, up: up, paused: true, duration: 0.15, start: .now, budget: 3)
             }
             try requirePausedDecks()

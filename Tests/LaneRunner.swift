@@ -38,7 +38,9 @@ struct LaneRunner {
             var slice = ramp
             let result = try slice.advance(at: target, quantum: q, learn: learn, gap: gap, read: {
                 lastRead = ms
-                return unavailable ? nil : position
+                if unavailable { return nil }
+                // djay shows tempo rounded to 0.1 %.
+                return ramp.lane.kind == "tempo" ? (position * 1000).rounded() / 1000 : position
             }, send: { up in
                 sends += 1
                 if !frozen { deliveries.append((ms + delay, up ? hardware : -hardware)) }
@@ -47,7 +49,8 @@ struct LaneRunner {
             if let step = result.quantum { q = step; learn = false }
             if result.finished {
                 precondition(lastRead == ms, "finished without fresh readback")
-                precondition(abs(position - ramp.to) <= hardware * 0.501, "wrong final reading")
+                let slack = max(hardware * 0.501, ramp.lane.displayError + 0.000001)
+                precondition(abs(position - ramp.to) <= slack, "wrong final reading")
                 precondition(deliveries.isEmpty, "finished while steps were still queued")
                 completed = true
             }
@@ -67,7 +70,7 @@ struct LaneRunner {
                     Sim(.volume(1), start, 1, 0.87, 1, 0.01, curve, learn: true),
                     Sim(.gain(0), start, 0.42, 0.52, 1, 0.02, curve, learn: true),
                     Sim(.filter(0), start, 0.5, 0.7, 2, 0.05, curve, learn: true),
-                    Sim(.tempo(1), start, -0.022, 0, 3, 0.001, curve)
+                    Sim(.tempo(1), start, -0.022, 0, 3, Lane.tempoStep, curve)
                 ]
                 for ms in stride(from: 0, through: 5200, by: 8) {
                     for i in live.indices { try live[i].tick(ms, delay: latency) }
@@ -115,6 +118,20 @@ struct LaneRunner {
             fatalError("Missing dispatch accepted")
         } catch is BridgeIssue { precondition(missing.sends == 1 && !missing.completed) }
 
+        // djay's tempo step is 1/12 % behind a 0.1 % display. Long meetings
+        // must arrive from any hidden offset (SYNC leaves arbitrary pitches).
+        for goal in [-0.043, -0.022, -0.001, 0.001, 0.021, 0.042] {
+            for hidden in [-0.00045, -0.0002, 0, 0.0003, 0.00049] {
+                for latency in [8, 48, 160] {
+                    var sim = Sim(.tempo(1), start, 0, goal, 8, Lane.tempoStep, .sCurve)
+                    sim.position = hidden
+                    for ms in stride(from: 0, through: 11000, by: 8) { try sim.tick(ms, delay: latency) }
+                    precondition(sim.completed, "tempo \(goal) from \(hidden) never arrived")
+                    precondition(sim.sends <= Int(abs(goal) / Lane.tempoStep) + 6, "tempo hunted: \(sim.sends)")
+                }
+            }
+        }
+        print("PASS · tempo arrives through a rounded display")
         // A step learned too small (a rounded display): adopt the reading and
         // never travel more than the presses of one read interval past the goal.
         for up in [true, false] {

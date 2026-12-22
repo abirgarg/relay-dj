@@ -109,6 +109,18 @@ struct CrossfaderTakeover: LocalizedError {
     }
 }
 
+extension Lane {
+    /// One tempo press in djay 6.0.2 is 1/12 %, not the 0.1 % its display
+    /// suggests: 25 presses read 2.1 %, 50 read 4.2 % (measured live 22 Dec,
+    /// paused and playing, no press lost at any cadence).
+    static let tempoStep = 0.01 / 12
+    /// How far a rounded display can be from the real value.
+    var displayError: Double {
+        if case .tempo = self { return 0.0005 }
+        return 0
+    }
+}
+
 struct Ramp {
     let lane: Lane
     let from: Double
@@ -185,17 +197,22 @@ struct Ramp {
             // A timeout cannot distinguish a missed input from delayed AX.
             // Retain the projected position until confirmed or fail closed.
             let moved = abs(actual - (lastMeasured ?? from)) > q * 0.25
+            // A rounded display only narrows down where the control is. Keep
+            // the exact press count while it agrees; else take the nearest
+            // value that the display allows.
+            let rounding = lane.displayError
+            let nearest = min(actual + rounding, max(actual - rounding, sent))
             lastMeasured = actual
             // A lagging display can only trail the commands. A reading past
             // them means the learned step is too small: adopt it, send no more.
             // Just after a reversal, a late reading looks the same: wait it out.
             let settledDirection = reversedAt.map { elapsed($0) >= 0.5 } ?? true
             let ahead = lane != .crossfader && settledDirection &&
-                (lastUp.map { (actual - sent) * ($0 ? 1 : -1) > q * 0.6 } ?? false)
+                (lastUp.map { (nearest - sent) * ($0 ? 1 : -1) > q * 0.6 } ?? false)
             if ahead && learned == nil {
                 stalledSince = nil
-                sent = actual
-            } else if abs(actual - sent) > q * 0.6 && learned == nil {
+                sent = nearest
+            } else if abs(nearest - sent) > q * 0.6 && learned == nil {
                 if moved || stalledSince == nil { stalledSince = now }
                 if let stalledSince, elapsed(stalledSince) >= 0.6 {
                     throw BridgeIssue("The \(lane) stopped following its automation.")
@@ -203,9 +220,12 @@ struct Ramp {
                 if nearlyThere || sinceSend >= 0.25 { return (false, nil) }
             } else {
                 stalledSince = nil
-                sent = actual
+                sent = nearest
             }
-            if t >= 1 && abs(actual - to) <= q * 0.501 && abs(actual - sent) <= q * 0.501 { return (true, learned) }
+            if t >= 1 && abs(actual - to) <= q * 0.501 && abs(nearest - sent) <= q * 0.501,
+               // A rounded display can already show the goal while the last
+               // press is still on its way.
+               rounding == 0 || sinceSend >= 0.2 { return (true, learned) }
         }
         if learningFrom != nil { return (false, nil) }
         let behind = target - sent

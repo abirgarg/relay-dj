@@ -86,7 +86,7 @@ test("Swift rides restore the exact offset at every interruption and refuse stal
     const clocks = lanes.slice(lanes.indexOf("enum Curve:"), lanes.indexOf("struct TickHistogram"));
     const program = [
         "import Foundation",
-        "enum Lane: Hashable { case crossfader, volume(Int), gain(Int) }",
+        "enum Lane: Hashable { case crossfader, volume(Int), gain(Int), tempo(Int) }",
         "struct BridgeIssue: Error { init(_ text: String) {} }",
         policy, clocks,
         `

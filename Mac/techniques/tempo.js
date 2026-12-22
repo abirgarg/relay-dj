@@ -150,7 +150,7 @@
     //   mode "match" — no SYNC: a faster incoming plays at its own tempo and
     //                  the live deck rides up to it; a slower one is lifted
     //                  to the live tempo. Nothing slows down.
-    // Pitches are fractions rounded to djay's 0.1 % nudge.
+    // Pitches are fractions rounded to djay's 0.1 % display.
     function syncPlan(outBpm, inBpm, { outLive = outBpm, inLive = inBpm, sync = true, style } = {}) {
         const live = outLive;
         const reason = auditionReasonV2(style, outBpm, inBpm, { live, inLive, requireKnown: true });

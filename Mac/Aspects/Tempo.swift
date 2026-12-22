@@ -31,7 +31,7 @@ struct TempoState {
             && change > -0.06 + 1e-10 && change <= 0.06 + 1e-10
     }
 
-    /// Round to djay's 0.1 % nudge and keep strictly inside (−6 %, +6 %].
+    /// Round to djay's 0.1 % display and keep strictly inside (−6 %, +6 %].
     static func quantize(_ pitch: Double) -> Double {
         min(maxPitch, max(-0.059, (pitch * 1000).rounded() / 1000))
     }
