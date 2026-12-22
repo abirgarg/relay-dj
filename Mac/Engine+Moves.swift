@@ -485,8 +485,9 @@ extension Engine {
             throw BridgeIssue("No readable clock before incoming Play.")
         }
         movesState.incomingClockBefore = value
-        flowState.progress[deck] = PlaybackProgress()
-        _ = flowState.progress[deck].observe(remaining: value, at: seconds(since: started))
+        let now = seconds(since: started)
+        flowState.progress[deck] = PlaybackProgress(startingAt: now)
+        _ = flowState.progress[deck].observe(remaining: value, at: now)
     }
 
     /// Read the same whole-second counter in either of djay's clock modes.
@@ -516,6 +517,7 @@ extension Engine {
                 movesState.incomingMotionSeconds = now
             }
         case .seek:
+            note("Deck \(deck + 1) clock moved \(Int((flowState.progress[deck].jump ?? 0).rounded())) s at once")
             flowState.hasControl = false
             throw BridgeIssue("The incoming clock jumped during the mix. Control released.")
         case .stalled:

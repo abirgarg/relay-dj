@@ -11,6 +11,13 @@ struct PlaybackProgress {
     private var samples = 0
     private var lastSampleCounted = 0.0
     private(set) var advancedAt: Double?
+    /// Seconds the clock moved at the last unexpected jump (positive = forward).
+    private(set) var jump: Double?
+    /// Set for a deck that Relay is about to start. djay then shifts the song
+    /// onto the beat, which can turn its whole-second clock back by one.
+    private var alignUntil: Double?
+
+    init(startingAt time: Double? = nil) { alignUntil = time.map { $0 + 1.5 } }
 
     mutating func observe(remaining value: Double?, at time: Double, looping: Bool = false) -> Reading {
         guard time.isFinite, time >= 0, let value, value.isFinite, value > 0,
@@ -24,7 +31,11 @@ struct PlaybackProgress {
             return .waiting
         }
         let change = before - value
-        if change < -0.5 || change > 2 + (time - last) * 1.5 { return .seek }
+        if let end = alignUntil, advancedAt == nil, time <= end, change < -0.5, change >= -1.01 {
+            alignUntil = nil            // once only
+            return .waiting
+        }
+        if change < -0.5 || change > 2 + (time - last) * 1.5 { jump = change; return .seek }
         if change >= 0.9 {
             advancedAt = time
             unchangedSince = time

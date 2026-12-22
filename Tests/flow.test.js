@@ -70,6 +70,24 @@ test("offline Swift simulation of starts, stop signals, tempo edges and phrase r
         precondition(play.observe(remaining: 27, at: 5) == .seek)
         precondition(play.observe(remaining: 35, at: 6) == .seek)
         precondition(play.observe(remaining: 0, at: 7) == .unknown)
+        // Right after Relay's own Play the clock may turn back one second, once.
+        var aligned = PlaybackProgress(startingAt: 10)
+        precondition(aligned.observe(remaining: 48, at: 10) == .waiting)
+        precondition(aligned.observe(remaining: 49, at: 10.3) == .waiting)
+        precondition(aligned.observe(remaining: 48, at: 11.2) == .advanced)
+        precondition(aligned.observe(remaining: 49, at: 11.3) == .seek && aligned.jump == -1)
+        for (value, time) in [(50.0, 10.3), (49, 11.6), (40, 10.3)] {     // two seconds, too late, forward
+            var p = PlaybackProgress(startingAt: 10)
+            _ = p.observe(remaining: 48, at: 10)
+            precondition(p.observe(remaining: value, at: time) == .seek)
+        }
+        var twice = PlaybackProgress(startingAt: 10)
+        for (value, want) in [(48.0, PlaybackProgress.Reading.waiting), (49, .waiting), (50, .seek)] {
+            precondition(twice.observe(remaining: value, at: 10.1) == want)
+        }
+        var plain = PlaybackProgress()
+        _ = plain.observe(remaining: 48, at: 10)
+        precondition(plain.observe(remaining: 49, at: 10.3) == .seek)
         precondition(!FlowPolicy.inLane(140, 70))
         precondition(!FlowPolicy.inLane(90, 180))
         precondition(!FlowPolicy.inLane(0, 0))
