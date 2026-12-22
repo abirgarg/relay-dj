@@ -7,6 +7,8 @@ import ApplicationServices
 // field focused, inside the session deadline and not cancelled, and in front
 // unless the session runs in the background. Keystrokes are posted to djay's
 // process only, so they never reach the app you are working in.
+// One exception, set by the owner: closeLoadAlert() may press OK on djay's
+// "Could not load track" alert while a song that Relay asked for is loading.
 @MainActor
 final class DjayLink {
     let app: NSRunningApplication
@@ -22,6 +24,12 @@ final class DjayLink {
     var sessionGate: (() throws -> Void)?
     var automationPulse: (() throws -> Void)?
     var automationActive: (() -> Bool)?
+    /// True only while a song that Relay itself asked for is still loading.
+    var loadExpected: (() -> Bool)?
+    /// "Could not load track" alerts closed, in total and since the last good load.
+    private(set) var loadAlerts = 0
+    private(set) var loadAlertsInARow = 0
+    func songLoaded() { loadAlertsInARow = 0 }
     private(set) var cancelled = false
     /// Mixing while djay sits behind other apps: djay isn't brought forward
     /// and needn't be in front. Every other check still applies.
@@ -105,8 +113,8 @@ final class DjayLink {
     /// one dispatch, last, so a delivered shortcut can never be replayed.
     /// All other errors (including user input, timeout and cancellation) exit.
     func recoveringWindow<T>(_ body: () throws -> T) async throws -> T {
-        let limit = min(deadline, .now.advanced(by: .seconds(2.5)))
-        var waiting = false
+        var limit = min(deadline, .now.advanced(by: .seconds(2.5)))
+        var waiting = false, closedAlert = false
         while true {
             do {
                 try ensureControl()
@@ -117,6 +125,10 @@ final class DjayLink {
                 }
                 return result
             } catch is WindowUnavailable {
+                if !closedAlert, try closeLoadAlert() {
+                    closedAlert = true          // one press; a second alert here releases
+                    limit = min(deadline, .now.advanced(by: .seconds(2.5)))
+                }
                 guard ContinuousClock.now < limit else { throw WindowUnavailable() }
                 if !waiting { log?("Waiting for djay’s main window"); waiting = true }
                 try await Task.sleep(for: .milliseconds(60))
@@ -127,6 +139,23 @@ final class DjayLink {
                 // No pulse, input or extension of the session while waiting.
             }
         }
+    }
+
+    /// Presses OK on djay's "Could not load track" alert, and on nothing else.
+    /// ensureControl() cannot pass while an alert is up, so every one of its
+    /// other checks is repeated here.
+    private func closeLoadAlert() throws -> Bool {
+        try Task.checkCancellation()
+        guard loadExpected?() == true, loadAlertsInARow < 3,
+              !cancelled, remaining > 0, AXIsProcessTrusted(), !app.isTerminated, app.processIdentifier == pid,
+              app.bundleIdentifier == DjayApp.identifier, ownerIs(root, pid),
+              background || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let ok = LoadAlert.okButton(root, pid) else { return false }
+        loadAlerts += 1
+        loadAlertsInARow += 1
+        guard AXUIElementPerformAction(ok, "AXPress" as CFString) == .success else { return false }
+        log?("djay could not load a song · closed its alert")
+        return true
     }
 
     private static let blockingRoles: Set<String> = ["AXSheet", "AXDialog", "AXPopover", "AXTextField", "AXTextArea",

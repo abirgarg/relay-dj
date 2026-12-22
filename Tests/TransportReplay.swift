@@ -52,6 +52,7 @@ final class Engine: DeckOps {
     var link: Engine? { self }
     var cancelled = false
     var automationActive: (() -> Bool)?
+    var loadExpected: (() -> Bool)?
     var automationPulse: (() throws -> Void)?
     var lateness = TickHistogram(), activeLateness = TickHistogram(), idleLateness = TickHistogram()
     var pulses = PulseSchedule()

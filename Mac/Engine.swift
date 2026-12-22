@@ -176,6 +176,7 @@ final class Engine: ObservableObject, DeckOps {
             e.history = log
             e.extra["windowRecoveries"] = link?.windowRecoveries ?? 0
             e.extra["loadSkips"] = flowState.loadSkips
+            e.extra["loadAlertsClosed"] = link?.loadAlerts ?? 0
             e.extra["runwayMoves"] = flowState.runwayMoves
             e.extra["hiddenWindow"] = checkWindowHidden
             e.extra["elapsedSeconds"] = seconds(since: started)

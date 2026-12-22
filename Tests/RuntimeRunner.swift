@@ -139,6 +139,25 @@ enum RuntimeRunner {
         e.failure = "released"
         precondition(e.verdict(js) == "FAILED")
         precondition(engine.link == nil && engine.djay == nil)
+        // The only alert Relay may close, exactly as djay 6.0.2 showed it live.
+        typealias N = LoadAlert.Node
+        func alert(_ nodes: [N], role: String = "AXWindow", subrole: String = "AXDialog", modal: Bool = true) -> Bool {
+            LoadAlert.matches(role: role, subrole: subrole, modal: modal, nodes: nodes)
+        }
+        let icon = N(role: "AXImage", text: "djay Pro alert"), title = N(role: "AXStaticText", text: "Could not load track")
+        let detail = N(role: "AXStaticText", text: "Access to file is temporarily not available. Error Code: -1005")
+        let ok = N(role: "AXButton", text: "OK")
+        precondition(alert([icon, title, detail, ok]) && alert([title, ok]))
+        precondition(alert([N(role: "AXButton", subrole: "AXCloseButton", text: ""), icon, title, detail, ok]))
+        let wrong: [[N]] = [
+            [], [title], [icon, detail, ok], [detail, title, ok], [title, detail, detail, ok],
+            [title, ok, ok], [title, ok, N(role: "AXButton", text: "Cancel")], [title, N(role: "AXButton", text: "Try Again")],
+            [title, ok, N(role: "AXButton", text: "")], [title, ok, N(role: "AXTextField", text: "")],
+            [title, ok, N(role: "AXCheckBox", text: "Don't show again")], [title, ok, N(role: "AXLink", text: "Subscribe")],
+            [N(role: "AXStaticText", text: "Could not load track."), ok], [N(role: "AXStaticText", text: "Start Free Trial"), ok]]
+        for nodes in wrong { precondition(!alert(nodes)) }
+        precondition(!alert([title, ok], modal: false) && !alert([title, ok], role: "AXSheet"))
+        precondition(!alert([title, ok], subrole: "AXStandardWindow") && !alert([title, ok], subrole: "AXSystemDialog"))
         // The bass is handed over `offset` bars after the entry starts.
         func entry(_ s: [(String, Int)], _ offset: Int) -> Int? {
             FlowPolicy.entry(s.map { SongSection(name: $0.0, bars: $0.1) }, offset: offset)

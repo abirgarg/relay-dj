@@ -220,6 +220,10 @@ test("a timed-out stream is settled and skipped; only that deck's late stream is
     assert.match(settle, /guard still >= 3, let last else/);
     assert.doesNotMatch(settle, /try await pause\(/);
     assert.match(settle, /try await checkLive\(live\)/);
+    // A refused song takes the same path. It is checked after every wait.
+    assert.match(load, /guard link\.loadAlerts != alerts else \{ return \}[\s\S]*?throw StreamUnavailable\(\)/);
+    assert.equal((load.match(/try checkAccepted\(\)/g) || []).length, 3);
+    assert.match(load, /loadedTitles\[deck\] = want\s*link\.songLoaded\(\)/);
     assert.match(flow, /if flowState\.pendingStream == deck \{ flowState\.pendingStream = nil \}/);
 });
 

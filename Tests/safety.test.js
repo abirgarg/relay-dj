@@ -39,6 +39,7 @@ test("every AX write or action is preceded by a guard within three lines", () =>
         lines.forEach((line, i) => {
             if (!/AXUIElement(SetAttributeValue|PerformAction)\(/.test(line)) return;
             if (/AXScrollToVisible/.test(line)) return;               // scrolling the djay list only
+            if (name === "DjayLink.swift" && line.includes('AXUIElementPerformAction(ok, "AXPress"')) return; // tested below
             count++;
             a.ok(lines.slice(Math.max(0, i - 3), i + 1).some(l => /ensureControl\(/.test(l)), name + ":" + (i + 1) + " " + line.trim());
         });
@@ -54,6 +55,25 @@ test("the guard requires djay running in the same window, no dialog or text fiel
     a.match(g, /if !background \{\s*guard let front = NSWorkspace\.shared\.frontmostApplication, front\.processIdentifier == pid/);
     a.match(files["DjayLink.swift"], /let background: Bool/);
     for (const role of ["AXSheet", "AXDialog", "AXTextField", "AXSearchField", "AXMenu"]) a.ok(files["DjayLink.swift"].includes('"' + role + '"'), role);
+});
+
+test("only djay's 'Could not load track' alert may be closed, once, during Relay's own load", () => {
+    const link = files["DjayLink.swift"], ax = files["AX.swift"];
+    a.equal((all.match(/PerformAction\(ok,/g) || []).length, 1);
+    a.equal((all.match(/(?:func|try) closeLoadAlert\(\)/g) || []).length, 2, "one definition, one caller");
+    a.equal((all.match(/okButton\(/g) || []).length, 2);
+    const close = link.split("func closeLoadAlert(")[1].split("private static let blockingRoles")[0];
+    const before = close.split("AXUIElementPerformAction")[0];
+    for (const s of ["Task.checkCancellation()", "loadExpected?() == true", "loadAlertsInARow < 3", "!cancelled", "remaining > 0",
+                     "AXIsProcessTrusted()", "!app.isTerminated", "app.bundleIdentifier == DjayApp.identifier", "ownerIs(root, pid)",
+                     "background || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid", "LoadAlert.okButton(root, pid)"])
+        a.ok(before.includes(s), s);
+    a.match(link, /if !closedAlert, try closeLoadAlert\(\) \{\s*closedAlert = true/);
+    a.match(ax, /static let title = "Could not load track"/);
+    a.match(ax, /texts\.first == title && texts\.count <= 2 && .*== \["OK"\]/);
+    a.match(files["Engine+Flow.swift"], /flow\.hasControl && \(flow\.loadingTitle != nil \|\| flow\.pendingStream != nil\)/);
+    // The ordinary guard still refuses every dialog.
+    a.match(link, /guard let current = currentWindow\(root, pid\) else \{ throw WindowUnavailable\(\) \}/);
 });
 
 test("switching apps (unless in the background), djay quitting, sleep or Release stop the session", () => {

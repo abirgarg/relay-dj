@@ -87,3 +87,41 @@ func currentWindow(_ app: AXUIElement, _ pid: pid_t) -> AXUIElement? {
           axValue(window, "AXModal") as? Bool != true, elements(window, "AXSheets").isEmpty else { return nil }
     return window
 }
+
+/// The one djay alert that Relay may close (owner's decision, 22 Dec 2026):
+/// "Could not load track", when OK is its only button. Everything else that
+/// djay shows still stops Relay.
+enum LoadAlert {
+    static let title = "Could not load track"
+    struct Node { var role: String; var subrole = ""; var text: String }
+
+    static func matches(role: String, subrole: String, modal: Bool, nodes: [Node]) -> Bool {
+        guard role == "AXWindow", subrole == "AXDialog", modal else { return false }
+        let windowControls = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
+        let parts = nodes.filter { !windowControls.contains($0.subrole) }
+        guard parts.allSatisfy({ ["AXImage", "AXStaticText", "AXButton", "AXGroup"].contains($0.role) }) else { return false }
+        let texts = parts.filter { $0.role == "AXStaticText" }.map(\.text)
+        return texts.first == title && texts.count <= 2 && parts.filter { $0.role == "AXButton" }.map(\.text) == ["OK"]
+    }
+
+    /// The alert's OK button, or nil for any other window.
+    @MainActor static func okButton(_ app: AXUIElement, _ pid: pid_t) -> AXUIElement? {
+        guard let window = asElement(axValue(app, "AXFocusedWindow")), ownerIs(window, pid) else { return nil }
+        var found = [(element: AXUIElement, node: Node)]()
+        func walk(_ element: AXUIElement, _ depth: Int) -> Bool {
+            for child in elements(element, "AXChildren") {
+                guard depth < 6, found.count < 24, ownerIs(child, pid) else { return false }
+                let text = ["AXTitle", "AXValue", "AXDescription"].map { axText(child, $0) }.first { !$0.isEmpty } ?? ""
+                found.append((child, Node(role: axText(child, "AXRole"), subrole: axText(child, "AXSubrole"), text: text)))
+                guard walk(child, depth + 1) else { return false }
+            }
+            return true
+        }
+        guard walk(window, 0), elements(window, "AXSheets").isEmpty,
+              matches(role: axText(window, "AXRole"), subrole: axText(window, "AXSubrole"),
+                      modal: axValue(window, "AXModal") as? Bool == true, nodes: found.map(\.node)),
+              let ok = found.first(where: { $0.node.role == "AXButton" && $0.node.text == "OK" })?.element,
+              axValue(ok, "AXEnabled") as? Bool == true else { return nil }
+        return ok
+    }
+}

@@ -17,6 +17,10 @@ extension Engine {
         link.windowRebound = { [weak controls] in controls?.rescan() }
         link.automationActive = { [weak self] in self?.rampsActive == true || self?.crossfaderState.pending != nil }
         link.automationPulse = { [weak self] in try self?.automationTick() }
+        link.loadExpected = { [weak self] in
+            guard let flow = self?.flowState else { return false }
+            return flow.hasControl && (flow.loadingTitle != nil || flow.pendingStream != nil)
+        }
         controls.rescan()
         djay = controls
         until = Date().addingTimeInterval(seconds)
@@ -199,6 +203,14 @@ extension Engine {
             throw BridgeIssue("Can't verify deck \(deck + 1) is silent. Relay won't load it.")
         }
         setDeckState(deck, "Loading")
+        let alerts = link.loadAlerts
+        // djay refused this song and Relay closed the alert: choose another.
+        func checkAccepted() throws {
+            guard link.loadAlerts != alerts else { return }
+            flowState.pendingTitle = normalized(track.title)
+            flowState.previousTitle = normalized(before[deck].title)
+            throw StreamUnavailable()
+        }
         try await link.recoveringWindow { try link.selectRow(track.row, in: table) }
         try await link.wait(0.15)
         let want = normalized(track.title)
@@ -243,6 +255,7 @@ extension Engine {
         let timeout = min(12, max(2, min(startupRoom, preparationTimeAvailable())))
         while seconds(since: began) < timeout {
             try await link.wait(0.12)
+            try checkAccepted()
             let r = djay.read(deck)
             guard let silent = faderToward(deck), silent <= 0.005 else {
                 flowState.hasControl = false
@@ -262,6 +275,7 @@ extension Engine {
             if stable >= 2, seconds(since: began) >= 0.6 { break }
         }
         try await link.recoveringWindow {}
+        try checkAccepted()
         let loaded = djay.read(deck)
         let source = djay.read(other)
         guard let muted = faderToward(deck), muted <= 0.005, source.playKnown,
@@ -298,6 +312,7 @@ extension Engine {
         var r = loaded
         for _ in 0..<12 {
             try await link.wait(0.12)
+            try checkAccepted()
             r = djay.read(deck)
             if r.playKnown, !r.playing, (r.elapsed ?? 99) <= 1.5 { break }
         }
@@ -308,6 +323,7 @@ extension Engine {
         evidence?.loads.append(LoadSample(deck: deck + 1, titleMatched: true, autoPlayed: autoPlayed, paused: !r.playing, atStart: atStart, capturedSeconds: seconds(since: started)))
         if autoPlayed { note("djay started deck \(deck + 1) on load · Relay paused it and returned to the start") }
         flowState.loadedTitles[deck] = want
+        link.songLoaded()
         await recoverPads(deck)
         if flowState.pendingStream == deck { flowState.pendingStream = nil }
         flowState.pendingTitle = ""
