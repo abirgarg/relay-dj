@@ -44,6 +44,23 @@ final class Sim {
     var sourceIsAppleMusic: Bool { sourceSelection == true }
     var scans = 0, selections = 0, loads = 0, rowOffset = 0, rowHidden = false
     var artistOverride: String?, onScan: ((Sim) -> Void)?
+    var rowCost = 0.01, rowsRead = [Int]()              // a busy Mac needs 0.26 s for one row
+    var playlistCount: Int { library.count }
+    /// Spread over the table like the real reader (table.test.js), in a simple order.
+    func tracks(limit: Int, skipping known: Set<Int>, checkpoint: () async throws -> Bool) async throws -> [TrackRow] {
+        var out = [TrackRow]()
+        let take = min(limit, library.count)
+        for step in [8, 4, 2, 1] {
+            for i in stride(from: 0, to: take, by: step) where step == 8 || !i.isMultiple(of: step * 2) {
+                if known.contains(i * library.count / take) { continue }
+                guard try await checkpoint() else { return out }
+                advance(rowCost)
+                rowsRead.append(i)
+                if let row = track(at: i * library.count / take) { out.append(row) }
+            }
+        }
+        return out.sorted { $0.index < $1.index }
+    }
     func rescan() { scans += 1; onScan?(self) }
     func track(at index: Int) -> TrackRow? {
         guard !rowHidden, library.indices.contains(index) else { return nil }
@@ -187,6 +204,9 @@ final class Engine {
     func idle(_ s: Double) async throws { try await sim.wait(s) }
     enum Channel { case volume(Int) }
     func laneValue(_ c: Channel) -> Double? { 1 }
+    var rampsActive: Bool { false }
+    var recalled = 0
+    func recallAnalysis(_ rows: [TrackRow]) { recalled += rows.count }
     func rememberLoad(_ t: TrackRow, refused: Bool) { if refused { refusals.append(t.index) } }
     func pairUnreadable() throws -> Bool { false }
     func ownsPair(orEmpty empty: Int? = nil) -> Bool {
@@ -249,6 +269,50 @@ final class Engine {
 func library() -> [Song] { (0..<8).map { Song(title: "Song \($0)") } }
 func fresh() -> Engine { let e = Engine(); e.sim.library = library(); return e }
 
+// Set 30: the Mac was busy, 8 of 25 songs were read before the music, and the
+// set ran dry after three. The others are read while the first song plays.
+do {
+    let e = Engine(), s = e.sim
+    s.library = (0..<25).map { Song(title: "Song \($0)") }
+    s.rowCost = 0.26
+    _ = try await e.verifyStart(allowAdoption: false)
+    let began = s.time
+    var rows = try await e.waitForTable("set", limit: 24)
+    precondition(rows.count >= 8 && rows.count < 12 && s.time - began < 3.2, "\(rows.count) rows in \(s.time - began) s")
+    let first = Set(rows.map(\.index))
+    s.rowsRead = []
+    s.decks[0] = Deck(song: s.library[0], at: 20, playing: true)
+    _ = try await e.verifyStart(allowAdoption: true)
+    let before = s.time
+    let done = try await e.readMore(&rows, of: "set", within: 8)
+    precondition(done && rows.map(\.index) == Array(0..<25) && e.recalled == 25 - first.count, "\(rows.map(\.index))")
+    precondition(first.isDisjoint(with: s.rowsRead), "read a song twice")
+    precondition(s.time - before < 5, "\(s.time - before) s")
+    precondition(e.flowState.hasControl && e.notes.contains { $0.contains("25 of 25") })
+    // Nothing left to read costs nothing.
+    let again = s.time
+    let still = try await e.readMore(&rows, of: "set", within: 8)
+    precondition(still && rows.count == 25 && s.time - again < 0.1)
+}
+// Out of time, or the owner clicks on another playlist meanwhile: keep what is
+// known, take nothing from the wrong list and go on.
+for fault in ["time", "browse", "leave", "blank"] {
+    let e = Engine(), s = e.sim
+    s.library = (0..<25).map { Song(title: "Song \($0)") }
+    s.decks[0] = Deck(song: s.library[0], at: 20, playing: true)
+    _ = try await e.verifyStart(allowAdoption: true)
+    s.rowCost = 0.26
+    var rows = [0, 8, 16].compactMap(s.track(at:))
+    switch fault {
+    case "browse": s.events = [(s.time + 1, { $0.playlist = "other" })]
+    case "leave": s.events = [(s.time + 1, { $0.sourceSelection = false })]
+    case "blank": s.onScan = { $0.library = [] }
+    default: break
+    }
+    let done = try await e.readMore(&rows, of: "set", within: 2)
+    precondition(!done && e.flowState.hasControl && !s.cancelled, fault)
+    precondition(fault == "time" ? rows.count > 8 && rows.count < 14 : rows.count == 3, "\(fault) \(rows.count)")
+}
 // The first handoff can leave the Apple Music controls temporarily
 // blank. A fresh row reference is usable only for the same exact row.
 for fault in ["source", "playlist", "table", "row", "after selection"] {

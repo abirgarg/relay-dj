@@ -357,6 +357,9 @@ final class DjayControls {
         return Playlist(table: table, columns: cols, rows: elements(table, "AXRows"))
     }
 
+    /// How many songs djay lists, read or not.
+    var playlistCount: Int { playlist()?.rows.count ?? 0 }
+
     func track(at index: Int) -> TrackRow? {
         guard let list = playlist(), list.rows.indices.contains(index) else { return nil }
         return track(list, at: index)
@@ -418,17 +421,13 @@ final class DjayControls {
     // Visit the first sample, then bisect the remaining gaps breadth first.
     // A partial scan spans the table. A complete one uses the same rows as
     // the synchronous reader, with the same original indices and ordering.
-    func tracks(limit: Int, checkpoint: @MainActor () async throws -> Bool) async throws -> [TrackRow] {
+    // Rows in `known` are passed over without another read.
+    func tracks(limit: Int, skipping known: Set<Int> = [], checkpoint: @MainActor () async throws -> Bool) async throws -> [TrackRow] {
         guard limit > 0, let list = playlist(), !list.rows.isEmpty else { return [] }
         let take = min(limit, list.rows.count)
         var gaps = [1..<take]
         var out = [TrackRow]()
         for i in 0..<take {
-            try Task.checkCancellation()
-            let proceed = try await checkpoint()
-            try Task.checkCancellation()
-            guard let current = playlistTable, CFEqual(current, list.table), ownerIs(current, link.pid) else { return [] }
-            guard proceed else { break }
             let k: Int
             if i == 0 { k = 0 }
             else {
@@ -437,7 +436,14 @@ final class DjayControls {
                 if k + 1 < gap.upperBound { gaps.append((k + 1)..<gap.upperBound) }
                 if gap.lowerBound < k { gaps.append(gap.lowerBound..<k) }
             }
-            if let row = track(list, at: k * list.rows.count / take) { out.append(row) }
+            let index = k * list.rows.count / take
+            if known.contains(index) { continue }
+            try Task.checkCancellation()
+            let proceed = try await checkpoint()
+            try Task.checkCancellation()
+            guard let current = playlistTable, CFEqual(current, list.table), ownerIs(current, link.pid) else { return [] }
+            guard proceed else { break }
+            if let row = track(list, at: index) { out.append(row) }
         }
         return out.sorted { $0.index < $1.index }
     }

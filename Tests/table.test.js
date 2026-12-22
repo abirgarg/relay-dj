@@ -44,6 +44,10 @@ test("Swift playlist scan spreads partial reads and preserves the complete sampl
             let actual = try await reader.tracks(limit: n) { true }
             precondition(actual.map { $0.index } == expected)
         }
+        // Only the missing rows are read again.
+        reader.reads = 0
+        let rest = try await reader.tracks(limit: 245, skipping: Set(0..<200)) { true }
+        precondition(reader.reads == 41 && rest.map { $0.index } == Array(200..<241))
         reader.reads = 0
         let partial = try await reader.tracks(limit: 24) { reader.reads < 4 }
         precondition(reader.reads == 4 && partial.map { $0.index } == [0, 60, 120, 180])

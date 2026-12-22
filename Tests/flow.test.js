@@ -295,6 +295,19 @@ test("automatic timed checks run to the music deadline and prove a parked pair",
     assert.doesNotMatch(ui.split("struct CheckView")[0], /pauseAtEnd: true/);
 });
 
+test("a set never works from a part of the playlist while there is time to read the rest", () => {
+    const set = flow.split("func runSet(")[1].split("func endCheckPlayback(")[0];
+    const playing = set.split("try await playOpening(live)")[1];
+    // At once when the start left room for one song only, else once the pair is parked.
+    assert.match(playing, /if openingPair == nil \{ try await readOn\(\) \}\s*var next = try await loadNext/);
+    assert.match(playing, /try await prepareEffects\(\)\s*try await readOn\(\)/);
+    assert.match(playing, /rows\.count < min\(24, max\(listed, djay\.playlistCount\)\)/);
+    // The order when songs run out: unread ones, repeats, slightly slower ones, close repeats.
+    const steps = ["!expanded, preparationTimeAvailable() > 12", "encore(sparing: 3)", "search.lastResort = true",
+        "encore(sparing: 2)", "encore(sparing: 1)", "flowState.search.failure"].map(s => playing.indexOf(s));
+    assert.ok(steps.every((at, i) => at > 0 && (i === 0 || at > steps[i - 1])), String(steps));
+});
+
 test("offline final-pause simulation rejects changes of ownership, transport or song", t => {
     const end = flow.slice(flow.indexOf("    func endCheckPlayback("), flow.indexOf("    var musicRemaining:"));
     assert.ok(end.includes("try await pause(live)"));
@@ -389,7 +402,7 @@ test("effects are set up once, while the first song plays alone, and never delay
     assert.match(pre, /if adoption == nil, seconds[\s\S]*?try await pausedCandidate\(/);
     assert.doesNotMatch(pre, /prepareEffects/);
     // After the second deck is parked, after a start test has ended, before the first mix.
-    assert.match(playing, /if index == 1, [^\n]*"bothDecksReadySeconds"\] == nil \{[\s\S]*?if options\.startupTest \{[\s\S]*?return\s*\}[^}]*?try await prepareEffects\(\)\s*\}[\s\S]*?try await mixNext\(/);
+    assert.match(playing, /if index == 1, [^\n]*"bothDecksReadySeconds"\] == nil \{[\s\S]*?if options\.startupTest \{[\s\S]*?return\s*\}[^}]*?try await prepareEffects\(\)\s*try await readOn\(\)\s*\}[\s\S]*?try await mixNext\(/);
     assert.equal((flow.match(/prepareEffects\(/g) || []).length, 1);
     // djay's FX bar closes last, because that redraws the window.
     const cleanup = fs.readFileSync(path.join(__dirname, "../Mac/Engine+Cleanup.swift"), "utf8");

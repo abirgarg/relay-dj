@@ -125,16 +125,20 @@ extension Engine {
         if asked { note("The set's playlist is back"); djay.rescan() }
     }
 
-    func waitForTable(_ playlist: String, limit: Int = 240) async throws -> [TrackRow] {
+    func waitForTable(_ playlist: String, limit: Int = 240, skipping known: Set<Int> = [],
+                      within budget: Double = .infinity) async throws -> [TrackRow] {
         guard let djay, let link else { throw CancellationError() }
         let reading = ContinuousClock.now
         let preview = limit == 24 && flowState.live == nil
-        for _ in 0..<40 {
+        // Adding to a list that already works: whatever goes wrong here, the
+        // set goes on with the songs it knows.
+        let adding = !known.isEmpty
+        for _ in 0..<(adding ? 4 : 40) {
             djay.rescan()
             if djay.selectedPlaylist() == playlist {
-                var count = 0
+                var count = 0, moved = false
                 var inspected = ContinuousClock.now
-                let rows = try await djay.tracks(limit: limit) {
+                let rows = try await djay.tracks(limit: limit, skipping: known) {
                     defer { count += 1 }
                     if self.rampsActive {
                         // Yield to the same guarded mixer pulse between rows.
@@ -144,21 +148,24 @@ extension Engine {
                     if self.seconds(since: inspected) > 0.35 {
                         try await link.recoveringWindow {}
                         guard djay.sourceIsAppleMusic, djay.selectedPlaylist() == playlist else {
+                            if adding { moved = true; return false }
                             self.flowState.hasControl = false
                             throw BridgeIssue("The playlist changed while reading songs.")
                         }
                         if let live = self.flowState.live {
                             try await self.checkLive(live)
                             self.refresh()
-                            guard self.preparationTimeAvailable() > 18 else { return false }
+                            guard self.preparationTimeAvailable() > (adding ? 6 : 18) else { return false }
                         }
                         inspected = .now
                     }
                     // Leave time for both loads. The sample is distributed
                     // over the whole table even when the budget ends early.
                     if preview && count >= 8 && self.seconds(since: reading) > 2.1 { return false }
-                    return true
+                    return self.seconds(since: reading) < budget
                 }
+                // Rows of another playlist must never join this one.
+                if adding { return !moved && djay.sourceIsAppleMusic && djay.selectedPlaylist() == playlist ? rows : [] }
                 if !rows.isEmpty {
                     guard djay.sourceIsAppleMusic, djay.selectedPlaylist() == playlist else {
                         flowState.hasControl = false
@@ -169,7 +176,23 @@ extension Engine {
             }
             try await link.wait(0.25)
         }
+        if adding { return [] }
         throw BridgeIssue("djay didn't show the songs in “\(playlist)”.")
+    }
+
+    /// Adds songs that Relay hasn't read yet, spread over the playlist, for at
+    /// most `budget` seconds. True once every song is known.
+    func readMore(_ rows: inout [TrackRow], of playlist: String, within budget: Double) async throws -> Bool {
+        guard let djay else { throw CancellationError() }
+        try await waitForPlaylist()
+        let more = try await waitForTable(playlist, skipping: Set(rows.map(\.index)), within: budget)
+        let total = min(240, djay.playlistCount)
+        if !more.isEmpty {
+            recallAnalysis(more)
+            rows = (rows + more).sorted { $0.index < $1.index }
+            note("Read \(more.count) more songs · \(rows.count) of \(total)")
+        }
+        return total > 0 && rows.count >= total
     }
 
     func normalized(_ s: String) -> String {
@@ -1513,7 +1536,8 @@ extension Engine {
         if adoption == nil || preparationTimeAvailable() > 30 { try await readFavorites(returningTo: source) }
         let (name, preview) = try await readSource(source, limit: 24)
         selectedPlaylist = name
-        note("Read \(preview.count) songs in \(Int(seconds(since: started))) s")
+        let listed = djay.playlistCount
+        note("Read \(preview.count)" + (listed > preview.count ? " of \(listed)" : "") + " songs in \(Int(seconds(since: started))) s")
         let total = Double(options.minutes) * 60
         let pace = (try? call("trackShare", [total, 1, 600, options.style]).toDouble()) ?? 120
         let estimate = max(3, Int((total / max(45, pace)).rounded(.up)) + 1)
@@ -1574,28 +1598,33 @@ extension Engine {
         var rows = preview
         var expanded = false
         var selectionHistory = [[String: Any]]()
+        /// A busy Mac reads only a few songs before the music starts. Set 30
+        /// chose from 8 of 25 and ran out after three. Read the rest while a
+        /// song plays alone. A long playlist is read on when the choice is thin.
+        func readOn() async throws {
+            guard !expanded, !options.startupTest, glideDeck == nil else { return }
+            let time = preparationTimeAvailable()
+            if rows.count < min(24, max(listed, djay.playlistCount)) {
+                guard time > 25 else { return }
+                expanded = try await readMore(&rows, of: name, within: 8)
+            } else if played.count > 1, time > 45 {
+                let progress = min(1, max(1 / Double(estimate), 1 - musicRemaining / total))
+                guard try ranked(rows, against: live, used: used, progress: progress).count < 6 else { return }
+                expanded = try await readMore(&rows, of: name, within: time - 20)
+            }
+        }
         while options.startupTest || musicRemaining > 46 {
             let index = played.count
             if openingPair == nil && index > 1 { flowState.search = SongSearch() }
             let progress = min(1, max(1 / Double(estimate), 1 - musicRemaining / total))
             refresh()
-            if !expanded, index > 1, preparationTimeAvailable() > 45, glideDeck == nil {
-                let shortlisted = try ranked(rows, against: live, used: used, progress: progress)
-                if shortlisted.count < 6 {
-                    try await waitForPlaylist()
-                    rows = try await waitForTable(name)
-                    recallAnalysis(rows)
-                    expanded = true
-                }
-            }
+            if openingPair == nil { try await readOn() }
             var next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used,
                                           progress: progress, preloaded: openingPair)
             openingPair = nil
-            if next == nil, !expanded, preparationTimeAvailable() > 35 {
-                try await finishTempoForPlanning(live)
-                rows = try await waitForTable(name)
-                recallAnalysis(rows)
-                expanded = true
+            if next == nil, !expanded, preparationTimeAvailable() > 12 {
+                if preparationTimeAvailable() > 35 { try await finishTempoForPlanning(live) }
+                expanded = try await readMore(&rows, of: name, within: min(30, preparationTimeAvailable() - 8))
                 next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
             }
             // A playlist can run out of songs that fit. The set goes on while
@@ -1609,22 +1638,26 @@ extension Engine {
                 }
                 next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
             }
-            if next == nil, index > 3, preparationTimeAvailable() > 4 {
-                let again = Set(FlowPolicy.encores(played: played.map { normalized($0.title) }, blocked: flowState.playedTitles))
-                if !again.isEmpty {
-                    flowState.playedTitles.subtract(again)
-                    used.subtract(rows.filter { again.contains(normalized($0.title)) }.map(\.index))
-                    flowState.encores += 1
-                    evidence?.extra["encores"] = flowState.encores
-                    note("Every song that fits has been played · the earliest ones may come again")
-                    next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
-                }
+            func encore(sparing recent: Int) async throws {
+                guard next == nil, index > recent, preparationTimeAvailable() > 4 else { return }
+                let again = Set(FlowPolicy.encores(played: played.map { normalized($0.title) }, blocked: flowState.playedTitles, sparing: recent))
+                guard !again.isEmpty else { return }
+                flowState.playedTitles.subtract(again)
+                used.subtract(rows.filter { again.contains(normalized($0.title)) }.map(\.index))
+                flowState.encores += 1
+                evidence?.extra["encores"] = flowState.encores
+                note("Every song that fits has been played · the earliest ones may come again")
+                next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
             }
+            try await encore(sparing: 3)
             if next == nil, index > 1, preparationTimeAvailable() > 4 {
                 flowState.search.lastResort = true
                 note("Nothing faster is left · looking for a song to play at this tempo")
                 next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
             }
+            // Two or three songs in this tempo: they take turns, the music doesn't stop.
+            try await encore(sparing: 2)
+            try await encore(sparing: 1)
             selectionHistory.append(flowState.search.record)
             evidence?.extra["songSearches"] = selectionHistory
             guard let incoming = next else {
@@ -1666,6 +1699,7 @@ extension Engine {
                 // The first song plays alone and the next one is parked: time
                 // to open djay's FX bar and prove the free effects.
                 try await prepareEffects()
+                try await readOn()
             }
             let outgoing = played[index - 1]
             played.append(incoming)
@@ -2188,9 +2222,10 @@ enum FlowPolicy {
     }
 
     /// Songs of this set that may be played again once nothing new fits,
-    /// longest ago first. Never the one that is playing or the two before it.
-    static func encores(played: [String], blocked: Set<String>) -> [String] {
-        let recent = Set(played.suffix(3))
+    /// longest ago first. Never the last `spared` ones: the one that is playing
+    /// and, unless nothing else fits, the two before it.
+    static func encores(played: [String], blocked: Set<String>, sparing spared: Int = 3) -> [String] {
+        let recent = Set(played.suffix(max(1, spared)))
         var seen = Set<String>(), last = [String]()
         for title in played.reversed() where seen.insert(title).inserted { last.append(title) }
         return Array(last.reversed().filter { !recent.contains($0) && blocked.contains($0) }.prefix(4))

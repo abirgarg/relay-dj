@@ -19,6 +19,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | A10 Songs that arrive late at the start | Offline tested | 970 simulated starts (`Tests/StartReplay.swift`). |
 | A8 Live board and smooth updates | Built, live pending | Clock uses the music deadline. The board and HUD show real levels and unknown states. Confirm redraw effort and readable progress under load. |
 
+| A13 The whole playlist is used, also on a busy Mac | Offline tested (23 Dec) | Set 30 chose from 8 of 25 songs and stopped. `readMore` adds the rest while a song plays, `encore` lets the earliest songs return. `Tests/StartReplay.swift`, `Tests/table.test.js`, `Tests/AuditionReplay.swift`. |
 | A11 Playlists where one artist is on every song | Live-verified | Five mixes on the owner's playlist without "No verified song fits". `Tests/AuditionReplay.swift` covers the choice. |
 | A12 Hands-off sets with nobody at the Mac | Built | The display stays on during a session. A locked screen still ends Relay's control, and the message says so. Live pending. |
 

@@ -375,9 +375,11 @@ precondition(FlowPolicy.missedPresses(shown: 0.010, sent: 0.0108, bpm: 128) && F
 precondition(!FlowPolicy.missedPresses(shown: 0.010, sent: 0.0135, bpm: 128) && !FlowPolicy.missedPresses(shown: 0.01, sent: 0.01, bpm: nil))
 // A dry playlist brings back the songs played longest ago, never a recent one.
 do {
-    func again(_ played: String, _ blocked: String? = nil) -> String {
-        FlowPolicy.encores(played: played.map(String.init), blocked: Set((blocked ?? played).map(String.init))).joined()
+    func again(_ played: String, _ blocked: String? = nil, sparing: Int = 3) -> String {
+        FlowPolicy.encores(played: played.map(String.init), blocked: Set((blocked ?? played).map(String.init)), sparing: sparing).joined()
     }
+    // Only two or three songs share this tempo: they take turns. The one playing never repeats.
+    precondition(again("abc", sparing: 2) == "a" && again("ab", sparing: 1) == "a" && again("a", sparing: 1) == "" && again("ab", sparing: 0) == "a")
     precondition(again("abc") == "" && again("abcd") == "a" && again("abcdefgh") == "abcd")
     precondition(again("abcdea") == "bc")               // a came back already and is recent
     precondition(again("abcdeabc") == "de")
