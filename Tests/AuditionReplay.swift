@@ -93,7 +93,7 @@ final class Engine {
     func runway(_ d: Int) -> Double { 180 - seconds(since: started) }
     func ownsPair() -> Bool { flowState.hasControl }
     var refusedSongs = RefusedSongs()
-    var glideDeck: Int?, tempoState = (gliding: Int?.none, other: 0)
+    var glideDeck: Int?, tempoState = (gliding: Int?.none, other: 0), glideGoal: Double?
     func refusedLast(_ rows: [TrackRow]) -> [TrackRow] {
         rows.filter { !refusedSongs.contains("\($0.index)") } + rows.filter { refusedSongs.contains("\($0.index)") }
     }
@@ -253,8 +253,21 @@ func skips() async throws {
     do { _ = try await broken.choose(12); fatalError("broken") }
     catch is BridgeIssue { precondition(broken.loads == [1, 2, 3, 4, 5] && broken.flowState.hasControl) }
 }
+func realPlanner() throws -> JSContext {
+    let js = JSContext()!
+    let dir = "Mac/techniques"
+    let sources = try FileManager.default.contentsOfDirectory(atPath: dir).filter {
+        $0.hasSuffix(".js") && $0 != "index.js"
+    }.sorted().map { dir + "/" + $0 }
+    for file in sources + ["Mac/Planner.js"] {
+        js.evaluateScript(try String(contentsOfFile: file, encoding: .utf8))
+        precondition(js.exception == nil, file)
+    }
+    return js
+}
 // The opener's real tempo is checked while it is still silent.
 func openings() async throws {
+    let js = try realPlanner()
     // (listed tempos, measured tempo of song 1, stream works, seconds gone) → loads
     let lane: [Double] = [0, 0, 126, 127, 128, 129]
     let cases: [(String, [Double], Double?, Bool, Double, [Int])] = [
@@ -263,10 +276,12 @@ func openings() async throws {
         ("connected", lane, 127, true, 0, [1]),
         ("replacement won't load", lane, 174, false, 0, [1, 2, 3]),
         ("no time left", lane, 174, true, 9.5, [1]),
-        ("nothing better", [0, 0, 100, 120, 140, 160], 174, true, 0, [1])
+        ("nothing better", [0, 0, 100, 120, 140, 160], 174, true, 0, [1]),
+        ("only slower ones left", [0, 0, 128, 128.5, 129, 129.5], 135, true, 0, [1, 2])
     ]
     for (name, bpms, measured, streams, gone, expected) in cases {
         let e = Engine()
+        e.planner = js
         e.flowState.live = nil
         e.decks[1].playing = false
         ContinuousClock.now = e.started + gone
@@ -283,15 +298,7 @@ func openings() async throws {
 // Reproduce the early exits with actual JavaScriptCore song scoring and
 // the production Swift prefilter. Only djay/time are simulated.
 func playlistSearch() async throws {
-    let js = JSContext()!
-    let dir = "Mac/techniques"
-    let sources = try FileManager.default.contentsOfDirectory(atPath: dir).filter {
-        $0.hasSuffix(".js") && $0 != "index.js"
-    }.sorted().map { dir + "/" + $0 }
-    for file in sources + ["Mac/Planner.js"] {
-        js.evaluateScript(try String(contentsOfFile: file, encoding: .utf8))
-        precondition(js.exception == nil, file)
-    }
+    let js = try realPlanner()
     func song(_ i: Int, _ artist: String, bpm: Double = 0) -> TrackRow {
         TrackRow(row: i, index: i, title: "Track \(i)", artist: artist, bpm: bpm, key: "8A", seconds: 240, genre: "")
     }
@@ -381,13 +388,65 @@ do {
     let e = Engine()
     e.decks[1].bpm = 134; e.decks[1].tempo = 129.6
     e.analysed = [1: (140, "")]
-    precondition(!e.opensLane(1, rows: [row(1)], used: []))            // not gliding
+    precondition(!e.opensLane(1, rows: [row(1)], used: [], progress: 0.5))            // not gliding
     e.glideDeck = 1
-    precondition(e.opensLane(1, rows: [row(1)], used: []) && !e.opensLane(1, rows: [row(1)], used: [1]))
+    precondition(!e.opensLane(1, rows: [row(1)], used: [], progress: 0.5))           // no ride to wait for
+    e.glideGoal = 0
+    precondition(e.opensLane(1, rows: [row(1)], used: [], progress: 0.5) && !e.opensLane(1, rows: [row(1)], used: [1], progress: 0.5))
     e.analysed = [1: (150, "")]
-    precondition(!e.opensLane(1, rows: [row(1)], used: []))
+    precondition(!e.opensLane(1, rows: [row(1)], used: [], progress: 0.5))
     e.analysed = [1: (130, "")]
-    precondition(!e.opensLane(1, rows: [row(1)], used: []))            // fits already
+    precondition(!e.opensLane(1, rows: [row(1)], used: [], progress: 0.5))            // fits already
+    // Slower than the ridden-up tempo, but not than the song's own.
+    e.decks[1].bpm = 126; e.decks[1].tempo = 131
+    e.analysed = [1: (128, "")]
+    let left = try e.ranked([row(1)], against: 1, used: [], progress: 0.5)
+    precondition(left.isEmpty && e.flowState.search.scan["slower"] == 1)
+    precondition(!e.opensLane(1, rows: [row(1)], used: [], progress: 0.5))           // the stand-in planner's floor is 130
+}
+// A song that is known to be slower isn't loaded just to be turned down.
+do {
+    let e = Engine()
+    for i in 1...5 { e.analysed[i] = (i == 4 ? 132 : 126, "") }
+    e.measure = { i, _ in reading(i, i == 4 ? 132 : 126) }
+    let picked = try await e.choose(5)
+    precondition(picked == 4 && e.loads == [4], "\(e.loads)")
+    precondition(e.flowState.search.scan["slower"] == 4)
+}
+// Set 26: the ride went up, away from every song. Waiting for that is useless.
+do {
+    let e = Engine()
+    e.planner = try realPlanner()
+    e.options.style = "techno"
+    e.decks[1].bpm = 134; e.decks[1].tempo = 137
+    e.analysed = [1: (134, "")]
+    e.glideDeck = 1; e.glideGoal = 0.04
+    precondition(!e.opensLane(1, rows: [row(1)], used: [], progress: 0.5))
+    e.glideGoal = 0
+    precondition(e.opensLane(1, rows: [row(1)], used: [], progress: 0.5))
+    // Nothing else is left: the closest song within 5 % plays at this tempo.
+    e.decks[1].tempo = 139.4
+    for (i, bpm) in [(1, 133.0), (2, 134.0), (3, 70.0), (4, 131.0)] { e.analysed[i] = (bpm, "") }
+    e.measure = { i, _ in reading(i, e.analysed[i]!.bpm) }
+    let none = try await e.choose(4)
+    precondition(none == nil && e.loads.isEmpty)
+    e.flowState.search.lastResort = true
+    let last = try await e.choose(4)
+    precondition(last == 2 && e.loads == [2] && e.flowState.search.record["lastResort"] as? Bool == true)
+}
+for (reason, change, last, banned) in [("Slower by 4.0%", -0.04, true, false), ("Slower by 4.0%", -0.04, false, true),
+                                       ("Slower by 5.4%", -0.054, true, true), ("Half-time song", -0.5, true, true),
+                                       ("Outside the tempo lane", -0.03, true, true), ("", 0.01, false, false)] {
+    precondition(FlowPolicy.bansTempo(reason, change: change, lastResort: last) == banned, reason)
+}
+// The planner hears which tempos could still follow: new songs, and the ones
+// that may come again. Never the last three.
+do {
+    let e = Engine()
+    let rows = (1...8).map(row)
+    for i in 1...7 { e.analysed[i] = (Double(120 + i), "") }          // 8 is unknown
+    let tempos = e.tempos(of: rows, used: [1, 2, 3, 4, 5, 6], played: (1...5).map(row))      // djay refused 6
+    precondition(tempos == ["fresh": [127], "again": [121, 122]], "\(tempos)")
 }
 // Songs that djay refused lately are tried last, not dropped.
 do {

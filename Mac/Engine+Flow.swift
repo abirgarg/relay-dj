@@ -460,7 +460,10 @@ extension Engine {
         refresh()
     }
 
-    func tryLoad(_ track: TrackRow, on deck: Int) async throws -> Bool {
+    /// djay turns down about one load in twelve, often right after a mix, and
+    /// has taken the next one every time so far. A song that it turned down in
+    /// one set loaded normally in the next. So the same song gets a second try.
+    func tryLoad(_ track: TrackRow, on deck: Int, again: Bool = false) async throws -> Bool {
         guard let link else { throw CancellationError() }
         let alerts = link.loadAlerts, want = normalized(track.title)
         var slow = false
@@ -471,9 +474,9 @@ extension Engine {
         } catch is StreamUnavailable {
             flowState.pendingStream = deck
             slow = link.loadAlerts == alerts          // djay didn't refuse it
-            if !slow { rememberLoad(track, refused: true) }
+            if !slow, again { rememberLoad(track, refused: true) }
             note(slow ? "Deck \(deck + 1) is slow to load · giving it a moment"
-                      : "djay refused a song for deck \(deck + 1) · trying another song")
+                      : "djay refused a song for deck \(deck + 1) · " + (again ? "trying another song" : "asking once more"))
         } catch is DeckSettling {
             note("A late song arrived on deck \(deck + 1) · choosing again")
         }
@@ -489,6 +492,11 @@ extension Engine {
             } catch is StreamUnavailable {
                 try await settleSilentDeck(deck)
             }
+        }
+        if !slow, !again, link.loadAlerts != alerts {
+            flowState.loadRetries += 1
+            evidence?.extra["loadRetries"] = flowState.loadRetries
+            return try await tryLoad(track, on: deck, again: true)
         }
         flowState.loadSkips += 1
         setDeckState(deck, decks[deck].title.isEmpty ? "Idle" : "Paused")
@@ -740,8 +748,8 @@ extension Engine {
         analysisCache.save()
     }
 
-    /// A song that djay refused is tried last for two weeks. Each refusal
-    /// costs about four seconds of the song that is playing.
+    /// A song that djay refused twice in a row is tried last for two weeks.
+    /// Each refusal costs about three seconds of the song that is playing.
     func rememberLoad(_ track: TrackRow, refused: Bool) {
         if refusedSongs.record(track.analysisID, refused: refused) { refusedSongs.save() }
     }
@@ -1075,7 +1083,8 @@ extension Engine {
         return rows.filter { other in
             guard other.index != track.index, other.seconds == 0 || other.seconds > 60 else { return false }
             let next = analysed[other.analysisID]?.bpm ?? other.bpm
-            return next > 0 && sameLane(bpm, next) && artists.isDisjoint(with: artistsOf(other.artist))
+            return next > 0 && sameLane(bpm, next) && tempoBan(bpm, native: bpm, next: next, progress: 0).isEmpty &&
+                artists.isDisjoint(with: artistsOf(other.artist))
         }.count
     }
 
@@ -1133,6 +1142,10 @@ extension Engine {
             guard bpm == 0 || now == nil || (sameLane(now, bpm) && sameLane(cur.bpm ?? now, bpm)) else {
                 counts["outsideTempo", default: 0] += 1; continue
             }
+            // Known before loading it: four such songs cost 8 s of a live turn.
+            if bpm > 0, let now, !tempoBan(now, native: cur.bpm ?? now, next: bpm, progress: progress).isEmpty {
+                counts["slower", default: 0] += 1; continue
+            }
             if previous.isDisjoint(with: artistsOf(t.artist)) { distinct.append(t) } else { shared.append(t) }
         }
         counts["distinct"] = distinct.count
@@ -1159,18 +1172,49 @@ extension Engine {
             flowState.search.reject("invalidRanking")
             return refusedLast(pool)
         }
+        if flowState.search.lastResort, let now {
+            func gap(_ t: TrackRow) -> Double { abs((analysed[t.analysisID]?.bpm ?? t.bpm) / now - 1) }
+            return refusedLast(pool.filter { analysed[$0.analysisID] != nil || $0.bpm > 0 }.sorted { gap($0) < gap($1) })
+        }
         return refusedLast(order.map { pool[$0] })
     }
 
-    /// True if songs wait outside the lane only because the live song still
-    /// plays away from its own tempo.
-    func opensLane(_ live: Int, rows: [TrackRow], used: Set<Int>) -> Bool {
+    /// The owner's rule: never a slower, half-time or out-of-lane switch, even
+    /// when few songs are left. The planner's reason, or "" if the song may follow.
+    func tempoBan(_ live: Double, native: Double, next: Double, progress: Double) -> String {
+        let reason = (try? call("auditionReason", [options.style, live, next, "", "",
+                                                   ["nativeBpm": native, "live": live, "progress": progress,
+                                                    "start": flowState.setStartBpm ?? live]]).toString()) ?? ""
+        return FlowPolicy.bansTempo(reason, change: next / live - 1, lastResort: flowState.search.lastResort) ? reason : ""
+    }
+
+    /// The tempos that the set could go on with after this mix: songs it hasn't
+    /// played, and the earliest ones, which may come again if those run out.
+    func tempos(of rows: [TrackRow], used: Set<Int>, played: [TrackRow]) -> [String: [Double]] {
+        let done = Set(played.map { normalized($0.title) })
+        let again = Set(FlowPolicy.encores(played: played.map { normalized($0.title) }, blocked: done))
+        var out: [String: [Double]] = ["fresh": [], "again": []]
+        for t in rows {
+            let bpm = analysed[t.analysisID]?.bpm ?? t.bpm, title = normalized(t.title)
+            guard bpm > 0, t.seconds == 0 || t.seconds > 60 else { continue }
+            if again.contains(title) { out["again"]!.append(bpm) }
+            else if !used.contains(t.index), !done.contains(title) { out["fresh"]!.append(bpm) }
+        }
+        return out
+    }
+
+    /// True if songs wait outside the lane only because the live song's tempo
+    /// is still on its way to where this mix wants it.
+    func opensLane(_ live: Int, rows: [TrackRow], used: Set<Int>, progress: Double) -> Bool {
         guard glideDeck != nil || tempoState.gliding != nil, let now = decks[live].tempo, let own = decks[live].bpm,
-              abs(now / own - 1) > 0.004 else { return false }
+              let goal = glideGoal.map({ own * (1 + $0) }), abs(now / goal - 1) > 0.004 else { return false }
+        func fits(_ tempo: Double, _ bpm: Double) -> Bool {
+            sameLane(tempo, bpm) && sameLane(own, bpm) && tempoBan(tempo, native: own, next: bpm, progress: progress).isEmpty
+        }
         return rows.contains { t in
             let bpm = analysed[t.analysisID]?.bpm ?? t.bpm
             return bpm > 0 && !used.contains(t.index) && !flowState.playedTitles.contains(normalized(t.title)) &&
-                (t.seconds == 0 || t.seconds > 60) && !sameLane(now, bpm) && sameLane(own, bpm)
+                (t.seconds == 0 || t.seconds > 60) && !fits(now, bpm) && fits(goal, bpm)
         }
     }
 
@@ -1285,16 +1329,17 @@ extension Engine {
                     continue
                 }
                 let liveTempo = decks[live].tempo ?? decks[live].bpm ?? 0
-                let reason = try call("auditionReason", [options.style, liveTempo, got.bpm ?? 0, decks[live].key, got.key,
+                var reason = try call("auditionReason", [options.style, liveTempo, got.bpm ?? 0, decks[live].key, got.key,
                                                          ["nativeBpm": decks[live].bpm ?? 0, "live": liveTempo,
                                                           "progress": progress, "start": flowState.setStartBpm ?? liveTempo]]).toString() ?? ""
-                // The owner's rule: never a slower, half-time or out-of-lane switch,
-                // even when few songs are left. Those are skipped, not settled for.
-                if ["Slower by", "Half-time", "Double-time", "Outside the tempo lane", "Tempo unknown"].contains(where: { reason.hasPrefix($0) }) {
+                // The same rule on the tempo that djay measured. Those songs are
+                // skipped, not settled for.
+                if FlowPolicy.bansTempo(reason, change: (got.bpm ?? 0) / max(1, liveTempo) - 1, lastResort: flowState.search.lastResort) {
                     flowState.search.reject("tempoPolicy")
                     note("Silent audition skipped · \(reason.lowercased())")
                     continue
                 }
+                if flowState.search.lastResort { reason = "" }
                 if !returning, !reason.isEmpty, let native = got.bpm, liveTempo > 0 {
                     let harmony = (try? call("keyRelation", [decks[live].key, got.key]).toDictionary())?["score"] as? Double ?? 0.5
                     let cost = abs(native / liveTempo - 1) * 100 + 2 * (1 - harmony)
@@ -1481,8 +1526,12 @@ extension Engine {
         evidence?.extra["timeToMusicSeconds"] = adoption == nil ? startup : 0
         followPartialMap(live)
         refresh()
-        if adoption == nil, flowState.observedBoundary[live] == 0, let opening = maps[live].firstIndex(where: { normalized($0.name) != "trim" && $0.bars > 0 }) {
+        if adoption == nil, flowState.observedBoundary[live] == 0, let opening = flowState.openingEntry ?? maps[live].firstIndex(where: { normalized($0.name) != "trim" && $0.bars > 0 }) {
             anchorGrid(live, at: opening)
+            if flowState.openingEntry != nil {
+                evidence?.extra["openingEntry"] = maps[live][opening].name
+                note("Opening in the \(maps[live][opening].name), \(maps[live][opening].bars) bars before the \(maps[live].indices.contains(opening + 1) ? maps[live][opening + 1].name : "drop")")
+            }
         }
         var played = [first]
         var m = mix; m.nowIndex = 0; mix = m
@@ -1526,7 +1575,7 @@ extension Engine {
             // A playlist can run out of songs that fit. The set goes on while
             // the live song has time: first with the songs that its own tempo
             // brings into the lane, then with the ones played longest ago.
-            if next == nil, index > 1, opensLane(live, rows: rows, used: used) {
+            if next == nil, index > 1, opensLane(live, rows: rows, used: used, progress: progress) {
                 note("Letting the tempo settle · more songs fit then")
                 let asked = ContinuousClock.now
                 while glideDeck != nil || tempoState.gliding != nil, seconds(since: asked) < 40, preparationTimeAvailable() > 12 {
@@ -1545,6 +1594,11 @@ extension Engine {
                     next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
                 }
             }
+            if next == nil, index > 1, preparationTimeAvailable() > 4 {
+                flowState.search.lastResort = true
+                note("Nothing faster is left · looking for a song to play at this tempo")
+                next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
+            }
             selectionHistory.append(flowState.search.record)
             evidence?.extra["songSearches"] = selectionHistory
             guard let incoming = next else {
@@ -1558,6 +1612,7 @@ extension Engine {
                 }
                 throw BridgeIssue(why + " The live song keeps playing.")
             }
+            flowState.tempos = tempos(of: rows, used: used, played: played + [incoming])
             if index == 1, evidence?.extra["bothDecksReadySeconds"] == nil {
                 // Allow a late first label to appear without seeking the live deck.
                 for _ in 0..<8 where maps[live].isEmpty && preparationTimeAvailable() > 1 {
@@ -1650,6 +1705,14 @@ extension Engine {
         say("Set complete · \(mix.handoffs) transitions. " + (options.pauseAtEnd ? "Both decks paused." : "The last song keeps playing."))
     }
 
+    /// The build before the first drop, if there is time to jump there: about
+    /// a third of a second per section. Hypnotic sets keep their long intro.
+    private func openingEntry(_ live: Int) -> Int? {
+        guard !["hypnotic", "native"].contains(options.style), mapIsComplete(live), let entry = OpeningCue.entry(maps[live]),
+              seconds(since: started) + 0.6 + 0.35 * Double(entry) < 12.6 else { return nil }
+        return entry
+    }
+
     /// Map, cue and start the opening song. A slow song can arrive on the
     /// other deck, and start by itself, at any point until Play. The
     /// crossfader mutes it, so pause it and carry on.
@@ -1663,7 +1726,16 @@ extension Engine {
                 mapped = true
                 try await mapForSet(live, budget: min(3.5, 13.4 - seconds(since: started)))
             }
-            try await cueFirstBeat(live)
+            flowState.openingEntry = nil
+            if let entry = openingEntry(live) {
+                do {
+                    try await cueSection(live, entry)
+                    flowState.openingEntry = entry
+                } catch is CueMismatch {
+                    note("Opening from the first beat")
+                }
+            }
+            if flowState.openingEntry == nil { try await cueFirstBeat(live) }
             try requirePausedDecks()
             try await jump(to: live)
             try yieldToLateSong()
@@ -1925,7 +1997,9 @@ extension Engine {
 
 struct FlowState {
     var search = SongSearch()
-    var encores = 0
+    var encores = 0, loadRetries = 0
+    var openingEntry: Int?
+    var tempos = [String: [Double]]()
     var hasControl = false
     var live: Int?
     var observeDeck: Int?
@@ -1970,6 +2044,7 @@ struct SongSearch {
     var native: Double?
     var sharedIndex: Int?
     var auditions = 0
+    var lastResort = false
     var onlyShared: Bool { scan["distinct"] == 0 && (scan["shared"] ?? 0) > 0 }
     mutating func reject(_ kind: String) { rejected[kind, default: 0] += 1 }
     var record: [String: Any] {
@@ -1977,12 +2052,13 @@ struct SongSearch {
                                   "sharedCredit": sharedIndex != nil]
         if let tempo { row["playingBpm"] = tempo }
         if let native { row["nativeBpm"] = native }
+        if lastResort { row["lastResort"] = true }
         return row
     }
     var failure: String {
         if rejected["shortRunway"] != nil { return "The next blend needs more time than this song has left." }
         if rejected["tempoMissing"] != nil && tempo == nil { return "djay didn’t report the live tempo." }
-        let checked = (scan["outsideTempo"] ?? 0) + (rejected["tempoMismatch"] ?? 0) + (rejected["tempoPolicy"] ?? 0)
+        let checked = (scan["outsideTempo"] ?? 0) + (scan["slower"] ?? 0) + (rejected["tempoMismatch"] ?? 0) + (rejected["tempoPolicy"] ?? 0)
         if checked > 0, let tempo {
             return "No remaining song matched \(Int(tempo.rounded())) BPM after \(auditions) silent auditions."
         }
@@ -2067,6 +2143,14 @@ enum FlowPolicy {
     static func inLane(_ current: Double, _ incoming: Double) -> Bool {
         (40...250).contains(current) && (40...250).contains(incoming)
             && incoming > current * 0.94 + 1e-8 && incoming <= current * 1.06 + 1e-8
+    }
+
+    /// With nothing else left, not even a repeat, a song up to 5 % slower may
+    /// come in at the tempo that is playing: the room hears no slowdown, and
+    /// the music doesn't stop. Half-time stays banned.
+    static func bansTempo(_ reason: String, change: Double, lastResort: Bool) -> Bool {
+        if lastResort, reason.hasPrefix("Slower by"), change >= -0.05 { return false }
+        return ["Slower by", "Half-time", "Double-time", "Outside the tempo lane", "Tempo unknown"].contains { reason.hasPrefix($0) }
     }
 
     /// One press is 0.1 BPM. Up to two that djay ignored explain the gap.

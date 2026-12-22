@@ -143,3 +143,30 @@ test("glide quantization respects audible limits even near the pitch stops", () 
         }
     }
 });
+
+test("the set speeds up only as far as the playlist can follow", () => {
+    // Set 26: Techno aimed at 139.4 on a 134 BPM song, with only 134s left.
+    const songs = [134, 134, 134, 134, 128, 125], opts = { fresh: songs, progress: 0.6, start: 134 };
+    const aim = tempo.reachable("techno", 142, 134, 136.2, opts);
+    const follows = bpm => songs.filter(n => !/^(Slower|Outside)/.test(tempo.auditionReasonV2("techno", 134, n, { live: bpm, progress: 0.6, start: 134 }))).length;
+    assert.ok(aim >= 136.2 * 0.99 - 0.06 && aim < 137, String(aim));
+    assert.ok(follows(aim + 0.25) >= 3 && follows(139.4) === 0);
+    // Enough faster songs: the plan stands. Nothing known: the plan stands too.
+    assert.equal(tempo.reachable("techno", 137, 134, 136, { ...opts, fresh: [136, 137, 138, 140] }), 137);
+    assert.equal(tempo.reachable("techno", 137, 134, 136, {}), 137);
+    assert.equal(tempo.reachable("techno", 137, 134, 136, { ...opts, fresh: [90, 100] }), 137);
+    // One new song beats any number of repeats, and repeats beat nothing.
+    assert.ok(tempo.reachable("techno", 139, 134, 136, { ...opts, fresh: [133], again: [139, 139, 139] }) < 135.8);
+    assert.ok(tempo.reachable("techno", 139, 134, 136, { ...opts, fresh: [], again: [134] }) < 136.8);
+    // Too slow for now: hold back, as far as the room can't hear.
+    const back = tempo.reachable("techno", 139, 134, 138, { ...opts, fresh: [128, 129] });
+    assert.ok(Math.abs(back - 138 * 0.99) < 0.11, String(back));
+    let seed = 11;
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    for (let k = 0; k < 2000; k++) {
+        const native = 118 + 22 * rnd(), live = native * (0.99 + 0.05 * rnd()), want = live * (1 + 0.04 * rnd());
+        const style = ["techno", "hypnotic", "mainstage", "festival"][k % 4], fresh = Array.from({ length: 8 }, () => 110 + 40 * rnd());
+        const got = tempo.reachable(style, want, native, live, { fresh, progress: rnd(), start: native });
+        assert.ok(got <= want + 0.051 && got >= Math.min(want, live * 0.99) - 0.051, JSON.stringify({ native, live, want, got }));
+    }
+});

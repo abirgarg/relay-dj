@@ -107,6 +107,32 @@
         return "";
     }
 
+    // The rules that no shortage of songs relaxes (Swift: FlowPolicy.bansTempo).
+    const banned = reason => /^(Slower by|Half-time|Double-time|Outside the tempo lane|Tempo unknown)/.test(reason);
+
+    // Speed up only as far as the playlist can follow. A live Techno set rode
+    // to 139 BPM in a playlist that ends at 134, and nothing was left to play.
+    // The tempo nearest `want` that three unplayed songs may follow, else the
+    // one with the most; `again` lists songs that could be played once more.
+    // Never below what the glide may do: 1 % under the live tempo.
+    function reachable(style, want, native, live, { fresh = [], again = [], progress, start } = {}) {
+        const songs = [fresh, again].map(list => (Array.isArray(list) ? list : []).filter(valid));
+        if (!valid(want) || !valid(native) || !valid(live) || !songs[0].length && !songs[1].length) return want;
+        const low = Math.max(live * 0.99, native * 0.96);
+        // djay can ignore a press or two of the ride: 0.3 BPM of margin.
+        const follow = (list, bpm) => list.filter(n => !banned(auditionReasonV2(style, native, n, { live: bpm + 0.3, progress, start }))).length;
+        let best = want, most = -1;
+        for (let bpm = Math.min(want, live * 1.04, native * 1.04); bpm > low - 1e-9; bpm -= 0.1) {
+            const n = Math.min(3, follow(songs[0], bpm)) + Math.min(9, follow(songs[1], bpm)) / 10;
+            if (n > most + 1e-9) { most = n; best = bpm; }
+            if (n >= 3) break;
+        }
+        if (most > 0) return round1(best);
+        // None can follow yet. Stay as near as allowed to the slower ones, so
+        // that the next mix or the last resort can reach them.
+        return songs.flat().some(n => n < live && n > live * 0.9) ? Math.min(want, Math.ceil(low * 10) / 10) : want;
+    }
+
     // Preference inside the window: 1 at the ideal, falling off by
     // distance, slower songs cost double. 0 outside the window.
     function nextScore(style, current, next, opts = {}) {
@@ -261,7 +287,7 @@
     }
 
     const api = {
-        inLane, laneScore, styleLane, rampTarget, laneWindow, gridRelation, auditionReasonV2, nextScore,
+        inLane, laneScore, styleLane, rampTarget, laneWindow, gridRelation, auditionReasonV2, reachable, nextScore,
         pickOpener, syncPlan, rideBeats, glideTarget, overlap, glide, ramp, unsync, lock, LANES
     };
     T.tempo = api;

@@ -54,9 +54,9 @@ struct AnalysisCache {
     }
 }
 
-/// Songs that djay said it could not load. Apple Music takes some songs down
-/// or limits them by country, so the same ones usually fail again. They stay
-/// in the playlist and are tried last. Hashed identities only.
+/// Songs that djay said twice in a row it could not load. Apple Music takes
+/// some songs down or limits them by country. They stay in the playlist and
+/// are tried last, and one good load clears them. Hashed identities only.
 struct RefusedSongs: Codable {
     private(set) var seen = [String: Date]()
     static let days = 14.0

@@ -103,6 +103,7 @@ extension Engine {
         let progress = musicRemaining.isFinite ? 1 - musicRemaining / duration : Double(index) / Double(max(2, plan.count - 1))
         var info: [String: Any] = ["progress": min(1, max(0, progress)), "shape": options.shape]
         if let start = flowState.setStartBpm ?? plan.first?.bpm, start > 0 { info["setStart"] = start }
+        info["songs"] = flowState.tempos
         return info
     }
 

@@ -157,6 +157,24 @@ enum SectionRole: String, CaseIterable {
     }
 }
 
+/// Where the first song of a set comes in. A long intro is no way to open a
+/// party: start in the build, eight or sixteen bars before the first drop (or
+/// chorus), if enough of the song is left after it for the first mix.
+enum OpeningCue {
+    static func entry(_ map: [SongSection]) -> Int? {
+        let roles = map.map { SectionRole($0.name) }
+        guard let first = map.indices.first(where: { roles[$0] != .trim && map[$0].bars > 0 }) else { return nil }
+        var starts = [Int](), bar = 0
+        for i in map.indices { starts.append(bar); if roles[i] != .trim { bar += map[i].bars } }
+        func landing(_ role: SectionRole) -> Int? {
+            map.indices.first { $0 > first && roles[$0] == role && starts[$0] >= 24 && bar - starts[$0] >= 64 }
+        }
+        guard let land = landing(.drop) ?? landing(.hook) else { return nil }
+        let ways = map.indices.filter { $0 > first && $0 < land && roles[$0] != .trim && (8...16).contains(starts[land] - starts[$0]) }
+        return ways.last { roles[$0] == .build } ?? ways.last
+    }
+}
+
 extension DeckReading {
     /// djay's name for the section. Songs it hasn't labelled show only a bar
     /// countdown: their phrases are mapped as plain ones (role unknown), so

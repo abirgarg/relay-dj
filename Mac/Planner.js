@@ -183,7 +183,7 @@ const LANDINGS = {
 // the next mix has to be rushed.
 const PLAY_ON = 52;
 // Relay needs about 24 bars to load, check and mix in the next song, and a
-// song that djay refuses costs a few more. A landing with less room than this
+// load that djay turns down costs a few more. A landing with less room than this
 // is taken only when nothing else fits.
 const MIN_STAY = 42;
 // Every style except the hypnotic one leaves in four bars after an eight-bar
@@ -1017,11 +1017,17 @@ function moveContext(o) {
         m.tempoPlan = plan.ok ? plan : null;
         m.tempoRefused = !plan.ok;
     }
-    if (Number.isFinite(o.progress)) {
+    if (validBpm(o.glideBpm)) m.glideBpm = o.glideBpm;
+    else if (Number.isFinite(o.progress)) {
         const start = validBpm(o.setStart) ? o.setStart : undefined;
         const target = T.rampTarget(o.progress, start, undefined, laneStyle(style));
         // A set running ahead of its nominal curve should hold its speed.
-        if (validBpm(target) && validBpm(inNative)) m.glideBpm = Math.max(target, m.bpm, m.tempoPlan?.meetBpm || 0);
+        // It never outruns the songs that are left either.
+        if (validBpm(target) && validBpm(inNative)) {
+            const meet = m.tempoPlan?.meetBpm || 0;
+            m.glideBpm = T.reachable(laneStyle(style), Math.max(target, m.bpm, meet), inNative, meet || m.bpm,
+                { ...o.songs, progress: o.progress, start });
+        }
     }
     return m;
 }
@@ -1673,10 +1679,13 @@ function planHandoff(s, options = {}) {
     options2.sort((a, b) => b.score - a.score || a.pair.bars - b.pair.bars);
     const vctx = { out: { map: out.map, complete, bpm: lane.outLive, nativeBpm: lane.outNative, originBar: out.originBar ?? 0 },
                    in: { map: inc.map, bpm: lane.inNative, nativeBpm: lane.inNative }, caps };
+    // Every candidate has the same tempos, so the tempo after the mix is the same too.
+    const tempos = { bpm: lane.outLive, inBpm: lane.inNative, nativeBpm: lane.outNative, inNativeBpm: lane.inNative };
+    const { glideBpm } = moveContext({ caps, style, ...tempos, progress: progress ?? undefined, setStart: s.setStart, songs: s.songs });
     for (const c of options2.slice(0, 60)) {
         const outEndBeat = complete ? (lastEnd - c.pair.outBar) * 4 : undefined;
-        const m = moveContext({ caps, style, lead: c.lead, bpm: lane.outLive, inBpm: lane.inNative, nativeBpm: lane.outNative, inNativeBpm: lane.inNative,
-            key: out.key, nextKey: inc.key, entry: c.pair.entry, loop: c.loop, outEndBeat, progress: progress ?? undefined, setStart: s.setStart,
+        const m = moveContext({ caps, style, lead: c.lead, ...tempos, glideBpm,
+            key: out.key, nextKey: inc.key, entry: c.pair.entry, loop: c.loop, outEndBeat, progress: progress ?? undefined,
             intoDrop: c.landing === "drop", turn });
         let steps;
         try { steps = buildSteps(c.id, m); } catch (e) { if (options.debug) options.debug.push({ id: c.id, errors: [{ rule: "build", message: e.message }] }); continue; }
@@ -1725,7 +1734,7 @@ function refused(reason) {
 function fixedMove(id, lead, caps, s) {
     const mv = MOVES[id];
     const m = moveContext({ caps, style: s.style, lead, bpm: s.bpm, inBpm: s.nextBpm, nativeBpm: s.nativeBpm,
-        inNativeBpm: s.nextNativeBpm, key: s.key, nextKey: s.nextKey, progress: s.progress, setStart: s.setStart,
+        inNativeBpm: s.nextNativeBpm, key: s.key, nextKey: s.nextKey, progress: s.progress, setStart: s.setStart, songs: s.songs,
         turn: Array.isArray(s.recent) ? s.recent.length : 0 });
     const ctx = { caps, out: { bpm: s.bpm, nativeBpm: s.nativeBpm }, in: { bpm: s.nextBpm, nativeBpm: s.nextNativeBpm } };
     if (!laneOf(ctx).ok || m.tempoRefused) return refused("tempo");

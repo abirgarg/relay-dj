@@ -21,7 +21,7 @@ struct CheckEvidence {
 }
 struct Song { let title: String; var bars = [8, 16, 8, 16, 16]; var names = ["Intro", "Verse", "Buildup", "Drop", "Outro"] }
 /// What djay does with one load. `auto`: seconds from arrival until it starts by itself.
-struct Delivery { var after = 0.3; var auto: Double? = 0.85; var refused = false }
+struct Delivery { var after = 0.3; var auto: Double? = 0.85; var refused = false; var once = false }
 struct Deck {
     var song: Song?, at = 0.0, playing = false
     var length: Double { Double(song?.bars.reduce(0, +) ?? 0) * 2 }     // 120 BPM
@@ -63,7 +63,11 @@ final class Sim {
             // Two songs heard at once would be the worst failure of a start.
             if decks[0].playing && decks[1].playing && fader > 0.005 && fader < 0.995 { heard.append(time) }
             for a in arriving where a.due <= time {
-                if a.plan.refused { loadAlerts += 1; continue }
+                if a.plan.refused {
+                    loadAlerts += 1
+                    if a.plan.once { deliveries[a.song.title] = Delivery(after: a.plan.after, auto: a.plan.auto) }
+                    continue
+                }
                 decks[a.deck] = Deck(song: a.song)
                 if let auto = a.plan.auto { starting.append((a.deck, a.song.title, time + auto)) }
             }
@@ -341,6 +345,47 @@ do {
     e.verifySet("refusals")
     precondition(e.flowState.loadSkips == 3, "\(e.flowState.loadSkips)")
     precondition(e.refusals == [0, 1, 3], "\(e.refusals)")
+}
+// djay turns down one load and takes the next: the same song is used.
+for deck in 0...1 {
+    let e = fresh()
+    e.sim.deliveries["Song \(deck)"] = Delivery(after: 0.5, refused: true, once: true)
+    _ = try await e.open()
+    e.verifySet("refused once on deck \(deck + 1)")
+    precondition(e.flowState.loadRetries == 1 && e.flowState.loadSkips == 0 && e.refusals.isEmpty)
+    precondition((0...1).allSatisfy { e.sim.decks[$0].song?.title == "Song \($0)" })
+}
+// A set opens in the build before the first drop, not in a long intro.
+func section(_ names: String, _ bars: [Int]) -> Int? {
+    OpeningCue.entry(zip(names.split(separator: " "), bars).map { SongSection(name: String($0), bars: $1) })
+}
+precondition(section("Trim Intro Verse Buildup Drop Groove Outro", [2, 8, 16, 8, 32, 32, 16]) == 3)
+precondition(section("Intro Verse Chorus Break Chorus Drop Groove Outro", [16, 8, 8, 8, 8, 8, 48, 8]) == 4)
+precondition(section("Intro Drop Groove Outro", [16, 32, 48, 16]) == nil)                 // soon enough
+precondition(section("Intro Verse Buildup Drop Outro", [8, 16, 8, 16, 16]) == nil)        // too little left
+precondition(section("Intro Verse Breakdown Drop Groove", [8, 16, 32, 32, 64]) == nil)    // no way in on 8 or 16
+precondition(section("Intro Verse Chorus Groove Outro", [16, 16, 16, 48, 16]) == 1)       // no drop: the chorus
+precondition(section("", []) == nil)
+let party = Song(title: "Song 0", bars: [8, 16, 8, 32, 32, 16], names: ["Intro", "Verse", "Buildup", "Drop", "Groove", "Outro"])
+for style in ["techno", "hypnotic"] {
+    let e = fresh()
+    e.options.style = style
+    e.sim.library[0] = party
+    let (music, _) = try await e.open()
+    e.verifySet("opening in the build, \(style)")
+    precondition(music < 12.5, "\(music)")
+    precondition(e.flowState.openingEntry == (style == "techno" ? 2 : nil))
+    precondition((e.sim.decks[0].at > 48) == (style == "techno"), "\(e.sim.decks[0].at)")
+}
+// djay renames a section at any moment of the start: the set still opens.
+for step in 0...60 {
+    let e = fresh()
+    e.sim.library[0] = party
+    e.sim.events = [(3.5 + Double(step) * 0.1, { s in
+        if s.decks[0].song?.title == "Song 0" { s.decks[0].song!.names[1] = "Break"; s.decks[0].song!.names[2] = "Verse" }
+    })]
+    _ = try await e.open()
+    precondition(e.sim.decks[0].playing && e.flowState.hasControl && e.sim.heard.isEmpty, "renamed at \(step)")
 }
 // Whatever the owner does during a start still ends Relay's control at once.
 for step in 0...60 {

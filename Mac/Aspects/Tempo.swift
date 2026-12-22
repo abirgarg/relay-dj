@@ -532,6 +532,9 @@ extension Engine {
         glideDeck = nil
     }
 
+    /// The pitch at which the glide after a mix will end.
+    var glideGoal: Double? { tempoState.gliding.flatMap { automation.ramps[.tempo($0)]?.to } }
+
     /// Only ride the follower after the paused leader is unlinked.
     private func beginGlide(_ d: Int, beats: Double) async throws {
         guard let djay else { throw CancellationError() }
