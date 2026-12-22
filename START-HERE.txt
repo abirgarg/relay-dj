@@ -77,6 +77,9 @@ GOOD TO KNOW
   • djay sometimes says "Could not load track". Relay closes that alert, asks
     once more and then takes another song. Any other pop-up stops Relay until
     you have answered it.
+  • You can use djay's search, menus and other playlists during a set. Relay
+    presses nothing meanwhile. Go back to the set's playlist within about half
+    a minute, so it can load the next song.
   • Moving djay's crossfader yourself, or swiping over it, takes control back
     from Relay. The song that is playing goes on.
   • No automatic check can judge how the mix sounds. Listen and adjust the

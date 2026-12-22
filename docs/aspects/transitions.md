@@ -24,7 +24,8 @@ Shared helpers in `Planner.js` add them. Each returns nothing when the deck can'
 
 | Helper | What it adds | When |
 |---|---|---|
-| `fastLoops`, `thinLoops` | 1, 1/2 and 1/4-beat rolls on the old song over the last 8 beats (or 1/2 and 1/4 over the last 4), let go on the 1. `thinLoops` also thins its bass | Only into the new song's drop, never into a slower song, more than 64 beats of the old song left |
+| `fastLoops`, `thinLoops` | 1, 1/2 and 1/4-beat rolls on the old song over the last 8 beats (or 1/2 and 1/4 over the last 4), let go on the 1. `thinLoops` also thins its bass | Only into the new song's drop or chorus, never into a slower song (up to 3 % slower while SYNC holds the tempo), more than 64 beats of the old song left |
+| `withOpener` | Echo, gate chops, a flanger swirl or a bass drop on the old song, around the new song's Play. Left out if the move uses that effect later or a rule objects; the bass drop is always left as a last choice | Every layered move |
 | `buildUp` | Fast loops, gate chops or short loops | Before a slam (drop swap, switch-up, tension build) |
 | `rise` | A 16-beat flanger rise | Pressure swap, switch-up, anthem rise |
 | `throwOn1` | An echo of the old song's last two beats over the new drop | Slams and cuts, unless the gate is on |
@@ -32,7 +33,7 @@ Shared helpers in `Planner.js` add them. Each returns nothing when the deck can'
 | `drift` | One long swirl or a dotted echo | Hypnotic blends |
 | `pushOn1` | Crossfader to 75 % over four beats from the 1 | Blends: at centre both songs are 3 dB down, which measured as a 5–7 LU hole |
 
-Of 323 simulated plans, 93 use effects and 34 build into a drop with fast loops.
+Of 307 simulated plans, 89 use effects and 78 build into a drop with fast loops.
 
 The only short-overlap exception is the switch-up. Beat quantization must be confirmed and the incoming must start on its own labelled Drop at beat 0 with 0.3 beat of send-ahead (`designedDrop`).
 
@@ -329,15 +330,12 @@ With a flag off, the move still plays:
 
 ## Offline coverage
 
-`node --test Tests/{planner,moves,styles,banned}.test.js` covers the planner. `StyleRunner` simulated 323 plans and 8,322 steps in both directions without a failure. `moves-check` (a scratch script) checked 32,832 plans against every rule. The dry short-window test gives each of six styles 16 bars to the exchange and requires at least four distinct arrangements across 12 moves. These checks exercise schedules and simulated control states only.
+`node --test Tests/{planner,moves,styles,banned}.test.js` covers the planner. `StyleRunner` simulated 307 plans and 7,996 steps in both directions without a failure. `moves-check` (a scratch script) checked 32,832 plans against every rule. The dry short-window test gives each of six styles 16 bars to the exchange and requires at least four distinct arrangements across 12 moves. These checks exercise schedules and simulated control states only.
 
-## Live pending
+## Pace
 
-All of the following are unverified:
-- effects and fast loops inside a real mix (their controls and sound were measured on their own);
-- whether SYNC holds the incoming beat while the outgoing deck rolls;
-- pad cue-drop landings and run-up cues;
-- the glide toward the set plan;
-- what the room hears.
+`STYLES[…].pace` is the share of a song in seconds, `turnWindow` turns it into bars. The earliest swap is 14 bars away: tempo set-up, the cue and an eight-bar layer. Lateness costs 0.45 points a bar (0.32 in Hypnotic). Exits take 16 beats after layers of 8 and 16 bars, except in Hypnotic.
 
-Run the paused feature check, then the four hidden 12-minute sets (Mainstage, Techno, Hypnotic, Festival) with Mix QA.
+## Live state
+
+Effects, fast loops, run-up cues and landings on drops were proven in sets 25 to 28. The openers, swaps inside a section, loops into a chorus and the faster pace are only simulated so far. See the [plan](../../plan_overhaul.md).

@@ -15,7 +15,7 @@ Use `RelayTechniques.loops` when the song map, Quantize and the appropriate cont
 
 `rollBuild({drop = 0, beats = 8, intoDrop, outEndBeat})` holds djay's loop rolls on the outgoing deck: 1 beat from −8, 1/2 from −4, 1/4 from −2, and lets go exactly on the drop (`beats: 4` starts at −4). The song runs on silently underneath a roll, so nothing shifts.
 
-- **Only into a proven drop** with more than 64 beats of the song left after it. Never at a song's end, never into a slower song (`fastLoops` in `Planner.js` also checks the tempo), never faster than 1/4 beat.
+- **Only into a proven drop** with more than 64 beats of the song left after it. In a layered mix a chorus counts too; a drop cut needs a labelled Drop. Never at a song's end, never into a slower song, except up to 3 % slower while SYNC holds the tempo (`fastLoops` in `Planner.js` also checks the tempo), never faster than 1/4 beat.
 - Thin the bass while they run: a roll doubles the kick. Measured: 1/4 rolls are 4 to 6 dB louder on deck 1 and 1 to 2 dB on deck 2. `knobs.liftIntoDrop` raises the high-pass and gives the full sound back on the drop.
 - The next key goes down 15 ms before the last one comes up. Letting go first lost the 1/2-beat roll (measured live: 10 of 10 builds locked with overlapping keys).
 - While a roll is held djay's clock and bar count freeze or flicker, so Relay ignores that deck's display until 0.3 s after the release (`rollHidesClock`).

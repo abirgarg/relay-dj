@@ -8,7 +8,7 @@ This is a read-only scan of djay's main window and menu bar through Accessibilit
 
 Status key:
 - **seen**: present in the AX tree, behaviour not yet measured.
-- **verified**: measured live in an earlier Relay run (see HANDOFF.md).
+- **verified**: measured live in an earlier Relay run.
 - **probe**: needs the Phase 0 capability probe on a silent deck. It waits until you stop playing music in djay. Results will be added here.
 
 ## Per deck (Deck 1 shown; Deck 2 identical)

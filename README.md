@@ -3,9 +3,10 @@
 Relay is a free, local automatic DJ for djay Pro on macOS. It reads an Apple Music playlist inside djay, plans a set in one tempo lane (harmonic keys, tempo, energy shape, artist spacing), maps every song's sections and mixes with djay's own free controls:
 - drop swaps, double drops and switch-ups that land on the new song's drop
 - fast loops (1, 1/2, 1/4 beat) that build into a drop and let go on it, never at a song's end
-- echo, flanger and gate from djay's FX tab, in the mixes and between them
+- echo, flanger and gate from djay's FX tab: one opens every mix, others play inside the songs
+- bass drops, stutters and small drops every few bars while a song plays alone
 - layered drum, filter and hypnotic blends with a bass swap on the 1
-- an opening in the build before the first drop, then a new song about every minute (Hypnotic stays longer)
+- an opening in the build before the first drop, then a new song every 45 to 60 seconds (Hypnotic stays longer)
 
 Every move is timed on a bar grid and lands on a section boundary of the playing song. If a mix fails, one song plays on, both decks' settings go back and Relay tries again.
 
@@ -66,10 +67,10 @@ The replays compile Relay's own Swift against a simulated djay: starts with late
 
 | File | What's in it |
 |---|---|
-| `plan_overhaul.md` | Current state, findings, log and next steps: read this first |
+| `plan_overhaul.md` | Current state, rules and next steps: read this first |
 | `DJ-CHECKLIST.md` | What the owner wants, with status and evidence |
 | `docs/djay-controls.md` | Every djay control Relay can reach, and what was measured |
 | `docs/aspects/` | One page per DJ technique: effects, loops, EQ, phrasing, tempo … |
 | `START-HERE.txt` | Setup and everyday use |
-| `HANDOFF.md` | How Relay works, what djay exposes and the live results |
+| `HANDOFF.md` | How the code works, and the facts about djay behind it |
 | `Relay-djay-Checklist.html` | 110 djay features, with status and evidence |
