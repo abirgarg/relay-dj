@@ -40,7 +40,8 @@ test("the retry stays local even with a six-minute runway and handles a long rel
         a.ok(w.min >= 2 && w.min <= w.target && w.target <= w.max);
         a.ok(w.retry <= w.target+12 && w.max <= w.target+8 && w.max <= w.retry && w.retry <= 250);
         a.ok(w.max >= 20);
-        a.ok(P.turnWindow(72,lived,bar,7).retry <= 7);
+        a.ok(P.turnWindow(72,lived,bar,7).retry <= 7 && P.turnWindow(72,lived,bar,7).wide <= 7);
+        a.ok(w.wide >= w.retry && w.wide <= w.target+20);
     }
     a.equal(P.turnWindow(72,12,0,65),null);
     a.equal(P.turnWindow(72,12,2,1),null);
@@ -82,7 +83,7 @@ test("a new song comes in with room to load the one after it", () => {
         const p = P.planHandoff({style,out,in:inc,caps,recent:[],index:i+1,progress:i/6,cueSeconds:3.5,window:{min:5,target:16,max:24}});
         a.ok(p, style);
         const start = inc.map.slice(0,p.entry).reduce((s,x)=>s+x.bars,0)+(p.entryOffset||0)+(p.keyOffset||0);
-        a.ok(total-start >= 36, `${style} ${p.id} leaves ${total-start} bars`);
+        a.ok(total-start >= 42, `${style} ${p.id} leaves ${total-start} bars`);
     }
 });
 test("a plan leaves time to cue the parked song first", () => {

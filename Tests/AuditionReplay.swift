@@ -93,6 +93,7 @@ final class Engine {
     func runway(_ d: Int) -> Double { 180 - seconds(since: started) }
     func ownsPair() -> Bool { flowState.hasControl }
     var refusedSongs = RefusedSongs()
+    var glideDeck: Int?, tempoState = (gliding: Int?.none, other: 0)
     func refusedLast(_ rows: [TrackRow]) -> [TrackRow] {
         rows.filter { !refusedSongs.contains("\($0.index)") } + rows.filter { refusedSongs.contains("\($0.index)") }
     }
@@ -361,6 +362,30 @@ try await playlistSearch()
 try await replay()
 try await skips()
 try await openings()
+// A dry playlist brings back the songs played longest ago, never a recent one.
+do {
+    func again(_ played: String, _ blocked: String? = nil) -> String {
+        FlowPolicy.encores(played: played.map(String.init), blocked: Set((blocked ?? played).map(String.init))).joined()
+    }
+    precondition(again("abc") == "" && again("abcd") == "a" && again("abcdefgh") == "abcd")
+    precondition(again("abcdea") == "bc")               // a came back already and is recent
+    precondition(again("abcdeabc") == "de")
+    precondition(again("abcdefg", "defg") == "d")       // a to c were freed before and not played since
+}
+// Waiting for the tempo helps only while it is on its way home, and only if a
+// new song would fit then.
+do {
+    let e = Engine()
+    e.decks[1].bpm = 134; e.decks[1].tempo = 129.6
+    e.analysed = [1: (140, "")]
+    precondition(!e.opensLane(1, rows: [row(1)], used: []))            // not gliding
+    e.glideDeck = 1
+    precondition(e.opensLane(1, rows: [row(1)], used: []) && !e.opensLane(1, rows: [row(1)], used: [1]))
+    e.analysed = [1: (150, "")]
+    precondition(!e.opensLane(1, rows: [row(1)], used: []))
+    e.analysed = [1: (130, "")]
+    precondition(!e.opensLane(1, rows: [row(1)], used: []))            // fits already
+}
 // Songs that djay refused lately are tried last, not dropped.
 do {
     let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("relay-refused-\(UUID().uuidString).json")

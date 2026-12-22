@@ -1162,6 +1162,18 @@ extension Engine {
         return refusedLast(order.map { pool[$0] })
     }
 
+    /// True if songs wait outside the lane only because the live song still
+    /// plays away from its own tempo.
+    func opensLane(_ live: Int, rows: [TrackRow], used: Set<Int>) -> Bool {
+        guard glideDeck != nil || tempoState.gliding != nil, let now = decks[live].tempo, let own = decks[live].bpm,
+              abs(now / own - 1) > 0.004 else { return false }
+        return rows.contains { t in
+            let bpm = analysed[t.analysisID]?.bpm ?? t.bpm
+            return bpm > 0 && !used.contains(t.index) && !flowState.playedTitles.contains(normalized(t.title)) &&
+                (t.seconds == 0 || t.seconds > 60) && !sameLane(now, bpm) && sameLane(own, bpm)
+        }
+    }
+
     /// The only path that preloads before the first Play. Both players are
     /// parked. A failed or slow masked load never becomes a guessed match.
     func pausedCandidate(_ rows: [TrackRow], used: inout Set<Int>, limit: Int,
@@ -1511,6 +1523,28 @@ extension Engine {
                 expanded = true
                 next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
             }
+            // A playlist can run out of songs that fit. The set goes on while
+            // the live song has time: first with the songs that its own tempo
+            // brings into the lane, then with the ones played longest ago.
+            if next == nil, index > 1, opensLane(live, rows: rows, used: used) {
+                note("Letting the tempo settle · more songs fit then")
+                let asked = ContinuousClock.now
+                while glideDeck != nil || tempoState.gliding != nil, seconds(since: asked) < 40, preparationTimeAvailable() > 12 {
+                    try await ride(live, until: .now.advanced(by: .seconds(1)))
+                }
+                next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
+            }
+            if next == nil, index > 3, preparationTimeAvailable() > 4 {
+                let again = Set(FlowPolicy.encores(played: played.map { normalized($0.title) }, blocked: flowState.playedTitles))
+                if !again.isEmpty {
+                    flowState.playedTitles.subtract(again)
+                    used.subtract(rows.filter { again.contains(normalized($0.title)) }.map(\.index))
+                    flowState.encores += 1
+                    evidence?.extra["encores"] = flowState.encores
+                    note("Every song that fits has been played · the earliest ones may come again")
+                    next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
+                }
+            }
             selectionHistory.append(flowState.search.record)
             evidence?.extra["songSearches"] = selectionHistory
             guard let incoming = next else {
@@ -1779,6 +1813,9 @@ extension Engine {
             if chosen == nil {
                 chosen = try planNext(out: live, index: index, window: (min: max(2, earliest - 4), target: target, max: retry))
             }
+            if chosen == nil, let wide = budget["wide"], wide > retry {
+                chosen = try planNext(out: live, index: index, window: (min: max(2, earliest - 4), target: target, max: wide))
+            }
             if chosen == nil {
                 do { chosen = try fixedPlan(nil, out: live, outgoing: outgoing, incoming: incoming, index: index, window: window) }
                 catch is UnavailableWindow { break }
@@ -1875,6 +1912,7 @@ extension Engine {
 
 struct FlowState {
     var search = SongSearch()
+    var encores = 0
     var hasControl = false
     var live: Int?
     var observeDeck: Int?
@@ -2018,13 +2056,25 @@ enum FlowPolicy {
             && incoming > current * 0.94 + 1e-8 && incoming <= current * 1.06 + 1e-8
     }
 
+    /// Songs of this set that may be played again once nothing new fits,
+    /// longest ago first. Never the one that is playing or the two before it.
+    static func encores(played: [String], blocked: Set<String>) -> [String] {
+        let recent = Set(played.suffix(3))
+        var seen = Set<String>(), last = [String]()
+        for title in played.reversed() where seen.insert(title).inserted { last.append(title) }
+        return Array(last.reversed().filter { !recent.contains($0) && blocked.contains($0) }.prefix(4))
+    }
+
     static func runway(track: Double?, pitch: Double?, session: Double, music: Double) -> Double {
         guard let track, track.isFinite, track > 0, session > 0, music > 0 else { return 0 }
         // A positive pitch offset burns through track time faster than wall time.
         return min(track / max(1, 1 + (pitch ?? 0)), session, music)
     }
 
-    static func reserve(bar: Double) -> Double { max(62, 25 * bar + 6) }
+    /// The live song's time that belongs to the next mix: about ten bars to
+    /// prepare it, eight of overlap and the way out. Loading and mapping the
+    /// next song (about 6 s) come before it.
+    static func reserve(bar: Double) -> Double { max(45, 25 * bar + 6) }
 
     /// Absolute grid coordinates are relative to the first observed phrase
     /// boundary. Use an exact line even with fractional bar positions.

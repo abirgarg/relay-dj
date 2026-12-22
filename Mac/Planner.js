@@ -185,7 +185,7 @@ const PLAY_ON = 52;
 // Relay needs about 24 bars to load, check and mix in the next song, and a
 // song that djay refuses costs a few more. A landing with less room than this
 // is taken only when nothing else fits.
-const MIN_STAY = 36;
+const MIN_STAY = 42;
 // Every style except the hypnotic one leaves in four bars after an eight-bar
 // layer: in, swap on the 1, out. A long double-play sounds like a crossfade.
 const quickExit = (style, lead) => resolveStyle(style) !== "hypnotic" && lead === 8;
@@ -1833,7 +1833,8 @@ function turnWindow(share, lived, bar, latest) {
     if (![share, lived, bar, latest].every(Number.isFinite) || bar <= 0 || latest < 2) return null;
     const target = Math.min(latest, Math.max(13, (share - lived) / bar));
     const min = Math.max(2, target - 8);
-    return { min, target, max: Math.min(latest, target + 8), retry: Math.min(latest, target + 12) };
+    // A mapped swap a phrase later beats a blind one on the bar count.
+    return { min, target, max: Math.min(latest, target + 8), retry: Math.min(latest, target + 12), wide: Math.min(latest, target + 20) };
 }
 
 // ------------------------------------------------------------- verdict
