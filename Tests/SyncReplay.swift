@@ -374,6 +374,27 @@ for linking in [true, false] {
     precondition(e.tempoState.pendingSync.isEmpty)
 }
 
+// During recovery one deck is still playing. A very late link should be
+// reconciled once, and an unresolved request must prevent a retry.
+for liveDeck in 0...1 {
+    for delay in [1.5, 3.0] {
+        let e = Engine()
+        try await e.start(liveDeck)
+        let presses = e.mixer.presses.count
+        e.mixer.delay = delay
+        do { try await e.sync(1 - liveDeck); fatalError("late SYNC accepted") }
+        catch is BridgeIssue {}
+        do {
+            try await e.awaitPendingSync()
+            precondition(delay == 1.5 && e.tempoState.pendingSync.isEmpty)
+            precondition(e.mixer.decks.allSatisfy { $0.sync })
+        } catch is BridgeIssue {
+            precondition(delay == 3.0 && !e.tempoState.pendingSync.isEmpty)
+        }
+        precondition(e.mixer.presses.count == presses + 1 && e.mixer.decks[liveDeck].playing)
+    }
+}
+
 // In a failed check, cleanup can start *before* the delayed link lands.
 // Both lights still look off. A premature "restored" reading would abandon
 // the leader when the follower press eventually enables both sides.

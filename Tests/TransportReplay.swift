@@ -208,6 +208,7 @@ final class Engine: DeckOps {
     func prepareLoops(_ steps: [MoveStep], from: Int) async throws {}
     func finishEQMoves() async throws {}
     func finishFaderMoves() async throws {}
+    func awaitPendingSync() async throws {}  // timing covered by SyncReplay
     func tidy(_ d: Int) async { tidied.append("all \(d)") }
     func tidyLoops(_ d: Int) async { tidied.append("loops \(d)") }
     func tidyKnobs(_ d: Int) async { tidied.append("knobs \(d)") }

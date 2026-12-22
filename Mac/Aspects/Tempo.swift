@@ -677,30 +677,32 @@ extension Engine {
         tempoState.requestedBeats = 64
     }
 
+    /// A SYNC press may settle after the move has already timed out.
+    /// Give the original request one final readback window before either
+    /// unlinking a paused deck or planning the next attempt. Never resend it.
+    func awaitPendingSync() async throws {
+        guard !tempoState.pendingSync.isEmpty else { return }
+        guard let link else { throw CancellationError() }
+        for attempt in 0...55 {
+            try link.ensureControl()
+            try checkTempoPlayback()
+            for (d, on) in tempoState.pendingSync where try tempoButton("Sync", d) == on {
+                if try !on || tempoButton("Sync", 1 - d) { tempoState.pendingSync[d] = nil }
+            }
+            if tempoState.pendingSync.isEmpty { return }
+            guard attempt < 55 else { throw BridgeIssue("SYNC readback timed out during cleanup.") }
+            try await link.wait(0.02)
+        }
+    }
+
     func cleanUpTempo() async {
         retireGlide()
         tempoState.requestedBpm = nil
         guard flowState.hasControl else { return }
-        // A timed-out link may still light BOTH buttons. Do not relinquish
-        // the leader or start another write while that input is in flight.
-        if !tempoState.pendingSync.isEmpty {
-            do {
-                guard let link else { throw CancellationError() }
-                for attempt in 0...55 {
-                    try link.ensureControl()
-                    try checkTempoPlayback()
-                    for (d, on) in tempoState.pendingSync where try tempoButton("Sync", d) == on {
-                        if try !on || tempoButton("Sync", 1 - d) { tempoState.pendingSync[d] = nil }
-                    }
-                    if tempoState.pendingSync.isEmpty { break }
-                    guard attempt < 55 else { throw BridgeIssue("SYNC readback timed out during cleanup.") }
-                    try await link.wait(0.02)
-                }
-            } catch {
-                for d in tempoState.pendingSync.keys { evidence?.feature("sync", d, "restore failed") }
-                note("Check SYNC in djay · \(error.localizedDescription)")
-                return
-            }
+        do { try await awaitPendingSync() } catch {
+            for d in tempoState.pendingSync.keys { evidence?.feature("sync", d, "restore failed") }
+            note("Check SYNC in djay · \(error.localizedDescription)")
+            return
         }
         for d in 0...1 {
             automation.ramps[.tempo(d)] = nil

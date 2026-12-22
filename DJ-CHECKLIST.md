@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 21:26 IST. Reviewed the latest reports and set feedback.
+[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 21:28 IST. Reconciled slow SYNC before retry.
 
 ## App flow
 
@@ -30,7 +30,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B5 Song maps and scrolling sections | Built, live retest required | Maps and cues now follow djay's clock instead of its bar count. Start checks passed with them. A full set is pending. |
 | B6 Loops and rolls | Offline tested | 837E06A7 measured parked 4, 8 and 16 bar loops. |
 | B12 Fast loops into beat drops (owner, 22 Dec) | Offline tested, sound measured | 1, 1/2 and 1/4 beat, let go on the drop: 10 of 10 test builds locked to the beat. Never at a song's end or into a slower song. Auto `15-52-43Z` shows all three roll holds and a verified release. Audio unmeasured. |
-| B7 Tempo | Offline replay passed, live pending | Tests/SyncReplay.swift exercises the production tempo code in both directions including slow SYNC, paused leader release and pitch restoration. Reproduce on the signed build with real djay. |
+| B7 Tempo | Offline recovery tested | Old build 6f713bdd returned 2 → 1 in the 15-43-31Z set. New recovery waits for the original link before restarting. Both-deck timeout and takeover cases in Tests/SyncReplay.swift. |
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
 | B9 Jog and pitch correction | Offline tested | Budgeted both 1.1 s pitch readbacks. Reversible 0.1% jog requires reliable drift and no SYNC. Live timing pending. |
 | B10 Channel faders, gain and key | Built, key unavailable | 837E06A7 restored channel volumes and gain. No reversible key proof. |

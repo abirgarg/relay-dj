@@ -62,6 +62,11 @@ extension Engine {
             loopsState.endedEarly = []
             flowState.live = keep
             try await checkLive(keep)
+            // An old link can arrive after the failed attempt. Resolve it
+            // before the silent deck is unlinked or the next glide starts.
+            try await awaitPendingSync()
+            try await checkLive(keep)
+            guard ownsPair(), djay.toggleState("Play / Pause", 1 - keep) == false else { return nil }
             // The silent deck first, with its tempo. The song that is heard
             // gets its bass, filter and level back and keeps its tempo.
             await tidy(1 - keep)
