@@ -256,6 +256,13 @@ final class DjayLink {
     func selectRow(_ row: AXUIElement, in table: AXUIElement) throws {
         try ensureControl(row)
         _ = AXUIElementPerformAction(row, "AXScrollToVisible" as CFString)
+        // djay's Load shortcut acts on the focused list. After a click on a
+        // playlist that is the playlist list, and Load silently does nothing
+        // (measured live 22 Dec).
+        try ensureControl(table)
+        guard AXUIElementSetAttributeValue(table, "AXFocused" as CFString, kCFBooleanTrue) == .success else {
+            throw BridgeIssue("djay won't focus the song list.")
+        }
         try ensureControl(table)
         if AXUIElementSetAttributeValue(table, "AXSelectedRows" as CFString, [row] as CFArray) != .success {
             try ensureControl(row)
