@@ -51,6 +51,19 @@ class QA(unittest.TestCase):
         self.assertAlmostEqual(h["pulseAfter"]["bpm"], 120, delta=.05)
         self.assertAlmostEqual(h["kickContinuity"]["offsetMs"], 0, delta=1)
 
+    def test_moments(self):
+        plain = analyze(self.clean, report(), 0)["moments"]
+        self.assertEqual(plain["perMinute"], 0)
+        self.assertEqual(plain["quietPercent"], 100)
+        # The bass goes for a bar and comes back, twice.
+        x, quiet = fixture(), fixture(bass=False)
+        for at in (6, 16):
+            x[at*RATE:(at+2)*RATE] = quiet[at*RATE:(at+2)*RATE]
+        busy = analyze(measure(x), report(), 0)["moments"]
+        self.assertEqual(busy["perMinute"], 5)       # out and back within 2 s is one moment
+        self.assertLess(busy["quietPercent"], 50)
+        self.assertEqual(measure(fixture()).moments(0, 5000)["state"], "unknown")
+
     def test_shift(self):
         for shift, expected in [(.009, "pass"), (.032, "fail"), (-.027, "fail")]:
             h = analyze(measure(fixture(shift)), report(), 0)["handoffs"][0]

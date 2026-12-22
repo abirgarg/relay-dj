@@ -97,6 +97,8 @@ def analyze(levels, report, origin):
     if scope and 0 <= ms(start) < ms(end) <= n and np.max(levels.raw[ms(start):ms(end)]) < 2e-6:
         raise ValueError("silent session")
     set_gaps = gaps(ms(start), ms(end)) if scope else {"state": "unknown", "reason": "missing music bounds"}
+    whole = scope and 0 <= ms(start) < ms(end) <= n
+    busy = levels.moments(ms(start), ms(end)) if whole else {"state": "unknown", "reason": "missing music bounds"}
     out = []
     for i, event in enumerate(events):
         row = {"handoff": i+1, "state": "unknown"}
@@ -138,7 +140,7 @@ def analyze(levels, report, origin):
     return {"audioQA": decision, "relayPassed": report.get("result") == "PASS",
             "interDeckPhase": "unobservable in a stereo mix",
             "recordedSeconds": n/1000, "reportOriginInAudioSeconds": rounded(origin),
-            "setGaps": set_gaps, "counts": counts,
+            "setGaps": set_gaps, "moments": busy, "counts": counts,
             "passPercent": rounded(100*counts["pass"]/len(out)) if out else None,
             "handoffs": out}
 

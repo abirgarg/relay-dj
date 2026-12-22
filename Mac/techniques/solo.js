@@ -57,8 +57,10 @@
         topShade: ["Soft hat dip", ["eq"], () => gesture("high", -6, 0.45, 2, -3)],
         softShade: ["Gentle filter dip", ["filter"], () => gesture("filter", -6, 0.45, 2, -3)],
         // The bass drops out and slams back on the line. Works under a voice too.
-        bassDrop: ["Bass drop", ["eq"], () => gesture("low", -16, 0.1, 4, -1, 0, "easeIn")],
-        bassCut: ["Bass cut", ["eq"], () => gesture("low", -8, 0.15, 2, -1, 0, "easeIn")],
+        // Two bars or one: in 73 measured songs half of the gaps in the bass
+        // lasted about half a bar, and three in four a bar or less.
+        bassDrop: ["Bass drop", ["eq"], () => gesture("low", -8, 0.1, 3, -1, 0, "easeIn")],
+        bassCut: ["Bass cut", ["eq"], () => gesture("low", -4, 0.15, 2, -1, 0, "easeIn")],
         // A small drop: thin and stuttering, then everything on the 1. A held
         // roll blocks the next step, so the way back starts just before it.
         miniDrop: ["Small drop", ["filter", "rolls"], () => [

@@ -41,6 +41,8 @@ Use `musicStartSeconds` and `musicEndSeconds` to delimit the set. Each handoff n
 | Loudness | Ungated 3 s K-weighted loudness every 100 ms across the overlap, plus incoming solo median, within ±3 LU of outgoing solo median. Designed drops retain readings but are exempt from this limit. |
 | Gaps | Check the whole set and each overlap with 1 s guards. Flag ≥50 ms below −60 dBFS or ≥10 ms below −90 dBFS using stereo RMS in 1 ms frames. Shorter dropouts and noisy interruptions can escape detection. |
 
+`moments` counts how much happens: changes of more than 6 dB in the bass or 3 dB in the whole mix within a second, at least 2 s apart. `quietPercent` is the share of the set in stretches of over 8 s without one. The definition comes from the owner's audio model (`tomorrowlandtransformer`), which needs no part in the tool. On its 250 ms features sets 24 to 29 had 6 to 11 a minute with 53 to 80 % quiet, and 73 plain songs had 14 a minute with 33 % quiet. This tool measures with its own filters, so compare sets with sets measured here.
+
 A mixed stereo signal cannot verify independent deck phase. Kick continuity is a proxy. Missing attacks, ambiguous grids and incomplete references never earn a pass. Known failures override unknown measures. Audio passes with ≥90% verified handoffs among **all** reported handoffs and no set gaps. Check Relay's own verdict separately. Exit codes are 0 pass, 1 fail, 2 unavailable and 3 unknown.
 
 ## Legacy baseline only

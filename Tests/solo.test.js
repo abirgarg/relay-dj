@@ -223,7 +223,7 @@ test("a bass drop comes back on the line and leaves the voice alone", () => {
     const p = plan(ctx);
     a.equal(p.id, "bassDrop");
     const [down, , back] = p.steps;
-    a.deepEqual([down.beat, down.arg.to, back.beat + back.arg.beats], [-16, 0.1, 0]);
+    a.deepEqual([down.beat, down.arg.to, back.beat + back.arg.beats], [-8, 0.1, 0]);     // two bars, no longer
     a.ok(p.steps.every(s => s.arg.band === "low"));
     a.deepEqual(T.eq.eqViolations(p.steps, { inAudibleAt: 100 }), []);
     // A stutter holds the runner: nothing else may start inside it.

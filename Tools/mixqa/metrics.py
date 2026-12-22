@@ -66,6 +66,28 @@ class Levels:
                 last = b
         return result
 
+    def moments(self, start, stop):
+        """How much happens: times when the bass moves by more than 6 dB or the
+        whole mix by more than 3 dB within a second. A song without a DJ scores
+        too, so compare sets on the same playlist. It is not a verdict."""
+        step, n = 250, (stop-start)//250
+        if n < 40:
+            return {"state": "unknown", "reason": "too short"}
+        def seconds_of(x):
+            blocks = x[start:start+n*step].reshape(n, step).mean(axis=1)
+            return db(np.convolve(blocks, np.ones(4)/4, "valid"))
+        bass, level = seconds_of(self.bass), seconds_of(self.raw)
+        audible = level[4:] > level.max()-30
+        hit = audible & ((abs(bass[4:]-bass[:-4]) > 6) | (abs(level[4:]-level[:-4]) > 3))
+        times = []
+        for i in np.flatnonzero(hit & ~np.r_[False, hit[:-1]]):
+            if not times or i-times[-1] >= 8:        # two seconds apart
+                times.append(int(i))
+        waits = np.diff([0, *times, len(hit)])/4
+        return {"perMinute": rounded(60*len(times)/(n/4)),
+                "quietPercent": rounded(100*waits[waits > 8].sum()/waits.sum()),
+                "longestQuietSeconds": rounded(waits.max())}
+
     def dynamics(self, start, stop, designed_drop):
         """Times in ms. Solo references span 8 s, with 250 ms guards."""
         def windows(x, width):

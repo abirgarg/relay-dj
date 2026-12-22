@@ -37,7 +37,7 @@ All steps use `deck: "out"`. Outside a drop build a gesture uses one control, or
 | Latin groove | Echo answer, two short percussive gestures, bass cut | nothing | Quick loops, gate chops |
 | Cuts | Gate chops, stutter, last-beat roll, echo answer | Last-beat roll, quick echo, gate chops | Quick loops, fast loops |
 
-A **small drop** thins the song with a high-pass over four bars and stutters the last beat; everything returns on the 1. A **bass drop** takes the bass out for up to four bars and brings it back on the 1. A held roll blocks the next step, so gestures with a roll start their way back 1½ beats before the line.
+A **small drop** thins the song with a high-pass over four bars and stutters the last beat; everything returns on the 1. A **bass drop** takes the bass out for two bars, a **bass cut** for one, and both bring it back on the 1. In 73 measured songs a gap in the bass lasted 1.2 s at the median and 2.2 s at the upper quarter, so longer ones would sound like a fault. A held roll blocks the next step, so gestures with a roll start their way back 1½ beats before the line.
 
 These are preferences. A quiet intro or break favours a wider, softer gesture. Builds resolve into the next one. The recent four accents influence selection. The scheduler controls rests and frequency.
 
