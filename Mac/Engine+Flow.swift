@@ -1044,6 +1044,16 @@ extension Engine {
             && sameLane(live.bpm, incoming.bpm)
     }
 
+    // A repeated credit is allowed only for the particular row selected
+    // after the distinct alternatives ran out. The loaded credits must
+    // still agree with the library. A changed reserve gets no exception.
+    func artistFits(_ row: TrackRow, measured: String, previous: Set<String>, allowShared: Bool) -> Bool {
+        let actual = Set(artistsOf(measured))
+        let listed = Set(artistsOf(row.artist))
+        if previous.isDisjoint(with: actual) && previous.isDisjoint(with: listed) { return true }
+        return allowShared && !actual.isEmpty && actual == listed && !previous.isDisjoint(with: listed)
+    }
+
     /// How many songs with a known tempo could follow this one.
     func followers(of track: TrackRow, bpm: Double, in rows: [TrackRow]) -> Int {
         let artists = Set(artistsOf(track.artist))
@@ -1094,12 +1104,28 @@ extension Engine {
     func ranked(_ rows: [TrackRow], against live: Int, used: Set<Int>, progress: Double) throws -> [TrackRow] {
         let cur = decks[live], now = cur.tempo ?? cur.bpm
         let previous = Set((recentArtists.last ?? []) + artistsOf(cur.artist))
-        let pool = rows.filter { t in
-            guard !used.contains(t.index), !flowState.playedTitles.contains(normalized(t.title)),
-                  t.seconds == 0 || t.seconds > 60, previous.isDisjoint(with: artistsOf(t.artist)) else { return false }
+        var distinct = [TrackRow](), shared = [TrackRow]()
+        var counts = ["rows": rows.count]
+        for t in rows {
+            guard !used.contains(t.index) else { counts["used", default: 0] += 1; continue }
+            let title = normalized(t.title)
+            guard !title.isEmpty, title != normalized(cur.title), !flowState.playedTitles.contains(title) else {
+                counts["repeat", default: 0] += 1; continue
+            }
+            guard t.seconds == 0 || t.seconds > 60 else { counts["short", default: 0] += 1; continue }
             let bpm = analysed[t.analysisID]?.bpm ?? t.bpm
-            return bpm == 0 || now == nil || (sameLane(now, bpm) && sameLane(cur.bpm ?? now, bpm))
+            if bpm == 0 { counts["unknownTempo", default: 0] += 1 }
+            guard bpm == 0 || now == nil || (sameLane(now, bpm) && sameLane(cur.bpm ?? now, bpm)) else {
+                counts["outsideTempo", default: 0] += 1; continue
+            }
+            if previous.isDisjoint(with: artistsOf(t.artist)) { distinct.append(t) } else { shared.append(t) }
         }
+        counts["distinct"] = distinct.count
+        counts["shared"] = shared.count
+        flowState.search.scan = counts
+        flowState.search.tempo = now
+        flowState.search.native = cur.bpm
+        let pool = distinct.isEmpty ? shared : distinct
         guard !pool.isEmpty else { return [] }
         let candidates: [[String: Any]] = pool.map { t in
             var meta = t.metadata
@@ -1111,10 +1137,14 @@ extension Engine {
                                             "seed": Int.random(in: 1...2_000_000_000), "recentArtists": recentArtists,
                                             "favoriteArtists": favoriteArtists, "style": options.style,
                                             "start": flowState.setStartBpm ?? now ?? 0]]).toArray() as? [[String: Any]] ?? []
-        return ranking.compactMap { rank in
-            guard let i = rank["index"] as? Int, pool.indices.contains(i) else { return nil }
-            return pool[i]
+        let order = ranking.compactMap { $0["index"] as? Int }
+        guard order.count == pool.count, Set(order) == Set(pool.indices) else {
+            // Only the preferred order is lost. Every candidate still has
+            // to pass the same live deck and tempo checks before a mix.
+            flowState.search.reject("invalidRanking")
+            return pool
         }
+        return order.map { pool[$0] }
     }
 
     /// The only path that preloads before the first Play. Both players are
@@ -1142,7 +1172,12 @@ extension Engine {
             let r = decks[1]
             if let bpm = r.bpm { learn(candidate, bpm, r.key) }
             guard (r.remaining ?? 0) > 60, safePair(decks[0], r),
-                  Set(artistsOf(r.artist)).isDisjoint(with: artistsOf(decks[0].artist)) else { continue }
+                  artistFits(candidate, measured: r.artist, previous: Set(artistsOf(decks[0].artist)),
+                             allowShared: flowState.search.onlyShared) else {
+                flowState.search.reject("preloadRejected")
+                continue
+            }
+            flowState.search.sharedIndex = flowState.search.onlyShared ? candidate.index : nil
             return candidate
         }
         return nil
@@ -1155,18 +1190,21 @@ extension Engine {
         var queued = preloaded
         // Keep at most one measured in-lane alternative. After testing the
         // other candidates, reload it once and repeat every hard check.
-        var reserve: (track: TrackRow, cost: Double)?
+        var reserve: (track: TrackRow, cost: Double, shared: Bool)?
         var preferReserve = false
         var skipped = 0
         while attempted.count < 12 || reserve != nil {
             try await checkLive(live)
             refresh()
             let room = runway(live)
-            guard room >= 14 * barPeriod(live) + 6 else { return nil }
+            guard room >= 14 * barPeriod(live) + 6 else { flowState.search.reject("shortRunway"); return nil }
             let choices = try ranked(rows, against: live, used: used.union(attempted), progress: progress)
             let returning = queued == nil && reserve != nil &&
-                (preferReserve || choices.isEmpty || attempted.count >= 3 || preparationTimeAvailable() <= 30)
+                (preferReserve || choices.isEmpty || attempted.count >= 3 || preparationTimeAvailable() <= 30 ||
+                    (flowState.search.onlyShared && reserve?.shared == false))
             guard let track = returning ? reserve?.track : queued ?? choices.first else { return nil }
+            let acceptsShared = returning ? reserve?.shared == true
+                : (queued == nil ? flowState.search.onlyShared : flowState.search.sharedIndex == track.index)
             if returning {
                 reserve = nil
                 preferReserve = false
@@ -1183,7 +1221,9 @@ extension Engine {
                         throw BridgeIssue("The prepared second song changed before playback. Control released.")
                     }
                 } else {
-                    guard try await tryLoad(track, on: deck) else { used.insert(track.index); continue }
+                    guard try await tryLoad(track, on: deck) else {
+                        flowState.search.reject("unavailable"); used.insert(track.index); continue
+                    }
                 }
                 let began = ContinuousClock.now
                 while decks[deck].bpm == nil || (decks[live].tempo ?? decks[live].bpm) == nil {
@@ -1199,9 +1239,22 @@ extension Engine {
                     throw BridgeIssue("The incoming deck changed during analysis.")
                 }
                 let prior = Set((recentArtists.last ?? []) + artistsOf(decks[live].artist))
-                guard safePair(decks[live], got), (got.remaining ?? 0) > 60, !flowState.playedTitles.contains(normalized(got.title)),
-                      Set(artistsOf(got.artist)).isDisjoint(with: prior) else {
-                    note("Silent audition skipped · tempo, artist or duration unsuitable")
+                flowState.search.auditions += 1
+                guard safePair(decks[live], got) else {
+                    let missing = decks[live].bpm == nil || got.bpm == nil
+                    flowState.search.reject(missing ? "tempoMissing" : "tempoMismatch")
+                    note(missing ? "Silent audition skipped · waiting for measured BPM" : "Silent audition skipped · tempo outside the lane")
+                    continue
+                }
+                guard (got.remaining ?? 0) > 60, !flowState.playedTitles.contains(normalized(got.title)),
+                      normalized(got.title) != normalized(decks[live].title) else {
+                    flowState.search.reject("shortOrRepeated")
+                    note("Silent audition skipped · song too short or already played")
+                    continue
+                }
+                guard artistFits(track, measured: got.artist, previous: prior, allowShared: acceptsShared) else {
+                    flowState.search.reject("artistChanged")
+                    note("Silent audition skipped · artist credit changed")
                     continue
                 }
                 let liveTempo = decks[live].tempo ?? decks[live].bpm ?? 0
@@ -1211,13 +1264,14 @@ extension Engine {
                 // The owner's rule: never a slower, half-time or out-of-lane switch,
                 // even when few songs are left. Those are skipped, not settled for.
                 if ["Slower by", "Half-time", "Double-time", "Outside the tempo lane", "Tempo unknown"].contains(where: { reason.hasPrefix($0) }) {
+                    flowState.search.reject("tempoPolicy")
                     note("Silent audition skipped · \(reason.lowercased())")
                     continue
                 }
                 if !returning, !reason.isEmpty, let native = got.bpm, liveTempo > 0 {
                     let harmony = (try? call("keyRelation", [decks[live].key, got.key]).toDictionary())?["score"] as? Double ?? 0.5
                     let cost = abs(native / liveTempo - 1) * 100 + 2 * (1 - harmony)
-                    if reserve == nil || cost < reserve!.cost { reserve = (track, cost) }
+                    if reserve == nil || cost < reserve!.cost { reserve = (track, cost, acceptsShared) }
                     if choices.contains(where: { $0.index != track.index }), attempted.count < 3, preparationTimeAvailable() > 45 {
                         note("Auditioning a closer match")
                         continue
@@ -1263,15 +1317,19 @@ extension Engine {
                 // A song whose phrases can't be verified can't be cued on the beat.
                 // While the live song has runway, try another one on the silent deck.
                 if maps[deck].isEmpty, preparationTimeAvailable() > 60, attempted.count < 4 {
+                    flowState.search.reject("missingPhrases")
                     note("Deck \(deck + 1) shows no verifiable phrases · trying another song")
                     used.insert(track.index)
                     continue
                 }
                 if maps[deck].isEmpty { note("Deck \(deck + 1) has no section labels yet · the move falls back to the bar countdown") }
                 used.insert(track.index)
+                flowState.search.sharedIndex = acceptsShared ? track.index : nil
+                if acceptsShared { note("Shared artist credit · different song, tempo checked on deck \(deck + 1)") }
                 return track
             } catch {
                 guard skipped < 4, try await skipSong(track, on: deck, live: live, after: error) else { throw error }
+                flowState.search.reject("preparationFailed")
                 skipped += 1
                 used.insert(track.index)
             }
@@ -1414,8 +1472,10 @@ extension Engine {
 
         var rows = preview
         var expanded = false
+        var selectionHistory = [[String: Any]]()
         while options.startupTest || musicRemaining > 46 {
             let index = played.count
+            if openingPair == nil && index > 1 { flowState.search = SongSearch() }
             let progress = min(1, max(1 / Double(estimate), 1 - musicRemaining / total))
             refresh()
             if !expanded, index > 1, preparationTimeAvailable() > 45, glideDeck == nil {
@@ -1436,15 +1496,18 @@ extension Engine {
                 expanded = true
                 next = try await loadNext(on: 1 - live, against: live, rows: rows, used: &used, progress: progress)
             }
+            selectionHistory.append(flowState.search.record)
+            evidence?.extra["songSearches"] = selectionHistory
             guard let incoming = next else {
                 let left = FlowPolicy.runway(track: decks[live].remaining, pitch: decks[live].pitch,
                                              session: link.remaining, music: .infinity)
                 if !options.startupTest, index > 1, musicRemaining < 90, left > musicRemaining + 5 { break }
+                let why = flowState.search.failure
                 if options.pauseAtEnd {
                     try await endCheckPlayback(live)
-                    throw BridgeIssue("No verified song fits the remaining time, tempo and artist spacing. Both decks paused.")
+                    throw BridgeIssue(why + " Both decks paused.")
                 }
-                throw BridgeIssue("No verified song fits the remaining time, tempo and artist spacing. The live song keeps playing.")
+                throw BridgeIssue(why + " The live song keeps playing.")
             }
             if index == 1, evidence?.extra["bothDecksReadySeconds"] == nil {
                 // Allow a late first label to appear without seeking the live deck.
@@ -1782,18 +1845,21 @@ extension Engine {
         let a = decks[live], b = decks[into]
         guard normalized(a.title) == normalized(outgoing.title), normalized(b.title) == normalized(incoming.title),
               b.playKnown, !b.playing, (b.remaining ?? 0) > Double(move.lead + move.tail + 2) * barPeriod(live),
-              Set(artistsOf(a.artist)).isDisjoint(with: artistsOf(b.artist)), safePair(a, b) else {
+              artistFits(incoming, measured: b.artist, previous: Set(artistsOf(a.artist)),
+                         allowShared: flowState.search.sharedIndex == incoming.index), safePair(a, b) else {
             throw BridgeIssue("The queued song no longer has a safe handoff. The live deck keeps playing.")
         }
         try await handoff(from: live, plan: move, index: index, cued: true)
     }
 
     func artistsOf(_ name: String) -> [String] {
-        ((try? call("artistList", [name]).toArray()) as? [String]) ?? [name.lowercased()]
+        let artists = ((try? call("artistList", [name]).toArray()) as? [String]) ?? [normalized(name)]
+        return artists.filter { !["", "unknown artist", "various artists", "—", "-"].contains($0) }
     }
 }
 
 struct FlowState {
+    var search = SongSearch()
     var hasControl = false
     var live: Int?
     var observeDeck: Int?
@@ -1827,6 +1893,40 @@ struct FlowState {
     var jumpChanged = Set<Int>()             // decks not yet back at the owner's size
     /// The live tempo when the set began: the tempo lane ramps up from here.
     var setStartBpm: Double?
+}
+
+/// Only anonymous counts leave the selector. The index is an in-memory
+/// authorization for one incoming row, never a general artist override.
+struct SongSearch {
+    var scan = [String: Int]()
+    var rejected = [String: Int]()
+    var tempo: Double?
+    var native: Double?
+    var sharedIndex: Int?
+    var auditions = 0
+    var onlyShared: Bool { scan["distinct"] == 0 && (scan["shared"] ?? 0) > 0 }
+    mutating func reject(_ kind: String) { rejected[kind, default: 0] += 1 }
+    var record: [String: Any] {
+        var row: [String: Any] = ["scan": scan, "rejected": rejected, "auditions": auditions,
+                                  "sharedCredit": sharedIndex != nil]
+        if let tempo { row["playingBpm"] = tempo }
+        if let native { row["nativeBpm"] = native }
+        return row
+    }
+    var failure: String {
+        if rejected["shortRunway"] != nil { return "The next blend needs more time than this song has left." }
+        if rejected["tempoMissing"] != nil && tempo == nil { return "djay didn’t report the live tempo." }
+        let checked = (scan["outsideTempo"] ?? 0) + (rejected["tempoMismatch"] ?? 0) + (rejected["tempoPolicy"] ?? 0)
+        if checked > 0, let tempo {
+            return "No remaining song matched \(Int(tempo.rounded())) BPM after \(auditions) silent auditions."
+        }
+        if rejected["missingPhrases"] != nil { return "djay didn’t return usable phrase markers on the parked deck." }
+        if rejected["artistChanged"] != nil { return "The loaded credits differed from the selected songs." }
+        if rejected["preparationFailed"] != nil || rejected["unavailable"] != nil || rejected["preloadRejected"] != nil {
+            return "The remaining songs couldn’t be prepared on the parked deck."
+        }
+        return "No unused full-length song remains in the \(scan["rows"] ?? 0) playlist rows checked."
+    }
 }
 
 /// Pure decisions shared by the runner and its offline simulations.

@@ -3,6 +3,10 @@ struct ContinuousClock {
     typealias Instant = Double
     static var now = 0.0
 }
+extension Double {
+    static var now: Double { ContinuousClock.now }
+    static func seconds(_ value: Double) -> Double { value }
+}
 struct Link {
     var cancelled = false
     func wait(_ seconds: Double) async throws { ContinuousClock.now += seconds }
@@ -27,6 +31,8 @@ func reading(_ i: Int, _ bpm: Double? = 132) -> DeckReading {
 }
 final class Engine {
     struct State {
+        var search = SongSearch()
+        var loadDeadline: Double?
         var hasControl = true
         var live: Int? = 1
         var playedTitles = Set<String>()
@@ -52,11 +58,20 @@ final class Engine {
     var masked = true
     var measure: (Int, Int) throws -> DeckReading? = { i, _ in reading(i) }
     var used = Set<Int>()
+    var planner: JSContext?
+    var badOrder = false
+    func requirePausedDecks() throws { precondition(decks.allSatisfy { !$0.playing }) }
 
     init() { decks[1].playing = true }
     func sameLane(_ a: Double?, _ b: Double?) -> Bool { FlowPolicy.inLane(a ?? 0, b ?? 0) }
     func learn(_ t: TrackRow, _ bpm: Double, _ key: String) { analysed[t.index] = (bpm, key) }
     func call(_ name: String, _ args: [Any]) throws -> Reply {
+        if name == "rankNext" && badOrder { return Reply(value: [["index": 0], ["index": 0]]) }
+        if let planner {
+            let value = planner.objectForKeyedSubscript(name)!.call(withArguments: args)!
+            precondition(planner.exception == nil, name)
+            return Reply(value: value.toObject()!)
+        }
         switch name {
         case "rankNext":
             let rows = (args[0] as! [String: Any])["candidates"] as! [[String: Any]]
@@ -77,7 +92,7 @@ final class Engine {
     func barPeriod(_ d: Int) -> Double { 2 }
     func runway(_ d: Int) -> Double { 180 - seconds(since: started) }
     func ownsPair() -> Bool { flowState.hasControl }
-    func faderToward(_ deck: Int) -> Double? { masked ? 0 : 0.5 }
+    func faderToward(_ deck: Int) -> Double? { masked ? (deck == (flowState.live ?? 0) ? 1 : 0) : 0.5 }
     func tryLoad(_ track: TrackRow, on deck: Int) async throws -> Bool {
         precondition(deck != flowState.live && masked && !decks[deck].playing)
         loads.append(track.index)
@@ -260,6 +275,85 @@ func openings() async throws {
         precondition(ContinuousClock.now - e.started < gone + 1.7, "\(name) waited too long")
     }
 }
+// Reproduce the early exits with actual JavaScriptCore song scoring and
+// the production Swift prefilter. Only djay/time are simulated.
+func playlistSearch() async throws {
+    let js = JSContext()!
+    let dir = "Mac/techniques"
+    let sources = try FileManager.default.contentsOfDirectory(atPath: dir).filter {
+        $0.hasSuffix(".js") && $0 != "index.js"
+    }.sorted().map { dir + "/" + $0 }
+    for file in sources + ["Mac/Planner.js"] {
+        js.evaluateScript(try String(contentsOfFile: file, encoding: .utf8))
+        precondition(js.exception == nil, file)
+    }
+    func song(_ i: Int, _ artist: String, bpm: Double = 0) -> TrackRow {
+        TrackRow(row: i, index: i, title: "Track \(i)", artist: artist, bpm: bpm, key: "8A", seconds: 240, genre: "")
+    }
+    for variant in ["album", "collaboration", "distinct", "unknown", "bad ranking", "changed", "isolated", "duplicate"] {
+        let e = Engine()
+        e.planner = js
+        e.badOrder = variant == "bad ranking"
+        e.decks[1].artist = "Artist Zero feat. Guest"
+        e.decks[1].remaining = 233
+        e.recentArtists = [e.artistsOf(e.decks[1].artist)]
+        e.flowState.playedTitles = [e.normalized(row(0).title)]
+        var rows = [song(0, e.decks[1].artist, bpm: 130)]
+        for i in 1...23 {
+            var credit = variant == "collaboration" ? "Performer \(i) feat. Guest" : "Artist Zero"
+            if variant == "distinct" && i == 23 { credit = "Other Performer" }
+            if variant == "unknown" { credit = "Unknown Artist" }
+            let item = song(i, credit, bpm: variant == "isolated" ? 174 : 0)
+            rows.append(item)
+            if variant == "duplicate" { e.flowState.playedTitles.insert(e.normalized(item.title)) }
+        }
+        e.measure = { i, _ in
+            var result = reading(i, 131)
+            result.artist = variant == "changed" ? "Artist Zero feat. New Guest" : rows[i].artist
+            return result
+        }
+        var used: Set<Int> = [0]
+        let selected = try await e.loadNext(on: 0, against: 1, rows: rows, used: &used, progress: 0.1)
+        switch variant {
+        case "isolated":
+            precondition(selected == nil && e.loads.isEmpty && e.flowState.search.scan["outsideTempo"] == 23)
+            precondition(e.flowState.search.failure.contains("130 BPM"))
+        case "duplicate": precondition(selected == nil && e.loads.isEmpty)
+        case "changed": precondition(selected == nil && e.flowState.search.rejected["artistChanged"] == 12)
+        case "distinct":
+            precondition(e.loads == [23] && selected?.index == 23 && e.flowState.search.sharedIndex == nil)
+        default:
+            precondition(selected != nil && e.loads.count == 1 && selected!.index > 0, variant)
+            if variant != "unknown" {
+                precondition(e.flowState.search.sharedIndex == selected!.index && e.flowState.search.scan["shared"] == 23)
+            }
+            if variant == "bad ranking" { precondition(e.flowState.search.rejected["invalidRanking"] == 1) }
+        }
+        let record = try JSONSerialization.data(withJSONObject: e.flowState.search.record)
+        let text = String(decoding: record, as: UTF8.self)
+        precondition(!text.contains("Guest") && !text.contains("Track ") && !text.contains("Zero"))
+    }
+    // Preloading can happen before the first Play. Reuse that exact
+    // verified row after Play instead of issuing a second load.
+    let e = Engine()
+    e.planner = js
+    e.decks.swapAt(0, 1)
+    e.decks[0].playing = false
+    e.flowState.live = nil
+    e.decks[0].artist = "Shared"
+    e.flowState.playedTitles = ["track 0"]
+    e.recentArtists = [["shared"]]
+    let rows = [song(0, "Shared"), song(1, "Shared")]
+    e.measure = { i, _ in var r = reading(i, 131); r.artist = "Shared"; return r }
+    var used: Set<Int> = [0]
+    let ready = try await e.pausedCandidate(rows, used: &used, limit: 1, deadline: e.started + 10, progress: 0.05)
+    precondition(ready?.index == 1)
+    e.flowState.live = 0
+    e.decks[0].playing = true
+    let chosen = try await e.loadNext(on: 1, against: 0, rows: rows, used: &used, progress: 0.05, preloaded: ready)
+    precondition(chosen?.index == 1 && e.loads == [1] && e.flowState.search.sharedIndex == 1)
+}
+try await playlistSearch()
 try await replay()
 try await skips()
 try await openings()

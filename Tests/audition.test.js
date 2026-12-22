@@ -16,20 +16,20 @@ function slice(file, from, to) {
 test("Swift audition rechecks a measured reserve and fails closed on takeover", t => {
     const flow = (from, to) => slice("Engine+Flow", from, to);
     const script = [
-        "import Foundation", "typealias AXUIElement = Int",
+        "import Foundation", "import JavaScriptCore", "typealias AXUIElement = Int",
         slice("AX", "struct BridgeIssue", "// The one external"),
         slice("DjayControls", "struct DeckReading", "@MainActor"),
         slice("Aspects/Structure", "extension DeckReading {", "extension Engine {"),
         "enum CueProof {",
         slice("Aspects/Structure", "    static func atStart(", "    /// Names as djay shows them."),
-        "}", "enum FlowPolicy {",
+        "}", flow("struct SongSearch", "/// Pure decisions shared"), "enum FlowPolicy {",
         flow("    static func inLane(", "    static func runway("),
         flow("    static func reserve(", "    static func phraseAhead("),
         "}", "extension Engine {",
         flow("    func normalized(", "    /// Only a verified stream"),
         flow("    func preparationTimeAvailable(", "    func mapForSet("),
         flow("    func safePair(", "    /// Rank only candidates that can follow"),
-        flow("    func ranked(", "    /// The only path that preloads"),
+        flow("    func ranked(", "    func loadNext("),
         flow("    func loadNext(", "    func publishPlan("),
         flow("    func artistsOf(", "struct FlowState"),
         '#sourceLocation(file: "AuditionReplay.swift", line: 1)',
@@ -37,7 +37,7 @@ test("Swift audition rechecks a measured reserve and fails closed on takeover", 
     ].join("\n");
     const cache = process.env.SWIFT_MODULECACHE_PATH || path.join(os.tmpdir(), "relay-audition-swift-modules");
     const run = spawnSync("swift", ["-module-cache-path", cache, "-"],
-        { input: script, encoding: "utf8", timeout: 90000 });
+        { input: script, cwd: path.resolve(__dirname, ".."), encoding: "utf8", timeout: 90000 });
     if (run.error?.code === "ENOENT" && process.platform !== "darwin") return t.skip("No Swift interpreter");
     assert.equal(run.status, 0, run.stderr || String(run.error));
     assert.match(run.stdout, /Audition replay passed/);
