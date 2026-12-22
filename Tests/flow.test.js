@@ -386,7 +386,7 @@ test("effects are set up once, while the first song plays alone, and never delay
     assert.match(pre, /if adoption == nil, seconds[\s\S]*?try await pausedCandidate\(/);
     assert.doesNotMatch(pre, /prepareEffects/);
     // After the second deck is parked, after a start test has ended, before the first mix.
-    assert.match(playing, /if index == 1 \{[\s\S]*?"bothDecksReadySeconds"[\s\S]*?if options\.startupTest \{[\s\S]*?return\s*\}[^}]*?try await prepareEffects\(\)\s*\}[\s\S]*?try await mixNext\(/);
+    assert.match(playing, /if index == 1, [^\n]*"bothDecksReadySeconds"\] == nil \{[\s\S]*?if options\.startupTest \{[\s\S]*?return\s*\}[^}]*?try await prepareEffects\(\)\s*\}[\s\S]*?try await mixNext\(/);
     assert.equal((flow.match(/prepareEffects\(/g) || []).length, 1);
     // djay's FX bar closes last, because that redraws the window.
     const cleanup = fs.readFileSync(path.join(__dirname, "../Mac/Engine+Cleanup.swift"), "utf8");

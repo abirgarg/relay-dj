@@ -7,6 +7,12 @@ struct BridgeIssue: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// djay shows a dialog or is redrawing its main window. Input waits until the
+/// same window is back, for a short time only (DjayLink.recoveringWindow).
+struct WindowUnavailable: LocalizedError {
+    var errorDescription: String? { "Control released. djay showed a dialog or changed its window." }
+}
+
 // The one external process Relay addresses.
 @MainActor
 enum DjayApp {

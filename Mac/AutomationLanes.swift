@@ -141,6 +141,7 @@ struct Ramp {
     private(set) var lastUp: Bool?                       // direction of the last press
     private(set) var reversedAt: ContinuousClock.Instant? // when the presses last changed direction
     private(set) var stalledSince: ContinuousClock.Instant? = nil
+    private(set) var unreadableSince: ContinuousClock.Instant? = nil
     private(set) var lastMeasured: Double? = nil
 
     /// A retarget continues from the commanded position: AX can trail the
@@ -180,7 +181,15 @@ struct Ramp {
             // Let djay process the previous key before interpreting a stale
             // display value as a missing step.
             if sinceSend < gap { return (false, nil) }
-            guard let actual = read(), actual.isFinite else { throw BridgeIssue("Lost the \(lane) reading.") }
+            guard let actual = read(), actual.isFinite else {
+                // djay hides a control for a moment while it redraws. Hold
+                // still, and give up only if it stays hidden.
+                let since = unreadableSince ?? now
+                unreadableSince = since
+                guard elapsed(since) < 0.6 else { throw BridgeIssue("Lost the \(lane) reading.") }
+                return (false, nil)
+            }
+            unreadableSince = nil
             if lane == .crossfader, !CrossfaderTakeover.permitted(actual, previous: lastMeasured ?? from, sent: sent) {
                 throw CrossfaderTakeover()
             }
@@ -240,14 +249,17 @@ struct Ramp {
             let up = behind > 0
             let needsMeasurement = learn && learned == nil
             let burst = needsMeasurement ? 1 : min(due, lane == .crossfader ? 3 : 2)
-            if needsMeasurement { learningFrom = sent; learningUp = up }
-            for _ in 0..<burst { try send(up) }
-            if let lastUp, lastUp != up { reversedAt = now }
-            lastUp = up
-            sent += Double(burst) * q * (up ? 1 : -1)
-            steps += burst
-            // Guards and AX actions may have consumed the entire gap.
-            lastSend = sentAt?() ?? now
+            // Count each press as it goes out: the next one may be refused.
+            for _ in 0..<burst {
+                try send(up)
+                if needsMeasurement { learningFrom = sent; learningUp = up }
+                if let lastUp, lastUp != up { reversedAt = now }
+                lastUp = up
+                sent += q * (up ? 1 : -1)
+                steps += 1
+                // Guards and AX actions may have consumed the entire gap.
+                lastSend = sentAt?() ?? now
+            }
         }
         return (false, learned)
     }

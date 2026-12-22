@@ -1349,7 +1349,7 @@ extension Engine {
                 }
                 throw BridgeIssue("No verified song fits the remaining time, tempo and artist spacing. The live song keeps playing.")
             }
-            if index == 1 {
+            if index == 1, evidence?.extra["bothDecksReadySeconds"] == nil {
                 // Allow a late first label to appear without seeking the live deck.
                 for _ in 0..<8 where maps[live].isEmpty && preparationTimeAvailable() > 1 {
                     try await link.wait(0.25)
@@ -1381,9 +1381,23 @@ extension Engine {
             played.append(incoming)
             publishPlan(played, upcoming: [])
             flowState.handoffStart = nil
-            try await mixNext(out: live, outgoing: outgoing, incoming: incoming, index: index,
-                              total: total, estimate: estimate, liveFrom: liveFrom)
-            live = 1 - live
+            var playing = live
+            repeat {
+                do {
+                    try await mixNext(out: live, outgoing: outgoing, incoming: incoming, index: index,
+                                      total: total, estimate: estimate, liveFrom: liveFrom)
+                    playing = 1 - live
+                    flowState.failedMixes = 0
+                } catch {
+                    guard let deck = await recoverMix(after: error, from: live) else { throw error }
+                    playing = deck
+                }
+            } while playing == live && flowState.failedMixes == 1     // once more with the same song
+            guard playing != live else {
+                played.removeLast()                                   // then with another one
+                continue
+            }
+            live = playing
             flowState.live = live
             followPartialMap(live)
             guard let onset = flowState.handoffStart else { throw BridgeIssue("No confirmed start for the new track.") }
@@ -1695,6 +1709,8 @@ struct FlowState {
     var loadDeadline: ContinuousClock.Instant?
     var emergencyKey: ContinuousClock.Instant?
     var loadSkips = 0
+    var failedMixes = 0                      // in a row
+    var recoveredMixes = 0
     var runwayMoves = 0
     /// The deck whose last load timed out; a late stream may still arrive there.
     var pendingStream: Int?

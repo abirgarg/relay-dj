@@ -199,6 +199,12 @@ function extras() {
     for (const deck of [1,2]) for (const name of names) for (const outcome of ["on","off","restored"]) read(name, deck, outcome);
     return r;
 }
+test("a set that went on after a failed mix is no proof", () => {
+    assert.equal(checkVerdict(sample()), "PASS");
+    assert.equal(checkVerdict({...sample(), recoveredMixes:0}), "PASS");
+    for (const recoveredMixes of [1, 3, null, "1"]) assert.equal(checkVerdict({...sample(), recoveredMixes}), "INCONCLUSIVE");
+});
+
 test("schema 3 extras cannot promote skipped or unavailable effects, even outside attempted checks", () => {
     rejectEdits(extras, [
         r => r.features.push({deck:1,control:"gate",outcome:"unavailable"}),

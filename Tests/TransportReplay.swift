@@ -67,6 +67,7 @@ final class Engine: DeckOps {
     var activeDelay = 0.15, pauseDelay = 0.05
     var nativeDuration = 3.0, nativeStopsSource = false
     var oversleep = Duration.zero
+    var recovering = false, recoveryPause: Double?, tidied = [String]()
     var requested: Double?, pauseAt: Double?, arrowAt: Double?
     var frozen = false, elapsedMode = false, jammed = false
     var sourceStart = 0.0
@@ -119,7 +120,10 @@ final class Engine: DeckOps {
         let d = name.last!.wholeNumberValue!
         precondition(name == deckName("Play / Pause", d))
         toggles.append(d)
-        if decks[d].playing {
+        if recovering, d == into, decks[d].playing {
+            precondition(recoveryPause == nil, "Duplicate Pause")
+            recoveryPause = time
+        } else if decks[d].playing {
             precondition(d == out && pauseAt == nil, "Unexpected or duplicate Pause")
             pauseAt = time
         } else {
@@ -160,6 +164,7 @@ final class Engine: DeckOps {
             if nativeStopsSource && p == 1 { decks[out].playing = false }
         }
         if let pauseAt, time - pauseAt >= pauseDelay { decks[out].playing = false }
+        if let recoveryPause, time - recoveryPause >= pauseDelay { decks[into].playing = false; decks[into].remaining = 170 }
         if decks[out].playing { decks[out].remaining = 180 - floor(time - sourceStart) }
         afterWait?(self)
     }
@@ -203,7 +208,12 @@ final class Engine: DeckOps {
     func prepareLoops(_ steps: [MoveStep], from: Int) async throws {}
     func finishEQMoves() async throws {}
     func finishFaderMoves() async throws {}
-    func tidy(_ d: Int) async {}
+    func tidy(_ d: Int) async { tidied.append("all \(d)") }
+    func tidyLoops(_ d: Int) async { tidied.append("loops \(d)") }
+    func tidyKnobs(_ d: Int) async { tidied.append("knobs \(d)") }
+    func tidySongFX(_ d: Int) async { tidied.append("effects \(d)") }
+    func tidyEQ(_ d: Int) async { tidied.append("eq \(d)") }
+    func tidyFaders(_ d: Int) async { tidied.append("faders \(d)") }
     func requireFadersRestored(_ d: Int) throws {}
     func restoreLoopLength(_ d: Int) async {}
     func markMove(_ p: HandoffPlan, from: Int, in m: inout Board) {}
@@ -329,6 +339,76 @@ final class Engine: DeckOps {
     }
 }
 
+// A mix that fails leaves one song playing with its own settings, and the
+// next mix works. After a takeover nothing is touched any more.
+extension Engine {
+    func interrupted(_ move: Move, keeps deck: Int?, _ label: String) async throws {
+        var problem: Error?
+        do { try await run(move) } catch { problem = error }
+        guard let problem else { fatalError("\(label): the mix didn't fail") }
+        recovering = true
+        let pressed = toggles.count + keys.count
+        let keep = await recoverMix(after: problem, from: out)
+        recovering = false
+        precondition(keep == deck && evidence!.handoffs.isEmpty, "\(label): \(String(describing: keep)) \(notes.suffix(3))")
+        guard let deck else {
+            precondition(toggles.count + keys.count == pressed && tidied.isEmpty, label)
+            return
+        }
+        precondition(flowState.hasControl && flowState.live == deck && flowState.failedMixes == 1, label)
+        precondition(!movesState.running && !movesState.startedIncoming && !rampsActive && crossfaderState.pending == nil, label)
+        precondition(decks[deck].playing && !decks[1 - deck].playing && abs(fader! - Double(deck)) < 0.005, label)
+        precondition(tidied == ["all \(1 - deck)", "loops \(deck)", "knobs \(deck)", "effects \(deck)", "eq \(deck)", "faders \(deck)"], label)
+        precondition(evidence!.extra["recoveredMixes"] as? Int == 1 && rollsEnded >= 2, label)
+    }
+    /// The same song again, from its start.
+    func again() {
+        requested = nil; recoveryPause = nil; arrowAt = nil; afterWait = nil; onRead = nil
+        jammed = false; unreadable = []; activeDelay = 0.15; frozen = false
+        decks[into].remaining = 180
+        toggles = []; keys = []
+    }
+}
+for out in 0...1 {
+    for (label, spoil) in [
+        ("no clock before Play", { (e: Engine) in e.unreadable.insert(e.into) }),
+        ("a Play that takes effect late", { $0.activeDelay = 2 }),
+        ("a crossfader that doesn't move", { $0.jammed = true }),
+        ("a frozen song", { $0.frozen = true })
+    ] as [(String, (Engine) -> Void)] {
+        for move: Engine.Move in [.ramp, .slam] {
+            let e = Engine(out)
+            spoil(e)
+            try await e.interrupted(move, keeps: out, label)
+            e.again()
+            // The set mixes the same song again.
+            try await e.run(move)
+            precondition(e.flowState.live == e.into && !e.decks[out].playing && e.evidence!.handoffs.count == 1, label)
+        }
+    }
+    // Past the middle, the new song is the one that is heard.
+    let past = Engine(out)
+    var lost: Double?
+    past.afterWait = { e in
+        if abs(e.fader! - Double(e.out)) > 0.6, lost == nil { lost = e.time }
+        if let lost, e.time - lost < 1.6 { e.unreadable = [e.into] } else { e.unreadable = [] }
+    }
+    try await past.interrupted(.ramp, keeps: past.into, "past the middle")
+    precondition(past.flowState.handoffStart != nil && past.toggles == [past.into, out])
+
+    let taken = Engine(out)
+    taken.afterWait = { e in if e.keys.count == 1 { e.fader = 0.75 } }
+    try await taken.interrupted(.ramp, keeps: nil, "manual fader takeover")
+    let released = Engine(out)
+    released.activeDelay = 30
+    released.afterWait = { if $0.recovering { $0.cancelled = true } }
+    try await released.interrupted(.slam, keeps: nil, "Release while it recovers")
+    // Not for ever: the third failure in a row ends the set.
+    let stubborn = Engine(out)
+    stubborn.flowState.failedMixes = 3
+    stubborn.jammed = true
+    try await stubborn.interrupted(.slam, keeps: nil, "three failures")
+}
 for out in 0...1 {
     // Set 14: an 8-bar intro loop planned for two passes ends on its own.
     for (ends, bar) in [(5.0, 16.0), (20, 8)] {

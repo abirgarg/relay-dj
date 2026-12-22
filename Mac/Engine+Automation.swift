@@ -99,6 +99,12 @@ extension Engine {
                 } else {
                     automation.ramps[lane] = ramp
                 }
+            } catch is WindowUnavailable {
+                // djay is redrawing its window. The control stays where it is
+                // until the next wait has found the same window again, or has
+                // given up on it.
+                automation.ramps[lane] = ramp
+                return
             } catch {
                 if error is CrossfaderTakeover { flowState.hasControl = false }
                 automation.ramps[lane] = nil

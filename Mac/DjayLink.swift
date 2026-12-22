@@ -108,10 +108,6 @@ final class DjayLink {
     func extend(by seconds: Double) { deadline = deadline.advanced(by: .seconds(seconds)) }
     func cancel() { cancelled = true; releaseKeys() }
 
-    private struct WindowUnavailable: LocalizedError {
-        var errorDescription: String? { "Control released. djay showed a dialog or changed its window." }
-    }
-
     /// Wait only for a transient window error. The body must have at most
     /// one dispatch, last, so a delivered shortcut can never be replayed.
     /// All other errors (including user input, timeout and cancellation) exit.

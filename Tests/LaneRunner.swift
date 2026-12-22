@@ -193,6 +193,39 @@ struct LaneRunner {
         }
         print("PASS · small learned step and mid-flight retargets")
 
+        // djay redraws: the reading is gone for a moment, and a press is
+        // refused halfway through a burst. The sweep holds still, carries on
+        // from the presses that went out, and arrives. A longer gap ends it.
+        for lane in [Lane.crossfader, .eq(0, .low), .tempo(1)] {
+            let step = lane == .tempo(1) ? Lane.tempoStep(bpm: 128) : lane == .crossfader ? 0.02 : 0.05
+            for learn in [false, true] where !learn || lane == .eq(0, .low) {
+                for gap in [200, 480, 1000] {
+                    let goal = lane == .tempo(1) ? 0.03 : 1.0
+                    var ramp = Ramp(lane: lane, from: 0, to: goal, start: start, seconds: 3, curve: .linear, sent: 0, lastRead: start)
+                    var position = 0.0, q = step, unknown = learn, sends = 0, refused = 0, done = false, lost = false
+                    for ms in stride(from: 0, through: 6500, by: 8) where !done && !lost {
+                        let now = start.advanced(by: .milliseconds(ms)), hidden = (1000..<1000 + gap).contains(ms)
+                        do {
+                            let result = try ramp.advance(at: now, quantum: q, learn: unknown, gap: 0.015, read: {
+                                hidden ? nil : lane == .tempo(1) ? (position * 1000).rounded() / 1000 : position
+                            }, send: { up in
+                                // Every seventh press is refused before it goes out.
+                                sends += 1
+                                if sends % 7 == 0 { refused += 1; throw WindowUnavailable() }
+                                position = min(1, max(0, position + (up ? step : -step)))
+                            })
+                            if let learned = result.quantum { q = learned; unknown = false }
+                            done = result.finished
+                        } catch is WindowUnavailable {
+                        } catch is BridgeIssue { lost = true }
+                    }
+                    precondition(lost == (gap > 600) && done == !lost && (lost || refused > 1), "\(lane) \(learn) \(gap): \(position)")
+                    if done { precondition(abs(position - goal) <= max(step * 0.501, lane.displayError + 0.000001), "\(lane) \(gap): \(position)") }
+                }
+            }
+        }
+        print("PASS · short redraws hold a sweep, long ones end it")
+
         func instant(_ ms: Int) -> ContinuousClock.Instant { start.advanced(by: .milliseconds(ms)) }
         var slow = Ramp(lane: .tempo(0), from: 0, to: 0.006, start: start, seconds: 0,
                         curve: .linear, sent: 0, lastRead: start)

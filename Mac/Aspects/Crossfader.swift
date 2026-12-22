@@ -168,6 +168,7 @@ struct CrossfaderState {
         let start = ContinuousClock.now
         var sampled = ContinuousClock.now
         var stalled: ContinuousClock.Instant?
+        var unreadable: ContinuousClock.Instant?
         var path: [Double]
         var pattern: XFStabs?
     }
@@ -477,7 +478,14 @@ extension Engine {
         guard force || seconds(since: move.sampled) >= interval else { return }
         move.sampled = .now
         do {
-            let p = try xfPosition(move.deck)
+            guard let p = faderToward(move.deck), (0...1).contains(p) else {
+                let since = move.unreadable ?? .now
+                guard seconds(since: since) < 0.6 else { throw BridgeIssue("Lost the crossfader reading.") }
+                move.unreadable = since
+                crossfaderState.pending = move
+                return
+            }
+            move.unreadable = nil
             if move.pattern != nil {
                 let done = try advanceStabs(&move, value: p)
                 crossfaderState.pending = done ? nil : move
@@ -511,6 +519,8 @@ extension Engine {
                 throw BridgeIssue("The crossfader didn't reach its target.")
             }
             crossfaderState.pending = move
+        } catch is WindowUnavailable {
+            crossfaderState.pending = move      // not sent: the next tick tries again
         } catch {
             faderPath.append(move.path)
             evidence?.feature(move.action, move.deck, "readback failed")

@@ -187,6 +187,8 @@
     }
     function verdict(r) {
         if (!r || ![2, 3].includes(r.schemaVersion) || r.completed !== true || r.failure) return "FAILED";
+        // A set that went on after a failed mix is a set, not a proof.
+        if (r.recoveredMixes !== undefined && r.recoveredMixes !== 0) return "INCONCLUSIVE";
         if (!timeline(r) || !r.loads.length || (r.schemaVersion === 3 && !proof(r))) return "INCONCLUSIVE";
         const h = r.handoffs;
         if (r.kind === "startup") {
