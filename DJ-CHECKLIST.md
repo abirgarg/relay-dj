@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 23 Dec 00:20 IST. First Techno set passed.
+[Live plan](plan_overhaul.md). Last recorded step at 23 Dec 00:20 IST. Techno and Hypnotic sets passed.
 
 ## App flow
 
@@ -58,7 +58,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 |---|---|---|
 | D1 Offline checks | Passed 22 Dec | Full suite in one run on `d75d3c2`: 255 JavaScript and Swift replay tests, lanes, styles, runtime, probe, mix QA. |
 | D2 Live feature check | Inconclusive | 837E06A7 before mapping fixes had 15 verified items, three unavailable and two failures. New signed check required. |
-| D3 Ten starts and four hidden 12-minute sets | Open | Starts: 3 of 3. Auto: set 25 (DC016AB2) played its 12 minutes with 12 transitions, one of them on the second try. Sets: Mainstage passed once (set 15). Techno passed 10 minutes (set 27, 73B3322D) after four failed sets. Hypnotic and Festival pending. |
+| D3 Ten starts and four hidden 12-minute sets | Open | Starts: 3 of 3. Auto: set 25 (DC016AB2) played its 12 minutes with 12 transitions, one of them on the second try. Sets: Mainstage passed once (set 15). Techno passed 10 minutes (set 27, 73B3322D) after four failed sets. Hypnotic passed 10 minutes (set 28, 04B857E3). Festival pending. |
 | D4 Listening session | Pending | Only measured runs and actual listener choices count |
 
 The prior recording and reports provide comparison material. No earlier success is carried forward to this build.
