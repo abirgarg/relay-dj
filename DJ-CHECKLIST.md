@@ -2,7 +2,7 @@
 
 Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Live-verified** requires measurements from the same build on djay. Offline simulations never qualify as a live result. **Blocked** indicates that the environment could not run the check. **Pending** indicates work that still needs implementation or verification.
 
-[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 21:35 IST. Shorter phrase windows and stronger bass landings.
+[Live plan](plan_overhaul.md). Last recorded step at 22 Dec 21:37 IST. Bounded playlist redraw recovery.
 
 ## App flow
 
@@ -10,7 +10,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 |---|---|---|
 | A1 Both decks prepared and sound within 15 seconds | Live-verified, 3 of 3 | Build `e31f089`: music after 12.4, 11.0 and 11.2 s, both decks ready after 14.8 to 14.9 s (ED764370, 66D5B371, D2C94C12). Nothing may be added to the start. |
 | A2 Background mixing and tick p99 below 15 ms | Not met | The start checks measured a wake p99 of 21 to 33 ms. Earlier sets were at 30 to 46 ms. |
-| A3 Wait for redraws and stop on genuine dialogs | Live-verified in part | The owner's 18:27 set survived two redraws. Now sweeps also hold still through a redraw (`Tests/LaneRunner.swift`). |
+| A3 Wait for redraws and stop on genuine dialogs | Redraw recovery tested offline | Tests/StartReplay.swift covers missing and changed AX source, table, selection and row. A real menu, different playlist or takeover still releases control. |
 | A4 Closing the board leaves the set running | Built | Window close keeps session, menu bar Release remains. Live interaction pending. |
 | A5 Adopt one live deck only from the UI | Built | Automatic runs require pause. Adoption is reserved for the UI. |
 | A6 Monitor remaining time and confirm a stall | Built, live retest required | Active with an unchanged counter for 2.5 s over at least three samples halts the set. Replacement songs and manual fader movement release control. Tests/flow.test.js exercises the production monitor. |

@@ -294,20 +294,34 @@ final class DjayControls {
     }
 
     // MARK: library
-    var sourceIsAppleMusic: Bool {
-        guard let table = sourceTable else { return false }
+    // Missing AX rows or text during a redraw are unknown. A named
+    // different source or multiple selections are positive mismatches.
+    var sourceSelection: Bool? {
+        guard let table = sourceTable else { return nil }
         let selected = elements(table, "AXSelectedRows")
+        guard !selected.isEmpty else { return nil }
         guard selected.count == 1 else { return false }
-        return cellText(selected[0]).contains { $0.caseInsensitiveCompare("Apple Music") == .orderedSame }
+        let labels = cellText(selected[0])
+        guard !labels.isEmpty else { return nil }
+        return labels.contains { $0.caseInsensitiveCompare("Apple Music") == .orderedSame }
     }
+    var sourceIsAppleMusic: Bool { sourceSelection == true }
     func playlistNames() -> [String] {
         guard let outline = playlistOutline else { return [] }
         return elements(outline, "AXRows").compactMap { cellText($0).first }.filter { !$0.isEmpty }
     }
     func selectedPlaylist() -> String? {
         guard let outline = playlistOutline else { return nil }
-        let names = elements(outline, "AXSelectedRows").compactMap { cellText($0).first }
-        return names.count == 1 ? names[0] : nil
+        let rows = elements(outline, "AXSelectedRows")
+        guard rows.count == 1 else { return nil }
+        return cellText(rows[0]).first
+    }
+    func playlistMatches(_ name: String) -> Bool? {
+        guard let outline = playlistOutline else { return nil }
+        let rows = elements(outline, "AXSelectedRows")
+        guard !rows.isEmpty else { return nil }
+        guard rows.count == 1 else { return false }
+        return cellText(rows[0]).first.map { $0 == name }
     }
     func selectPlaylist(_ name: String) throws {
         guard let outline = playlistOutline else { throw BridgeIssue("Show djay's Apple Music playlists.") }
@@ -341,6 +355,11 @@ final class DjayControls {
         let cols = columns()
         guard cols["title"] != nil else { return nil }
         return Playlist(table: table, columns: cols, rows: elements(table, "AXRows"))
+    }
+
+    func track(at index: Int) -> TrackRow? {
+        guard let list = playlist(), list.rows.indices.contains(index) else { return nil }
+        return track(list, at: index)
     }
 
     private func track(_ list: Playlist, at index: Int) -> TrackRow? {

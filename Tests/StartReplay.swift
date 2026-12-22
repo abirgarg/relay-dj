@@ -39,7 +39,17 @@ final class Sim {
     var loadAlerts = 0, cancelled = false, sessionGate: (() throws -> Void)?
     var time = 0.0, toggles = [Int](), jumps = 0, heard = [Double](), events = [(at: Double, run: (Sim) -> Void)]()
     var remaining: Double { 900 - time }
-    var djayVersion = "", sourceIsAppleMusic = true, playlistTable: AXUIElement? = 1
+    var djayVersion = "", playlistTable: AXUIElement? = 1
+    var sourceSelection: Bool? = true, playlist: String? = "set"
+    var sourceIsAppleMusic: Bool { sourceSelection == true }
+    var scans = 0, selections = 0, loads = 0, rowOffset = 0, rowHidden = false
+    var artistOverride: String?, onScan: ((Sim) -> Void)?
+    func rescan() { scans += 1; onScan?(self) }
+    func track(at index: Int) -> TrackRow? {
+        guard !rowHidden, library.indices.contains(index) else { return nil }
+        return TrackRow(row: rowOffset + index, index: index, title: library[index].title,
+                        artist: artistOverride ?? "a\(index)", bpm: 0, key: "", seconds: 0, genre: "")
+    }
     init() { Sim.current = self; ContinuousClock.Instant.now = .init(time: .zero) }
 
     func advance(_ s: Double) {
@@ -69,9 +79,14 @@ final class Sim {
     func ensureControl() throws { try sessionGate?() }
     func recoveringWindow<T>(_ body: () throws -> T) async throws -> T { try sessionGate?(); return try body() }
     func songLoaded() {}
-    func selectRow(_ row: AXUIElement, in table: AXUIElement) throws { selected = row }
-    func rowTitle(_ row: AXUIElement) -> String { library[row].title }
-    func selectedPlaylist() -> String? { "set" }
+    func selectRow(_ row: AXUIElement, in table: AXUIElement) throws {
+        precondition(playlistTable == table && sourceIsAppleMusic && playlist == "set" && row >= rowOffset)
+        selections += 1
+        selected = row
+    }
+    func rowTitle(_ row: AXUIElement) -> String { library[row - rowOffset].title }
+    func selectedPlaylist() -> String? { playlist }
+    func playlistMatches(_ name: String) -> Bool? { playlist.map { $0 == name } }
 
     func section(_ d: Deck) -> (name: String, left: Int)? {
         guard let song = d.song else { return nil }
@@ -112,7 +127,8 @@ final class Sim {
         switch key {
         case .load(let d):
             precondition(!decks[d].playing && (d == 0 ? 1 - fader : fader) <= 0.005, "loaded a playing or audible deck")
-            let song = library[selected!], plan = deliveries[song.title] ?? Delivery()
+            loads += 1
+            let song = library[selected! - rowOffset], plan = deliveries[song.title] ?? Delivery()
             // Measured on 22 Dec: a newer request for a deck cancels the older one.
             arriving.removeAll { $0.deck == d }
             starting.removeAll { $0.deck == d }
@@ -220,6 +236,59 @@ final class Engine {
 }
 func library() -> [Song] { (0..<8).map { Song(title: "Song \($0)") } }
 func fresh() -> Engine { let e = Engine(); e.sim.library = library(); return e }
+
+// The first handoff can leave the Apple Music controls temporarily
+// blank. A fresh row reference is usable only for the same exact row.
+for fault in ["source", "playlist", "table", "row", "after selection"] {
+    let e = fresh(), s = e.sim
+    s.decks[0] = Deck(song: s.library[0], at: 20, playing: true)
+    _ = try await e.verifyStart(allowAdoption: true)
+    switch fault {
+    case "source": s.sourceSelection = nil
+    case "playlist": s.playlist = nil
+    case "table": s.playlistTable = nil
+    case "row": s.rowHidden = true
+    default: s.events = [(s.time + 0.08, { $0.playlistTable = nil })]
+    }
+    s.onScan = { sim in
+        sim.sourceSelection = true; sim.playlist = "set"; sim.rowHidden = false
+        sim.playlistTable = 2; sim.rowOffset = 100
+        if sim.selected != nil { sim.selected = 102 }
+    }
+    try await e.load(e.row(2), on: 1)
+    precondition(s.scans == 1 && s.selections == 1 && s.loads == 1 && s.selected == 102, fault)
+    precondition(e.flowState.hasControl && s.decks[1].song?.title == "Song 2" && !s.decks[1].playing)
+}
+for fault in ["other source", "other playlist", "artist", "title", "unreadable", "fader", "playing", "release", "after selection", "live changed", "changed on scan"] {
+    let e = fresh(), s = e.sim
+    s.decks[0] = Deck(song: s.library[0], at: 20, playing: true)
+    _ = try await e.verifyStart(allowAdoption: true)
+    let target = e.row(2), began = s.time
+    switch fault {
+    case "other source": s.sourceSelection = false; s.playlist = nil
+    case "other playlist": s.sourceSelection = nil; s.playlist = "different"
+    case "artist": s.artistOverride = "different"
+    case "title": s.library.swapAt(2, 3)
+    case "after selection": s.events = [(s.time + 0.08, { $0.selected = 3 })]
+    default:
+        s.sourceSelection = nil
+        s.onScan = { sim in
+            if fault == "unreadable" { return }
+            sim.sourceSelection = true
+            if fault == "release" { e.flowState.hasControl = false }
+            if fault == "live changed" { sim.decks[0].song = sim.library[3] }
+            if fault == "changed on scan" { sim.playlist = "different" }
+            if fault == "fader" { sim.fader = 0.5 }
+            if fault == "playing" { sim.decks[1] = Deck(song: sim.library[0], playing: true) }
+        }
+    }
+    do { try await e.load(target, on: 1); fatalError("loaded despite " + fault) }
+    catch {
+        precondition(!e.flowState.hasControl && s.loads == 0 && s.selections == (fault == "after selection" ? 1 : 0), fault)
+        let scans = fault == "unreadable" ? 2 : ["playing", "fader", "release", "live changed", "changed on scan"].contains(fault) ? 1 : 0
+        precondition(s.scans == scans && s.time - began < 0.5, fault)
+    }
+}
 
 // A normal start, with djay starting each song as it loads.
 do {

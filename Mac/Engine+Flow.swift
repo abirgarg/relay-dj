@@ -193,7 +193,7 @@ extension Engine {
         return try await work()
     }
 
-    func load(_ track: TrackRow, on deck: Int) async throws {
+    func load(_ requested: TrackRow, on deck: Int) async throws {
         guard let djay, let link else { throw CancellationError() }
         try await link.recoveringWindow {}
         if flowState.pendingStream == deck { try yieldToLateSong() }
@@ -212,9 +212,8 @@ extension Engine {
             flowState.hasControl = false
             throw BridgeIssue("Transport changed before loading. Control released.")
         }
-        guard track.index >= 0, !normalized(track.title).isEmpty, djay.sourceIsAppleMusic,
-              let name = selectedPlaylist, djay.selectedPlaylist() == name,
-              let table = djay.playlistTable else {
+        guard requested.index >= 0, !normalized(requested.title).isEmpty,
+              let name = selectedPlaylist, !name.isEmpty else {
             flowState.hasControl = false
             throw BridgeIssue("Show the selected Apple Music playlist in djay.")
         }
@@ -223,12 +222,70 @@ extension Engine {
             flowState.hasControl = false
             throw BridgeIssue("The silent song changed. Control released.")
         }
+        // An FX or library redraw can temporarily remove the AX tables.
+        // Only retry missing readings. Never reselect a playlist, search
+        // by title, or replay a selection or Load shortcut.
+        func libraryRow(selected: Bool) async throws -> (AXUIElement, TrackRow) {
+            let position = faderToward(deck)
+            let began = ContinuousClock.now
+            for attempt in 0...2 {
+                if attempt > 0 {
+                    try await link.wait(0.08)
+                    try await link.recoveringWindow { djay.rescan() }
+                }
+                guard flowState.hasControl, !link.cancelled, !Task.isCancelled else { throw CancellationError() }
+                let source = djay.sourceSelection, playlist = djay.playlistMatches(name)
+                guard source != false, playlist != false, selectedPlaylist == name else {
+                    flowState.hasControl = false
+                    throw BridgeIssue("The music source or playlist changed. Control released.")
+                }
+                if let table = djay.playlistTable, let current = djay.track(at: requested.index) {
+                    let rows = selected ? elements(table, "AXSelectedRows") : []
+                    guard current.index == requested.index, current.title == requested.title,
+                          current.artist.isEmpty || current.artist == requested.artist,
+                          rows.isEmpty || (rows.count == 1 && CFEqual(rows[0], current.row)) else {
+                        flowState.hasControl = false
+                        throw BridgeIssue("The playlist row or selection changed. Nothing loaded.")
+                    }
+                    // Without an artist we can only trust the original AX row.
+                    if source == true, playlist == true, current.artist == requested.artist,
+                       !current.artist.isEmpty || CFEqual(current.row, requested.row), !selected || !rows.isEmpty {
+                        if attempt > 0 { note("Apple Music playlist verified after a redraw.") }
+                        return (table, current)
+                    }
+                }
+                if seconds(since: began) >= 0.8 { break }
+                try checkBeforeSelection(position)
+            }
+            flowState.hasControl = false
+            throw BridgeIssue("Can't verify the selected Apple Music playlist and song. Nothing loaded.")
+        }
+        func checkBeforeSelection(_ position: Double?) throws {
+            let target = djay.read(deck), source = djay.read(other)
+            guard let position, faderToward(deck) == position,
+                  source.playKnown, source.playing == before[other].playing,
+                  normalized(source.title) == normalized(before[other].title) else {
+                flowState.hasControl = false
+                throw BridgeIssue("The crossfader or other deck changed. Nothing loaded.")
+            }
+            guard target.playKnown, !target.playing, target.remaining == before[deck].remaining,
+                  normalized(target.title) == normalized(before[deck].title) else {
+                if target.playKnown, isLateSong(deck, target) { throw DeckSettling() }
+                flowState.hasControl = false
+                throw BridgeIssue("Deck state changed. Nothing selected.")
+            }
+        }
+        let position = faderToward(deck)
+        var binding = try await libraryRow(selected: false)
         // djay may auto-play on load. Mask even the opening track, moving
         // the fader only when both decks have been verified idle.
-        if !before[other].playing, (faderToward(deck) ?? 1) > 0.005 {
+        if !before[other].playing, (position ?? 1) > 0.005 {
+            try checkBeforeSelection(position)
             try await jump(to: other)
+            binding = try await libraryRow(selected: false)
         }
         guard let p = faderToward(deck), p <= 0.005 else {
+            flowState.hasControl = false
             throw BridgeIssue("Can't verify deck \(deck + 1) is silent. Relay won't load it.")
         }
         setDeckState(deck, "Loading")
@@ -236,16 +293,25 @@ extension Engine {
         // djay refused this song and Relay closed the alert: choose another.
         func checkAccepted() throws {
             guard link.loadAlerts != alerts else { return }
-            flowState.pendingTitle = normalized(track.title)
+            flowState.pendingTitle = normalized(requested.title)
             flowState.previousTitle = normalized(before[deck].title)
             throw StreamUnavailable()
         }
-        try await link.recoveringWindow { try link.selectRow(track.row, in: table) }
+        try await link.recoveringWindow {
+            try checkBeforeSelection(p)
+            guard let current = djay.playlistTable, CFEqual(current, binding.0),
+                  djay.sourceIsAppleMusic, djay.selectedPlaylist() == name else {
+                flowState.hasControl = false
+                throw BridgeIssue("The song list changed. Nothing selected.")
+            }
+            try link.selectRow(binding.1.row, in: current)
+        }
         try await link.wait(0.15)
+        let (table, track) = try await libraryRow(selected: true)
         let want = normalized(track.title)
         try await link.recoveringWindow {
             let selected = elements(table, "AXSelectedRows")
-            guard djay.selectedPlaylist() == selectedPlaylist,
+            guard let current = djay.playlistTable, CFEqual(current, table), djay.selectedPlaylist() == name,
                   selected.count == 1, CFEqual(selected[0], track.row), normalized(djay.rowTitle(track.row)) == want,
                   djay.sourceIsAppleMusic else {
                 flowState.hasControl = false
