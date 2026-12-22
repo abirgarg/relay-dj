@@ -150,7 +150,7 @@ final class DjayLink {
               !cancelled, remaining > 0, AXIsProcessTrusted(), !app.isTerminated, app.processIdentifier == pid,
               app.bundleIdentifier == DjayApp.identifier, ownerIs(root, pid),
               background || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let ok = LoadAlert.okButton(root, pid) else { return false }
+              let ok = LoadAlert.okButton(root, pid, main: window) else { return false }
         loadAlerts += 1
         loadAlertsInARow += 1
         guard AXUIElementPerformAction(ok, "AXPress" as CFString) == .success else { return false }

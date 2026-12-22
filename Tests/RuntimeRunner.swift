@@ -142,7 +142,11 @@ enum RuntimeRunner {
         // The only alert Relay may close, exactly as djay 6.0.2 showed it live.
         typealias N = LoadAlert.Node
         func alert(_ nodes: [N], role: String = "AXWindow", subrole: String = "AXDialog", modal: Bool = true) -> Bool {
-            LoadAlert.matches(role: role, subrole: subrole, modal: modal, nodes: nodes)
+            LoadAlert.matches(role: role, subrole: subrole, modal: modal, attached: false, nodes: nodes)
+        }
+        // Set 20: the same alert, as a sheet on djay's main window.
+        func sheet(_ nodes: [N], attached: Bool = true, subrole: String = "") -> Bool {
+            LoadAlert.matches(role: "AXSheet", subrole: subrole, modal: false, attached: attached, nodes: nodes)
         }
         let icon = N(role: "AXImage", text: "djay Pro alert"), title = N(role: "AXStaticText", text: "Could not load track")
         let detail = N(role: "AXStaticText", text: "Access to file is temporarily not available. Error Code: -1005")
@@ -155,7 +159,9 @@ enum RuntimeRunner {
             [title, ok, N(role: "AXButton", text: "")], [title, ok, N(role: "AXTextField", text: "")],
             [title, ok, N(role: "AXCheckBox", text: "Don't show again")], [title, ok, N(role: "AXLink", text: "Subscribe")],
             [N(role: "AXStaticText", text: "Could not load track."), ok], [N(role: "AXStaticText", text: "Start Free Trial"), ok]]
-        for nodes in wrong { precondition(!alert(nodes)) }
+        for nodes in wrong { precondition(!alert(nodes) && !sheet(nodes)) }
+        precondition(sheet([title, detail, ok]) && !sheet([title, detail, ok], attached: false) && !sheet([title, ok], subrole: "AXDialog"))
+        precondition(!LoadAlert.matches(role: "AXPopover", subrole: "", modal: true, attached: true, nodes: [title, ok]))
         precondition(!alert([title, ok], modal: false) && !alert([title, ok], role: "AXSheet"))
         precondition(!alert([title, ok], subrole: "AXStandardWindow") && !alert([title, ok], subrole: "AXSystemDialog"))
         // The bass is handed over `offset` bars after the entry starts.

@@ -66,10 +66,11 @@ test("only djay's 'Could not load track' alert may be closed, once, during Relay
     const before = close.split("AXUIElementPerformAction")[0];
     for (const s of ["Task.checkCancellation()", "loadExpected?() == true", "loadAlertsInARow < 3", "!cancelled", "remaining > 0",
                      "AXIsProcessTrusted()", "!app.isTerminated", "app.bundleIdentifier == DjayApp.identifier", "ownerIs(root, pid)",
-                     "background || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid", "LoadAlert.okButton(root, pid)"])
+                     "background || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid", "LoadAlert.okButton(root, pid, main: window)"])
         a.ok(before.includes(s), s);
     a.match(link, /if !closedAlert, try closeLoadAlert\(\) \{\s*closedAlert = true/);
     a.match(ax, /static let title = "Could not load track"/);
+    a.match(ax, /attached = host\.map \{ CFEqual\(\$0, main\) && ownerIs\(\$0, pid\) && axText\(\$0, "AXSubrole"\) == "AXStandardWindow" \} \?\? false/);
     a.match(ax, /texts\.first == title && texts\.count <= 2 && .*== \["OK"\]/);
     a.match(files["Engine+Flow.swift"], /flow\.hasControl && \(flow\.loadingTitle != nil \|\| flow\.pendingStream != nil\)/);
     // The ordinary guard still refuses every dialog.

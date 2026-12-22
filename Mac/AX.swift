@@ -95,8 +95,11 @@ enum LoadAlert {
     static let title = "Could not load track"
     struct Node { var role: String; var subrole = ""; var text: String }
 
-    static func matches(role: String, subrole: String, modal: Bool, nodes: [Node]) -> Bool {
-        guard role == "AXWindow", subrole == "AXDialog", modal else { return false }
+    /// djay shows it in two forms, both seen live on 22 Dec: a modal dialog, or
+    /// a sheet. `attached`: the sheet hangs on the window that Relay controls.
+    static func matches(role: String, subrole: String, modal: Bool, attached: Bool, nodes: [Node]) -> Bool {
+        guard (role == "AXWindow" && subrole == "AXDialog" && modal) ||
+              (role == "AXSheet" && subrole.isEmpty && attached) else { return false }
         let windowControls = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
         let parts = nodes.filter { !windowControls.contains($0.subrole) }
         guard parts.allSatisfy({ ["AXImage", "AXStaticText", "AXButton", "AXGroup"].contains($0.role) }) else { return false }
@@ -105,7 +108,7 @@ enum LoadAlert {
     }
 
     /// The alert's OK button, or nil for any other window.
-    @MainActor static func okButton(_ app: AXUIElement, _ pid: pid_t) -> AXUIElement? {
+    @MainActor static func okButton(_ app: AXUIElement, _ pid: pid_t, main: AXUIElement) -> AXUIElement? {
         guard let window = asElement(axValue(app, "AXFocusedWindow")), ownerIs(window, pid) else { return nil }
         var found = [(element: AXUIElement, node: Node)]()
         func walk(_ element: AXUIElement, _ depth: Int) -> Bool {
@@ -117,9 +120,11 @@ enum LoadAlert {
             }
             return true
         }
+        let host = asElement(axValue(window, "AXParent"))
+        let attached = host.map { CFEqual($0, main) && ownerIs($0, pid) && axText($0, "AXSubrole") == "AXStandardWindow" } ?? false
         guard walk(window, 0), elements(window, "AXSheets").isEmpty,
               matches(role: axText(window, "AXRole"), subrole: axText(window, "AXSubrole"),
-                      modal: axValue(window, "AXModal") as? Bool == true, nodes: found.map(\.node)),
+                      modal: axValue(window, "AXModal") as? Bool == true, attached: attached, nodes: found.map(\.node)),
               let ok = found.first(where: { $0.node.role == "AXButton" && $0.node.text == "OK" })?.element,
               axValue(ok, "AXEnabled") as? Bool == true else { return nil }
         return ok
