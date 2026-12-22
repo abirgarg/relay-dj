@@ -29,12 +29,12 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | B4 Beat grid and phrasing | Built | Observed-grid and quantize checks tested in simulation. Measure both live phases and actual drift. |
 | B5 Song maps and scrolling sections | Built, live retest required | Maps and cues now follow djay's clock instead of its bar count. Start checks passed with them. A full set is pending. |
 | B6 Loops and rolls | Offline tested | 837E06A7 measured parked 4, 8 and 16 bar loops. |
-| B12 Fast loops into beat drops (owner, 22 Dec) | Offline tested, sound measured | 1, 1/2 and 1/4 beat, let go on the drop: 10 of 10 test builds locked to the beat. Never at a song's end or into a slower song. A set with them is pending. |
+| B12 Fast loops into beat drops (owner, 22 Dec) | Offline tested, sound measured | 1, 1/2 and 1/4 beat, let go on the drop: 10 of 10 test builds locked to the beat. Never at a song's end or into a slower song. Auto `15-52-43Z` shows all three roll holds and a verified release. Audio unmeasured. |
 | B7 Tempo | Offline replay passed, live pending | Tests/SyncReplay.swift exercises the production tempo code in both directions including slow SYNC, paused leader release and pitch restoration. Reproduce on the signed build with real djay. |
 | B8 Temporary hot cues | Unavailable on measured layout | No proof of single-slot deletion and identity. Guarded fallback code integrated, offline-tested. |
 | B9 Jog and pitch correction | Offline tested | Budgeted both 1.1 s pitch readbacks. Reversible 0.1% jog requires reliable drift and no SYNC. Live timing pending. |
 | B10 Channel faders, gain and key | Built, key unavailable | 837E06A7 restored channel volumes and gain. No reversible key proof. |
-| B11 Effects from the FX tab (owner, 22 Dec) | Offline tested, controls and sound measured | Echo, Flanger and Gate are free on both decks. Rewritten after the old code looked for them in the wrong menu. A set with them is pending. |
+| B11 Effects from the FX tab (owner, 22 Dec) | Offline tested, controls and sound measured | Echo, Flanger and Gate are free on both decks. Rewritten after the old code looked for them in the wrong menu. Build `6f713bdd`, run `15-43-31Z`, confirms on, off and return for all three. Auto `15-52-43Z` missed Echo. Reverb remains unverified. |
 
 ## Mixing
 
@@ -46,6 +46,7 @@ Work is on `relay-dj-overhaul`. **Built** means implementation is present. **Liv
 | C4 Variety | Offline style rotation passed | 323 plans and 8,322 simulated steps in both directions: 93 use effects, 34 build into a drop with fast loops. Exits rotate between echo, dotted echo, chops and swirl. No listening verdict. |
 | C6 Performance inside a song | Offline tested | Accents on phrase lines and builds into the song's own drops, with effects and fast loops. Live pending. |
 | C7 Drops on real section starts | Offline tested | Every labelled section start counts as a phrase line. Before, only 9 of 40 measured starts were usable. |
+| C8 Set pace and musical contrast | In progress | See L31 to L33. Recheck Play to incoming, swap time, distinct gestures, FX readbacks and follow-on load. |
 | C5 Energy progression | Offline tested | Estimate relative energy across the set, use native and playing BPM in ranking and honor both during silent audition. Verify the audible tempo and energy progression live. |
 
 ## Evidence
