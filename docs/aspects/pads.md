@@ -13,7 +13,7 @@ Use `RelayTechniques.pads`. The entry is the zero-based **raw** section index in
 | Builder | Steps and timing |
 |---|---|
 | `prepare({ at: -8, entry, role: "drop" })` | Optional `pad.prepare` on the incoming deck, at least four beats before the key moment on a bar line. Roles are `drop`, `build` and `hook`. Omitting entry checks the current section. |
-| `cueDrop({ at: 0, entry, quantize: true })` | Required `pad.prepare` eight beats early, followed by one normal incoming `play` with a 0.3-beat lead. Use on beat zero or an earlier multiple of 32 beats. Include no duplicate Play. |
+| `cueDrop({ at: 0, entry, quantize: true, ready: 8 })` | Required `pad.prepare` `ready` beats early (12 in the switch-up, so that a flanger or loops can run after it), followed by one normal incoming `play` with a 0.3-beat lead. Use on beat zero or an earlier multiple of 32 beats. Include no duplicate Play. |
 | `stab({ at: -1, deck: "out", rolls: true })` | `pad.stab` holds the half-beat roll for at most 0.75 beat. |
 | `juggle({ at: -1, deck: "out", rolls: true })` | `pad.juggle` holds the quarter-beat roll for at most one beat. |
 

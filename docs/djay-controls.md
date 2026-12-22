@@ -52,7 +52,7 @@ Status key:
 | `CUE, Deck N` / `Set start point` / `Jump to start point` | button · Press | | seen | Start CUE |
 | `Instant FX Hold, Deck N` | button | `Active` | seen | |
 | `Main Instant FX 1` / `2, Deck N` | button · Press | | **probe** | instant FX pads |
-| `FX, Deck N` | button (pad mode) | | seen | menu FX 1/2/3 Enabled (FX 1 = Echo verified; FX 2 Flanger, FX 3 Gate read) |
+| `FX, Deck N` | button (pad mode) | | seen | menu FX 1/2/3 Enabled. See "FX tab" below |
 | `Precue, Deck N` | button | | seen | headphones (PRO per checklist): don't use |
 | `Phrase, Deck N`, `Phrase Actions`, `Toggle Phrase Actions` | buttons / pop-up | | seen | phrase meter |
 | `Shift Downbeat Left` / `Right, Deck N`, `Reset Sections`, `Toggle Section Editing` | buttons | | seen | **edits song analysis: never press** |
@@ -67,7 +67,7 @@ Status key:
 | Mixer ▸ Crossfade Curve | menu: Default, Linear, Constant Power, Dipped, Cut | `Default` checked | Relay may switch it for a set and restore it at the end |
 | Mixer ▸ Linefader Curve | menu: Default, Linear, Cut | `Default` checked | same |
 | Mixer ▸ Main Out Effect | menu of Apple AUs | `No Effect` | not used (affects the master, no parameter control) |
-| Mixer ▸ Transition to Left / Right | ← / → | | djay's own transition (verified) |
+| Mixer ▸ Transition to Left / Right | ← / → | | djay's own transition (verified). **A plain arrow key starts the other deck**: never use it as a jump |
 
 ## Deck menus (Deck 1 keys; Deck 2 in brackets)
 
@@ -126,3 +126,36 @@ The saved scan above describes an earlier session. See the subsequent paused pro
 - Visible on deck 2: Pitch Bend ±, Raise/Lower/Match Key, Toggle Key Lock, Quantize Cues. The FX 1/2/3 Enabled menu items were readable.
 - Not measured by this probe, by design: anything that starts audio, moves the crossfader, sets or clears cues, or changes key. Those run in the production `--extras` feature check after integration.
 
+## FX tab, 22 Dec 2026 (measured live, both decks)
+
+The controls exist only while the FX bar is open (toolbar switch with help text `FX Bar`, value 0 or 1, one Press; it closes another open panel).
+
+| AX description | Role | Values and result |
+|---|---|---|
+| `Echo, FX 1, Deck N`, `Flanger, FX 2, Deck N`, `Gate, FX 3, Deck N` | button | Names the effect in the slot. **Never press** |
+| `Enabled, FX n, Deck N` | button · Press | `Active` while on. Answers at once |
+| `Wet/dry, FX n, Deck N` | slider | 5 % steps, default 100 % |
+| `Parameter, FX n, Deck N` | slider | 5 % steps |
+| `FX n Parameter minus` / `plus, Deck N` | button · Press | Walks the divisions |
+| `FX n Parameter, Deck N` | static text | Echo 1/16, 1/8, 1/4, 1/2, 3/4, 1 BEAT. Gate 1/16, 1/8, 1/4, 1/2, 1 BEAT. The flanger has none |
+| `Previous` / `Next, FX n`, `Manual FX`, `Instant FX` | buttons | Change the owner's selection. **Never press** |
+
+- All three effects are free: no PRO prompt on switching any of them on or off.
+- Menu `Deck N ▸ FX ▸ FX n Assignment` = Deck, Drums, Harmonic, Vocals: what the effect plays on. Only `Deck` is used.
+- Sound: echo keeps the dry sound, falls 6 dB per beat and rings on after a slam, a switch-off and a pause. Its input is after the fader. Flanger keeps the level. Gate is open for the first half of each division and silent for the second at 100 % wet.
+
+## Loop rolls, 22 Dec 2026 (recorded, 10 builds)
+
+- Keys ⌃1…⌃5 (deck 1) and ⌃6…⌃0 (deck 2) = 1/16, 1/8, 1/4, 1/2, 1 beat while held. The song runs on underneath.
+- Chained rolls lock only if the next key goes down before the last one comes up (15 ms overlap): 10 of 10. Letting go first lost the 1/2-beat roll.
+- Loudness of 1/4 rolls: +4 to +6 dB on deck 1 (low end about +7), +1 to +2 dB on deck 2.
+- While a roll is held djay's clock and bar count freeze or flicker.
+
+## Loading, clock and beat jump, 22 Dec 2026
+
+- djay starts every song it loads by itself, 0.75 to 0.9 s after its title appears. A newer load request for a deck cancels the older one.
+- A song that Apple Music refuses shows an alert titled exactly `Could not load track` with one OK button. Seen as a separate modal dialog and as a sheet on the main window.
+- `Current Section` (bars left) keeps the previous section's length after many jumps on a paused deck. The section name and the clock are right.
+- When a song starts aligned to the beat, the whole-second clock may turn back by one second once.
+- One tempo key press is **0.1 BPM**, whatever the song's tempo. The display rounds to 0.1 %.
+- Beat jump lengths: Phrase ↔ Loop Size ↔ 128 Beats (through the menu, proven), then 64 and 32 Beats (expected, not measured yet). A Phrase jump inside the last section does nothing.

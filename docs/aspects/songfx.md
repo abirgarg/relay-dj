@@ -1,49 +1,74 @@
-# Song FX on a deck
+# Effects from djay's FX tab
 
-## What djay exposes
+Relay plays three effects from djay's FX tab: **Echo**, **Flanger** and **Gate**. All three are free. They go on the outgoing deck during a mix, or on the only playing deck between mixes.
 
-The saved djay 6.0.2 inspection shows an `FX, Deck N` button with help text “Shows options”, a separate toolbar `FX Bar` toggle at 0, and three deck FX Enabled and Assignment menu paths. The saved assignment submenus were empty. The deck button had no selected-state proof. No free effect, beat slider or wet/dry increment was verified on that surface. The 5% measurements for the mixer do not establish the FX increments.
+Files: `Mac/Aspects/SongFX.swift`, `Mac/techniques/songfx.js`, `Tests/songfx.test.js`.
 
-The saved paused check `837E06A7` opened and restored the shared toolbar twice in 0.820 s of discovery. On both decks Relay found `FX 1 Parameter` and `FX 3 Parameter` by description. That report did not distinguish absent controls from duplicates or establish slider roles. It could not verify any assignment, wet/dry, beat setting, switch or reversible deck tab. **Gate, Echo and Reverb remain unavailable on that evidence.** No safe writable aliases have been established.
+## What djay shows (measured live on 6.0.2, 22 Dec)
 
-## Paused discovery and reporting
+- The effect controls exist only while the **FX bar** is open. Its switch is one of four view switches in the toolbar (help text `FX Bar`, value 0 or 1).
+- With the bar open, each deck N has three slots n:
 
-- A regular set may call `try await discoverSongFX(budget: 0.8)` once before Play when Relay owns both loaded songs, both decks are paused, FX is enabled and startup has time left. Skip a live adoption. Pass a smaller budget when necessary. The final 0.25 s is reserved for reversal and rescanning. Budgets at or below that reserve skip discovery. The limit is soft because a dispatched AX operation and verified restoration may take longer.
-- The shared toolbar is checked once for both decks, using independent deck and slot descriptions. Each deck tab still needs a separate selector. Before every discovery input Relay checks both owned titles, Apple Music, both paused transports and the guarded link. A takeover stops even restoration. The prior view must be confirmed before an accent can be planned.
-- Only `--extras` records `songFXInventory.before` and, when accessible, `songFXInventory.tab.1`, `songFXInventory.tab.2` and `songFXInventory.bar`. Each contains `controls` and `truncated`. The bounded scan skips library tables and menus, reports visible AX roles, allowlisted control labels, lock indicators and on/off/unknown switch readings. Unrecognized sliders use a fixed placeholder. It never emits raw titles, help, identifiers or free-form values. The label vocabulary includes possible alternate spellings for diagnosis only. A false lock flag confers no entitlement.
-- `songFX.<deck>.<view>.<slot>` separates missing, hidden, ambiguous, locked and identified controls. Compare the panel `switch` with `menuSwitch` during extras. A disagreement, missing assignment or absent explicit free marker blocks all slot writes.
+| Control | Role | Values |
+|---|---|---|
+| `Echo, FX 1, Deck N`, `Flanger, FX 2, Deck N`, `Gate, FX 3, Deck N` | button that names the effect in the slot | read only, never press it |
+| `Enabled, FX n, Deck N` | button | `Active` while on |
+| `Wet/dry, FX n, Deck N` | slider | 5 % steps, 100 % by default |
+| `Parameter, FX n, Deck N` | slider | 5 % steps |
+| `FX n Parameter minus` / `plus, Deck N` | buttons | walk the divisions |
+| `FX n Parameter, Deck N` | text | the division, for example `1 BEAT` |
 
-## Requirements for a usable slot
+- Echo divisions: 1/16, 1/8, 1/4, 1/2, 3/4, 1 beat. Gate: 1/16, 1/8, 1/4, 1/2, 1 beat. The flanger has none: its parameter is a plain slider.
+- **Deck N ▸ FX ▸ FX n Assignment** lists what the effect plays on (Deck, Drums, Harmonic, Vocals), **not** which effect it is. Relay used to look for "Echo" there, so no effect was ever played (finding L24). It now only checks that `Deck` is ticked. The other three are stems and stay untouched.
+- Never press `Previous`/`Next, FX n`, `Manual FX` or `Instant FX`: they change the owner's effect selection.
 
-The implementation treats the following as a **runtime acceptance contract**, pending a paused check. A layout that fails a check leaves the musical transition intact without the accent.
+## How they sound (recorded and measured)
 
-- The deck tab must have explicit selection state. To switch away from a prior view, Relay needs one selected, safe, directly pressable tab and a way to confirm both selections. It skips unknown prior views and pop-ups. A separately identified toolbar FX Bar can be opened when its other three toggles are off. Both views require the same deck-specific slot proof.
-- Every control must have a unique visible deck and slot description, such as `FX 2 Assignment, Deck 1`, with the corresponding Enabled, Wet/Dry and Parameter roles. Gate and Echo also require a Beats slider. An absent, ambiguous, locked or unrecognized control is ineligible.
-- The assignment must match a checked, accessible menu leaf for this deck and slot. The assignment must explicitly say “(Free)” or the assignment or matching menu leaf must have help text “Free”. Names, slot order, an unlocked-looking UI and previous availability are insufficient. Each usable slot is already assigned, switched off in both views and tied to the loaded Apple Music source. The selector is read-only. Relay preserves the assignment and verifies it again on return. It cannot safely recover hidden effect-specific defaults after reassigning a slot.
-- With both decks paused, `discoverSongFX(budget:)` measures one inward step and its inverse on each percentage slider separately. Both must return exactly and move by five percentage points. Off-grid positions are skipped. A beat control can stay at the requested division or move by one adjacent step while disabled, with target and restoration readback. Discovery stops starting new work when its budget runs out and finishes restoration. The default budget is 20 seconds.
-- `extrasSongFX` also checks activation and deactivation against the switch and menu, exercises both lanes, and confirms the original levels, division, assignment and view. A skip is never proof of support. Reports include `songFXDiscoverySeconds`, `songFXExtrasSeconds`, per-slot status and measured deltas, and `songFXCapabilities` in deck order. Other effects need independent evidence before use.
+| Effect | Result | What follows from it |
+|---|---|---|
+| Echo | Keeps the dry sound, falls 6 dB per beat, and rings on after a slam, after it is switched off and after the deck is paused | It only rings if it hears the old song **before** the crossfader takes that song away |
+| Flanger | Keeps the level | Safe over any instrumental layer |
+| Gate | Locked to the beat: open for the first half of each division, silent for the second half at 100 % wet | Needs the other song underneath, or a drop to lead into |
 
-## For the transition designer
+## Builders (`RelayTechniques.songfx`)
 
-Merge `songFXCapabilities(out)` into the outgoing deck's capabilities. Use the matching effect flag below. `songFXTab`, `songFXBar`, `songFXSlot1`–`songFXSlot3`, `songFXWetDry`, `songFXParameter` and `songFXBeats` summarize measured controls. A flag does not authorize a write. The runtime checks the current assignment, free marker, levels and switch again.
+Each returns steps for the outgoing deck, or an empty list if this deck has not proven the effect (`caps.echo`, `caps.flanger`, `caps.gate`, and `caps.fx` not false). `at` is the beat on which the effect ends.
 
-All builders are under `RelayTechniques.songfx`. Each accepts `{ at = 0, caps, wet }`, returns an array of outgoing steps and returns an empty array without its explicit capability. Place `at` on a quarter beat, usually the phrase boundary. Wet is optional, from 0.15 through the listed maximum in 0.05 steps.
+| Builder | Defaults | You hear |
+|---|---|---|
+| `echoOut({at, beats, wet, rate, release})` | 2 beats, 70 %, 1 beat | The last beats ring over the new song |
+| `gateBuild({at, beats, wet})` | 8 beats, 100 % | Half-beat chops that double their speed half way and stop on `at` |
+| `gateOut({at, beats, wet, rate})` | 8 beats, 90 %, 1/2 beat | Even chops while the old song fades out |
+| `flangerRise({at, beats, wet})` | 16 beats, 70 % | A jet sweep that grows and lets go on `at` |
+| `swirl({at, beats, wet})` | 32 beats, 35 % | One slow swell up and back |
 
-| Builder | Capability | Prepare / on / dry off, relative beats | Maximum wet | Suggested use |
-|---|---|---|---|---|
-| `gateChop` | `songFXGate` | −8 / −4 / −0.5 | 0.35 | Hard techno or Mainstage build with the incoming groove already audible. The half-beat gate clears before the downbeat. |
-| `echoTail` | `songFXEcho` | −6 / −2 / +1 | 0.25 | Festival or Mainstage vocal exit with a one-beat echo. Allow the outgoing deck to run through the release. |
-| `reverbWash` | `songFXReverb` | −12 / −8 / −0.5 | 0.30 | Hypnotic breakdown. Open the space over a bar, leave room for the incoming bass and dry out before the drop. |
+`fxViolations(steps, ctx)` checks every plan: one use of each effect per move, two beats between setting it up and switching it on, ranges and divisions, switched off before the deck stops, at most two effects at once, no echo with a gate, and no gate over silence (`fx-gap`) unless it leads into a proven drop.
 
-Use one accent over an independently viable overlap. Leave the full envelope inside the move. Do not overlap it with another deck FX operation, a pad view switch, a brake, or an early pause. Keep event order at identical beats. Gate requires an audible playing incoming layer with at least 40% fader share. A skip must never create a hole in the arrangement.
+## Where they play
 
-## Steps and ownership
+- **Into a drop or cut** (drop swap, switch-up, tension build, anthem rise, phrase cut): a flanger rise or gate chops before the 1, then an echo of the last two beats over the new song.
+- **At the end of a blend** (`leave` in `Planner.js`): echo, dotted echo, chops or a swirl. The crossfader waits until the effect has caught the old song, then closes underneath it. Two mixes in a row don't use the same exit.
+- **Hypnotic blends**: a slow swirl under the mid trade and a dotted echo of the old percussion.
+- **Between mixes**: short accents on phrase lines and builds into the song's own drops ([solo](solo.md)).
 
-All steps use `deck: "out"` and `arg.effect` equal to `gate`, `echo` or `reverb`. The planner cannot name an arbitrary control or force a slot.
+## Steps
 
-1. `fxtab.prepare` takes `rate` 0.5 for Gate or 1 for Echo. Omit it for Reverb. Resolve the verified slot, save its exact current state, select the division while disabled, then ease wet/dry to 10% and parameter to 25% over three beats.
-2. `fxtab.on` verifies arrival, coverage and the switch. If preparation was unavailable or the activation conditions do not hold, skip the accent.
-3. `fxtab.ramp` takes `parameter` (`wetDry` or `parameter`), `to`, `beats` (0.5–16) and `curve`. The two slider lanes run concurrently. The parameter is capped at 50%. A second target on one lane requires confirmed arrival.
-4. `fxtab.off` checks dry arrival and verifies bypass. `fxtab.restore` starts returning the disabled sliders. Tidy after handoff and guarded cleanup cancel only the owned FX lanes, finish the exact return and confirm the original view. Every slider step checks the expected level and beat setting. A manual change prevents a queued step or cleanup from overwriting that setting. A lost guard stops further input and an unverifiable return is reported as a failure.
+All with `deck: "out"` and `arg.effect` = `echo`, `flanger` or `gate`.
 
-`Tests/songfx.test.js` checks the builders, envelope timing, capability gates, interrupted readbacks and both deck directions offline. Synthetic toolbar fixtures cover the incomplete slot pattern above, hidden and duplicate controls, redaction, a bar already open, operator takeover and exact restoration. These simulations do not establish entitlement, audibility or live AX behavior.
+| Step | Fields | What Swift does |
+|---|---|---|
+| `fx.set` | `wet`, and `rate` or `param` | While the effect is off: remember the owner's settings, move the sliders, step the division |
+| `fx.on` | | Check that the sliders have arrived, one press, read back |
+| `fx.ramp` | `lane` (`wet` or `param`), `to`, `beats`, `curve` | An automation lane in 5 % steps |
+| `fx.rate` | `rate` | Step the division with minus and plus |
+| `fx.off` | | One press; the menu's `FX n Enabled` is the fallback |
+
+- **Set-up** (`prepareEffects`): once per set, while the first song plays alone, so it adds nothing to the start. Relay opens the FX bar only if no other djay panel is open, finds each effect by name, and requires it to be switched off, readable and assigned to `Deck`.
+- **Effects are decoration.** One that doesn't answer is skipped, reported as `skipped · …` and put back. It never stops the music. After two misses it is left alone for the rest of the set.
+- **Putting back** (`tidySongFX`, `cleanUpSongFX`): switch off, wait 2.6 s for an echo to fade, then return division, wet level and parameter to the owner's settings. `closeEffectsBar` closes the bar last, and only if Relay opened it.
+- Release, a takeover or a cancelled set stops all input, including the way back.
+
+## Verification
+
+- Offline: `Tests/songfx.test.js` (builders, validator, the Swift handler with simulated controls, slow and missing readings, takeover, exact return), `Tests/safety.test.js` (the exact list of controls that effects may press) and the style runner.
+- Live: names, divisions, switches, slider steps and sound were measured with scratch probes on 22 Dec. **Not yet proven live:** these effects inside a Relay set, and changing the gate's division while it is on.

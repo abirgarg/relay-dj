@@ -1,11 +1,12 @@
 # Relay
 
-Relay is a free, local automatic DJ for djay Pro on macOS. It reads an Apple Music playlist inside djay, plans a set (harmonic keys, tempo, energy shape, artist spacing), maps every song's sections and mixes with djay's own free controls:
-- drop swaps, double drops and switch-ups
-- drum-layer and filter blends
-- loop builds, rolls, echo and brake exits
+Relay is a free, local automatic DJ for djay Pro on macOS. It reads an Apple Music playlist inside djay, plans a set in one tempo lane (harmonic keys, tempo, energy shape, artist spacing), maps every song's sections and mixes with djay's own free controls:
+- drop swaps, double drops and switch-ups that land on the new song's drop
+- fast loops (1, 1/2, 1/4 beat) that build into a drop and let go on it, never at a song's end
+- echo, flanger and gate from djay's FX tab, in the mixes and between them
+- layered drum, filter and hypnotic blends with a bass swap on the 1
 
-Every move is timed on a bar grid and lands on a section boundary of the playing song.
+Every move is timed on a bar grid and lands on a section boundary of the playing song. If a mix fails, one song plays on, both decks' settings go back and Relay tries again.
 
 Relay controls only djay, through macOS Accessibility, and sends its keystrokes to djay's process alone. It never:
 - buys anything or starts trials
@@ -31,12 +32,14 @@ In Relay, choose a set length, energy shape and mixing style, pick a playlist an
 
 | Style | Runner option | What to listen for |
 |---|---|---|
-| Live edits · Fred again.. | `edit` or `fred` | A one-bar hook peeks through twice, or spaced rolls and echo lead to a phrase cut. |
-| Hypnotic · Boris Brejcha | `hypnotic` or `boris` | A slow exchange of mids and highs or a darker filter opening, with a single bass handoff. |
-| Driving techno · Charlotte de Witte | `techno` or `charlotte` | A 16–32 bar layer with eight bars of outgoing highs after the swap, or an 8–16 bar rise with a short roll. |
-| Latin groove · HUGEL | `latin` or `hugel` | An eight-bar percussion lead, offbeat midrange exchange and a four-bar exit. |
+| Mainstage techno (default) | `mainstage` | Drop swaps and double drops with fast loops, layered grooves that swap the bass on the 1, echo exits. |
+| Hard techno · Charlotte de Witte | `techno` or `charlotte` | Rolling and pressure swaps, gate chops, flanger rises, short rolls. |
+| Hypnotic · Boris Brejcha | `hypnotic` or `boris` | 32 to 64 bar weaves, a slow flanger swirl, a dotted echo and one long bass glide. |
+| Festival | `festival` | Rises, slams and switch-ups on the drop, the old song ringing out over it. |
+| Live edits · Fred again.. | `edit` or `fred` | A hook peeks through, rolls answer it, echo leads to a phrase cut. |
+| Latin groove · HUGEL | `latin` or `hugel` | Percussion trades, two-bar swells and an offbeat answer. |
 
-These are interpretations using the songs in the chosen playlist. Relay works from section labels and EQ bands. It cannot hear the mix or isolate individual instruments. Leave Sync, EQ and loops on for the full range. The planner adapts to the section lengths, tempo, key, available controls and recent moves. Auto, Festival, djay transition and Cut remain available.
+These are interpretations using the songs in the chosen playlist. Relay works from section labels and EQ bands. It cannot hear the mix or isolate individual instruments. Leave Sync, EQ and loops on for the full range. The planner adapts to the section lengths, tempo, key, available controls and recent moves. Auto, djay transition and Cut remain available.
 
 ## Live checks
 
@@ -52,21 +55,20 @@ bash Check-Relay-Mac.command --autostart --background --set-current --minutes 6 
 ## Tests
 
 ```bash
-node --test Tests/*.test.js
+bash Test-Relay-Mac.command           # everything offline, about 30 seconds
+node --test Tests/*.test.js           # the planner, the rules and the Swift replays
 ```
 
-On macOS, the offline Swift test runs all seven additional moves through JavaScriptCore and MoveRunner in both directions with simulated decks.
-
-```bash
-testdir=$(mktemp -d)
-xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Mac/{AX,Shortcuts,MoveRunner}.swift Tests/StyleRunner.swift -o "$testdir/StyleRunner"
-"$testdir/StyleRunner" Mac/Planner.js
-```
+The replays compile Relay's own Swift against a simulated djay: starts with late songs, mixes in both directions, frozen songs, lost clocks, takeovers and recoveries. They don't prove anything about the sound. Live results are in [plan_overhaul.md](plan_overhaul.md) and [DJ-CHECKLIST.md](DJ-CHECKLIST.md).
 
 ## Documentation
 
 | File | What's in it |
 |---|---|
+| `plan_overhaul.md` | Current state, findings, log and next steps: read this first |
+| `DJ-CHECKLIST.md` | What the owner wants, with status and evidence |
+| `docs/djay-controls.md` | Every djay control Relay can reach, and what was measured |
+| `docs/aspects/` | One page per DJ technique: effects, loops, EQ, phrasing, tempo … |
 | `START-HERE.txt` | Setup and everyday use |
 | `HANDOFF.md` | How Relay works, what djay exposes and the live results |
 | `Relay-djay-Checklist.html` | 110 djay features, with status and evidence |

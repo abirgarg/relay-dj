@@ -1,5 +1,7 @@
 # Relay 0.6 · engineering handoff
 
+> The current state of the work is in [plan_overhaul.md](plan_overhaul.md). This page describes version 0.6 and its live runs.
+
 Relay is a free, local automatic DJ for djay Pro on macOS. It reads an Apple Music playlist inside djay, plans a set (harmonic keys, tempo, energy shape, artist spacing), loads songs onto the two decks and performs varied, phrase-aligned transitions using only djay's own free controls. It addresses one process: djay (`com.algoriddim.djay-iphone-free`). No paid features, trials, Automix, Sampler, Neural Mix, screen capture, audio capture, network or other apps.
 
 ## Live status on this Mac (djay 6.0.2, macOS 27.2)

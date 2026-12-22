@@ -9,7 +9,17 @@ Use `RelayTechniques.loops` when the song map, Quantize and the appropriate cont
 | Mainstage techno | Extend four clean intro bars to eight. Play the incoming deck at beat −32, introduce its high end and swap bass on zero. |
 | Hard techno | Hold eight bars of outgoing percussion from −64 through zero while layering incoming drums. Keep only one kick audible. |
 | Hypnotic | Hold a 16-bar groove twice from −128. Trade mids and hats over the two passes. Avoid vocal repeats. |
-| Festival | Use a single half-beat roll over the last beat of a phrase, or a verified mid-song 4 → 2 → 1 build into a drop. Keep the two fills separate. |
+| Festival | Use a single half-beat roll over the last beat of a phrase, or fast loops into a drop. |
+
+### Fast loops into a drop
+
+`rollBuild({drop = 0, beats = 8, intoDrop, outEndBeat})` holds djay's loop rolls on the outgoing deck: 1 beat from −8, 1/2 from −4, 1/4 from −2, and lets go exactly on the drop (`beats: 4` starts at −4). The song runs on silently underneath a roll, so nothing shifts.
+
+- **Only into a proven drop** with more than 64 beats of the song left after it. Never at a song's end, never into a slower song (`fastLoops` in `Planner.js` also checks the tempo), never faster than 1/4 beat.
+- Thin the bass while they run: a roll doubles the kick. Measured: 1/4 rolls are 4 to 6 dB louder on deck 1 and 1 to 2 dB on deck 2. `knobs.liftIntoDrop` raises the high-pass and gives the full sound back on the drop.
+- The next key goes down 15 ms before the last one comes up. Letting go first lost the 1/2-beat roll (measured live: 10 of 10 builds locked with overlapping keys).
+- While a roll is held djay's clock and bar count freeze or flicker, so Relay ignores that deck's display until 0.3 s after the release (`rollHidesClock`).
+- `loop.rollOff` is never skipped: every failure, Release and takeover lets the key go first.
 
 The builders return loop steps only. Merge the actual transport, EQ and fader steps and run `loopViolations` on that merged list. The intro example below assumes the incoming deck is cued, paused and ready.
 
@@ -45,6 +55,8 @@ Call `try await prepareLoops(p.steps, from: out)` once before computing the move
 | `loop.halve` | `min: 1` | 0.1 beat after a wrap, recheck remaining time |
 | `loop.release` | `at, beats` | Send inside the final pass, at `at - min(4, beats / 2)` |
 | `loop.fill`, `loop.roll` | `size, beats` | 0.12 beats early, capped by the next step's hold limit and the deck tempo |
+| `loop.rollTo` | `size` (5, 4, 3 = 1, 1/2, 1/4 beat), `drop` | 0.12 beats early. Doesn't block other steps. Left out if the deck isn't free for it |
+| `loop.rollOff` | `drop` | 0.05 beats early. `settleRolls` then reads back that djay has left the roll |
 
 The release model assumes disabling a loop lets the playhead continue through the remainder of the pass. A four-bar loop played from −32 wraps at −16. Sending Loop off at −4 lets the second pass finish at zero. A press exactly at the wrap risks an extra repetition.
 

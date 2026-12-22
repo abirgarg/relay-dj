@@ -1,6 +1,6 @@
 # Transitions (part 12)
 
-Relay plans every handoff from the aspect modules' verbs and checks it against the owner's banned patterns before it plays. Nothing here is live-verified yet: the offline suite simulates every move in both deck directions. The lead runs the live checks.
+Relay plans every handoff from the aspect modules' verbs and checks it against the owner's banned patterns before it plays. The offline suite simulates every move in both deck directions. Live results are in the [plan](../../plan_overhaul.md).
 
 Files: `Mac/Planner.js` (styles, selection, move library, `validateMove`), `Mac/Engine+Moves.swift` (capabilities, the runner, evidence), `Mac/MoveRunner.swift` (step parsing), `Tests/StyleRunner.swift`, `Tests/banned.test.js`, `Tests/moves.test.js`, `Tests/styles.test.js` and `Tests/planner.test.js`.
 
@@ -16,7 +16,23 @@ Beat 0 is the key moment: the outgoing song's section boundary. Every move follo
    - optional low-pass, intro loop extension and pad cue.
 2. **Layer**: Play on a phrase line (`-4 × lead` beats), then an eased crossfader ride to the centre. The channel fader opens and the incoming mids and highs trade in (`eq.trade`). The incoming overlaps for 8 bars or more.
 3. **Swap on the 1**: `eq.swap` hands over the bass at beat 0. Depending on the move, `xf.slam` or `xf.cut` land there too.
-4. **Exit**: the outgoing thins out (high-pass, highs ducked, echo throw or breathing). The crossfader reaches the incoming on a phrase line (0, +32 or +64). The outgoing pauses right after, and the tempo glide arms on the same beat.
+4. **Exit**: the outgoing thins out (high-pass, highs ducked, breathing) and leaves in an effect: echo, dotted echo, gate chops or a flanger swirl. The crossfader reaches the incoming on a phrase line (0, +32 or +64). The outgoing pauses right after, and the tempo glide arms on the same beat.
+
+## Effects and fast loops in every move
+
+Shared helpers in `Planner.js` add them. Each returns nothing when the deck can't play it, so a move without them stays complete. `m.turn` rotates the choices, so two mixes in a row sound different.
+
+| Helper | What it adds | When |
+|---|---|---|
+| `fastLoops`, `thinLoops` | 1, 1/2 and 1/4-beat rolls on the old song over the last 8 beats (or 1/2 and 1/4 over the last 4), let go on the 1. `thinLoops` also thins its bass | Only into the new song's drop, never into a slower song, more than 64 beats of the old song left |
+| `buildUp` | Fast loops, gate chops or short loops | Before a slam (drop swap, switch-up, tension build) |
+| `rise` | A 16-beat flanger rise | Pressure swap, switch-up, anthem rise |
+| `throwOn1` | An echo of the old song's last two beats over the new drop | Slams and cuts, unless the gate is on |
+| `leave` | Echo, dotted echo, chops or swirl as the old song goes, by +32. The crossfader waits until the effect has caught the song, then closes underneath | Every blend with a 32-beat tail |
+| `drift` | One long swirl or a dotted echo | Hypnotic blends |
+| `pushOn1` | Crossfader to 75 % over four beats from the 1 | Blends: at centre both songs are 3 dB down, which measured as a 5–7 LU hole |
+
+Of 323 simulated plans, 93 use effects and 34 build into a drop with fast loops.
 
 The only short-overlap exception is the switch-up. Beat quantization must be confirmed and the incoming must start on its own labelled Drop at beat 0 with 0.3 beat of send-ahead (`designedDrop`).
 
@@ -62,10 +78,10 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
   - −72: i bass floored, mids deep, highs ducked.
   - −64: Play; crossfader to the centre in one bar.
   - −48: highs trade; −16: mids trade.
-  - −1: ½-beat loop fill on the outgoing.
+  - −1: ½-beat loop fill on the outgoing, or fast loops from −4 into a drop.
   - 0: kick swap.
   - +4 → +16: o high-pass sweep to 70 %.
-  - +16: echo throw (Song FX echo or deck echo); exit to +32.
+  - Exit by +32 in an echo, gate chops or a dotted echo.
 - **You hear:** a fast drum layer, hats then stabs change hands, a one-beat roll, the new kick lands on the 1, and the old track sweeps up into an echo.
 
 ### Pressure swap (`pressureSwap`, hard techno)
@@ -73,7 +89,7 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
 - **Timeline:**
   - −64: Play.
   - −48: mids trade.
-  - −16 → 0: o high-pass climbs to 65 % (exponential).
+  - −16 → 0: o high-pass climbs to 65 % (exponential), with a flanger rise.
   - −8 → −4: crossfader ⅛-note chops on the incoming (only if the jump keys can keep up at this tempo).
   - 0: kick swap.
   - +16 → +32: exit.
@@ -94,8 +110,7 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
 - **Timeline:**
   - Layer as above; bass swap on 0.
   - +8: o high-pass.
-  - +22: echo on (Song FX tab) or +23 (deck echo).
-  - +24 → +32: crossfader out.
+  - +26: echo on; +28 → +32: crossfader out underneath it.
   - Without a free echo, a single loop fill at +31 when rolls and Beat quantization are verified. The pad handler only accepts negative beats.
 - **You hear:** after the swap the old track is thrown into an echo as it leaves.
 
@@ -105,7 +120,7 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
   - −136: i bass floored, mids deep, highs ducked.
   - −128: Play; crossfader to the centre over 8 bars. A short intro can be looped 8 bars × 2 and released on the phrase.
   - −96: highs trade over 8 bars; −64: mids trade.
-  - −8: reverb wash on the outgoing, dry by −0.5 (only with a verified free reverb).
+  - −32 → 0: slow flanger swirl on the outgoing; +42 → +48: a dotted echo of its percussion.
   - 0: bass glides over 4 beats.
   - 0 → +32: o high-pass breathing.
   - +32 → +64: exit; +48: high-pass.
@@ -127,7 +142,8 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
 - **Timeline:**
   - −64: Play from the incoming run-up.
   - −16: mids trade; the outgoing rises through a high-pass to 70 %.
-  - −1: pad stab (½-beat roll), or an echo when rolls are off.
+  - −8 → 0: fast loops or gate chops, let go on the 1 (a pad stab without them).
+  - −2: echo of the last two beats, ringing over the drop.
   - 0: bass in and crossfader slam.
   - +1: pause.
 - **You hear:** the new build under the old breakdown, rising tension, a stutter on the last beat, then the new drop instead of the old one.
@@ -136,18 +152,20 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
 - **Fits:** breakdown or build when both songs reach a Drop on 0. Lead 8 or 16.
 - **Timeline:**
   - −64: Play.
-  - −16: incoming mids open; −1: pad stab.
+  - −16: incoming mids open; −8 or −4 → 0: thin fast loops.
   - 0: both drops, one bass (swap).
-  - +16 → +32: exit with a high-pass.
+  - +16 → +32: exit with a high-pass, in an echo or chops.
 - **You hear:** both drops hit together with one bassline, then the old one fades.
 
 ### Switch-up (`switchUp`, planned drop cut)
 - **Fits:** build (best). The incoming cue is its labelled Drop. Lead 0.
 - **Timeline:**
   - −16: o filter rise.
-  - −8: `pad.prepare` (cue drop, required) on the masked incoming; flanger from −8 to −1 when free.
+  - −16 → 0: flanger rise.
+  - −12: `pad.prepare` (cue drop, required) on the masked incoming.
+  - −8 → 0: fast loops or gate chops.
   - −4: outgoing bass pulled to 15 %.
-  - −1: echo throw or pad stab. Festival and edits may use a lawful mid-song 4 → 2-beat loop build when more than 16 bars remain.
+  - −2: echo of the last two beats.
   - 0: Play on the drop and slam.
 - **You hear:** the old track builds and loses its bass, and the new drop hits on the 1.
 
@@ -156,9 +174,9 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
 - **Timeline:**
   - Layer the incoming run-up; −16: mids trade and outgoing filter rise.
   - Gate chops:
-    - Song FX Gate from −4 to −0.5;
-    - or deck Gate from −8 to −1;
-    - or crossfader ⅛-note chops from −8 to −4.
+    - the FX tab's Gate from −8, doubling its speed at −4;
+    - or crossfader ⅛-note chops from −8 to −4;
+    - or fast loops.
   - 0: bass swap and slam.
 - **You hear:** both builds stacked, the old one chopped by the gate, then the new drop.
 
@@ -167,7 +185,7 @@ Timelines are for a 16-bar lead unless noted. `i` = incoming, `o` = outgoing.
 - **Timeline:**
   - −32: Play and a quick ride to the centre.
   - −16: mids trade.
-  - −1: pad stab.
+  - −1: pad stab, or fast loops into a drop; −2: echo of the last two beats.
   - 0: bass swap and a crossfader cut.
 - **You hear:** an eight-bar tease and a clean cut on the phrase line.
 
@@ -185,7 +203,7 @@ Hypnotic opens the fader over 24 beats. Two four-bar low-pass swells accompany t
 
 ### Anthem rise (`anthemRise`)
 
-Festival can build tension even without a mapped Drop. Start eight or sixteen bars ahead. The fader reaches 30% over eight beats, then centre over −16 to −8. Trade hats at −24, lift the outgoing high-pass over the final three bars and trade mids at −8. Both decks are audible before a phrase cut on the one. No Song FX or cue jump is needed.
+Festival can build tension even without a mapped Drop. Start eight or sixteen bars ahead. The fader reaches 30% over eight beats, then centre over −16 to −8. Trade hats at −24, lift the outgoing high-pass over the final three bars and trade mids at −8. A flanger rise and an echo of the last beats join when they are free. Both decks are audible before a phrase cut on the one. No cue jump is needed.
 
 ### Hook reveal (`hookReveal`)
 
@@ -264,9 +282,9 @@ It returns `[{rule, beat, message}]`. The rules are:
 | `crossfader` | Banned 5: `crossfader.xfViolations` jumps, legacy `xfade`, and an incoming started with the fader open |
 | `gap` | Banned 6: the outgoing stopped or braked while in the mix, the fader moving toward a silent deck, or a pause before arrival |
 | `transport` | One incoming start and one outgoing pause after it; the move ends with the incoming alone and the fader across |
-| `phrase` | `phraseViolations`: quarter-beat grid, layer starts on bars, key moments and exits on phrase lines, map positions |
-| `filter`, `fx` | `knobs.knobViolations`, plus outgoing effects released before the pause and the gate only over an audible incoming |
-| `songfx` | Outgoing only, prepare and restore pairs, the gate needs ≥ 40 % incoming, and never alongside deck FX |
+| `phrase` | `phraseViolations`: quarter-beat grid, layer starts on bars, key moments and exits on phrase lines (every labelled section start is one), map positions |
+| `filter` | `knobs.knobViolations` |
+| `fx` | `songfx.fxViolations`: proven effects only, set up in time, switched off before the pause, no gate over silence unless it leads into a drop |
 | `pads` | Only prepare, stab and juggle (cue writes stay disabled); required cue drops only on a planned drop cut; fills ≤ 1 beat ending on a phrase line |
 | `faders` | Levels ≥ 65 % in and ≥ 80 % out; gain and key only on the masked incoming; no ride across a cut, stab or cue |
 | `jog` | Never on a synced layer, and never within a beat of cuts, swaps or tempo steps |
@@ -275,24 +293,24 @@ It returns `[{rule, beat, message}]`. The rules are:
 
 Relay 0.6's loop build (4 → 2 → 1 → ½ then a slam) and roll cut (½, ¼, ⅛ rolls) fail `loop` and `overlap`. Every old move except djay's native transition fails.
 
-The validator replays the full crossfader path with the live easing functions, including both halves of each stab. Deck Gate and Song FX Gate require at least 40% incoming throughout activation. Song FX must match a complete builder envelope, including a dry return and restore. The drop exception needs an outgoing build or peak and an incoming labelled Drop at the actual cue on beat zero. A flag alone cannot exempt a short overlap. Incoming bass, EQ trades, channel opening, tempo preparation and glide are checked as pairs. The incoming position after a loop must subtract exactly the repeated passes.
+The validator replays the full crossfader path with the live easing functions, including both halves of each stab. The gate requires at least 40% incoming throughout, or a proven drop on its last beat. The drop exception needs an outgoing build or peak and an incoming labelled Drop at the actual cue on beat zero. A flag alone cannot exempt a short overlap. Incoming bass, EQ trades, channel opening, tempo preparation and glide are checked as pairs. The incoming position after a loop must subtract exactly the repeated passes.
 
 ## Capabilities
 
 `movingCaps(from:)` merges the following into the plan's capabilities:
 - `knobCapabilities`;
 - `faderCapabilities`;
-- `songFXCapabilities` (new);
+- `songFXCapabilities` (`echo`, `flanger`, `gate`);
 - the crossfader curve, quantize and pad flags.
 
 With a flag off, the move still plays:
 - no EQ: the filters swap the bass on the 1;
 - no EQ and no filter: crossfader only;
-- no free echo: a pad stab or loop fill;
+- no free echo: a plain fade, a pad stab or a loop fill;
 - no gate: crossfader chops, or nothing;
+- no rolls: no fast loops, a pad stab is left out too;
 - no SYNC: a tempo match and a jog watch;
 - no confirmed Beat quantization means no switch-up. A known disabled state prevents every planned move.
-- no Song FX: no accent.
 
 `Tests/moves.test.js` turns each optional flag off for every move.
 
@@ -307,15 +325,14 @@ With a flag off, the move still plays:
 
 ## Offline coverage
 
-`node --test Tests/{planner,moves,styles,banned}.test.js` passed 78 tests. `StyleRunner` simulated 323 plans and 7,976 steps in both directions. The dry short-window test gives each of six styles 16 bars to the exchange and requires at least four distinct arrangements across 12 moves. These checks exercise schedules and simulated control states only.
+`node --test Tests/{planner,moves,styles,banned}.test.js` covers the planner. `StyleRunner` simulated 323 plans and 8,322 steps in both directions without a failure. `moves-check` (a scratch script) checked 32,832 plans against every rule. The dry short-window test gives each of six styles 16 bars to the exchange and requires at least four distinct arrangements across 12 moves. These checks exercise schedules and simulated control states only.
 
 ## Live pending
 
 All of the following are unverified:
-- real timing of stacked steps on the same beat;
-- `xf.stabs` keyboard rate;
-- Song FX slot availability;
-- pad cue-drop landings;
+- effects and fast loops inside a real mix (their controls and sound were measured on their own);
+- whether SYNC holds the incoming beat while the outgoing deck rolls;
+- pad cue-drop landings and run-up cues;
 - the glide toward the set plan;
 - what the room hears.
 

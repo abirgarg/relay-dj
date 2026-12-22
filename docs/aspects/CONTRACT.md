@@ -50,8 +50,8 @@ A move is a list of steps produced by `Planner.js`:
 |---|---|---|
 | `xf.*` | `performCrossfader` | part 2 |
 | `eq.*` | `performEQ` | part 3 |
-| `knob.*`, `fx.*` | `performKnobs` for filters, transition effects and brake | part 4 |
-| `fxtab.*` | `performSongFX` for the separate per-deck song FX panel | part 14 |
+| `knob.*`, `fx.brake` | `performKnobs` for filters and the brake | part 4 |
+| `fx.set`, `fx.on`, `fx.ramp`, `fx.rate`, `fx.off` | `performSongFX` for Echo, Flanger and Gate from djay's FX tab | part 14 |
 | `phrase.*` | `performPhrase` | part 5 |
 | `struct.*` | `performStructure` | part 6 |
 | `loop.*` | `performLoops` | part 7 |
@@ -104,7 +104,7 @@ laneValue(.tempo(deck))                        // current reading
 - `.volume(deck)` (line volume, 1 = full);
 - `.gain(deck)` (0.5 unity);
 - `.tempo(deck)` (pitch offset fraction).
-- `.songFX(deck, slot, .wetDry)` / `.songFX(deck, slot, .parameter)` are private to `fxtab.*`. Key the increment by deck, slot and parameter, then verify each endpoint. No direct `lane.ramp` entry.
+- `.songFX(deck, slot, .wetDry)` / `.songFX(deck, slot, .parameter)` are private to `fx.*`. No direct `lane.ramp` entry.
 
 **Curves:** `linear`, `easeIn`, `easeOut`, `sCurve`, `exp`, `log`.
 
@@ -123,14 +123,14 @@ From the planner, the generic step is:
 
 Aspect verbs (`eq.ramp`, `knob.filter`, `fader.ramp`, `xf.ramp`, …) should build on `ramp` and add the musical meaning: originals for restore, kill semantics, evidence.
 
-### 3.1 Song FX tab
+### 3.1 Effects from djay's FX tab
 
-part 14 owns `Mac/Aspects/SongFX.swift`, `Mac/techniques/songfx.js`, `Tests/songfx.test.js` and `docs/aspects/songfx.md`. The lead owns routing in `MoveRunner` via `Engine.performExtended`, state, lane execution, cleanup and extras hooks.
+See [songfx](songfx.md) for what djay shows, how the effects sound, the builders and the rules.
 
-1. Discover the FX tab only with both decks stopped, snapshot the prior view, and rescan after any verified switch. A generic FX bar or a slot number cannot identify a free effect.
-2. `fxtab.prepare` checks the exact deck, slot, free assignment, original switch and parameters. `fxtab.on`, `fxtab.ramp`, `fxtab.off`, `fxtab.restore` must share the same ownership. The ramp carries `arg.parameter` of `wetDry` or `parameter`, plus `to`, `beats` and `curve`. Never expose a paid, unknown or user-enabled slot to writes.
-3. The designer can add `songfx.gateChop`, `echoTail` or `reverbWash` only on a verified capable deck. Keep pads and transition FX clear on that side. The base move must remain viable when every optional overlay is absent.
-4. Return the mix to dry and restore the exact original readings, assignment and view. A loss of control or operator takeover ends input. Mark unconfirmed restoration in the report.
+1. An effect may be used only after djay itself has named it in a slot of that deck (`Echo, FX 1, Deck 2`). A slot number or a menu entry proves nothing.
+2. Steps carry `deck: "out"` and `arg.effect` (`echo`, `flanger`, `gate`). A plan sets an effect up, switches it on and switches it off before the deck stops.
+3. Every move must work without any effect. One that doesn't answer is skipped and put back.
+4. The owner's settings return after each mix. A loss of control or a takeover ends all input.
 
 ## 4. Technique modules (`Mac/techniques/<aspect>.js`)
 
@@ -166,7 +166,7 @@ These are pure functions, with no djay access. Each module registers itself:
   4. An un-eased full EQ kill on an audible layer. Allowed: deliberate rhythmic stabs, and the bass swap exactly on the 1.
   5. The crossfader jumping to a song that isn't already audible, except the drop slam on the 1.
   6. Any silence gap.
-- **Rolls** are short fills only (≤ 1 beat long, at phrase ends). **Loops** extend intros and outros by whole bars and release exactly on a phrase line.
+- **Rolls** are short fills (≤ 1 beat long, at phrase ends) or fast loops into a proven drop (1, 1/2, 1/4 beat over the last two bars, let go on the 1, owner's wish of 22 Dec). Never at a song's end or into a slower song. **Loops** extend intros and outros by whole bars and release exactly on a phrase line.
 - **Trigger pads:**
   - Relay may place **temporary** hot cues (drop, build, hook) on empty pads only. The owner's own cues are never touched.
   - It deletes only the cues it placed, at set end. After a crash, they are deleted when that song next loads.
@@ -195,9 +195,7 @@ These are pure functions, with no djay access. Each module registers itself:
   - Magic Cue Points;
   - Pitch Bend button effect;
   - Raise/Lower/Match Key;
-  - Free FX tab slots and identities, wet/dry and parameter travel, beat selectors and prior-view restoration.
-  - Instant Double;
-  - FX 2/3.
+  - Instant Double.
 - **Code defensively:** detect at runtime, read back, and degrade gracefully (e.g. pads → beat jump + loop roll fallback), with a capability flag in `caps`.
 
 ## 8. Your deliverables

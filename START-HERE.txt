@@ -3,10 +3,10 @@ RELAY 0.5   /   AUTOMATIC DJ FOR DJAY ON MAC
 Relay plays a timed DJ set from one of your Apple Music playlists inside djay
 Pro. It picks the order (harmonic keys, tempo, energy shape, artist spacing),
 loads songs onto both decks and mixes them with djay's own free controls:
-long bass-swapped blends, loop build-ups into drops, rolls, echo and brake
-exits, cuts and djay's transition. It only ever controls djay. It never buys,
-starts trials, opens Automix, Sampler or Neural Mix, records, or uses the
-network. Background mixing is optional.
+long bass-swapped blends, fast loops that build into a drop, echo, flanger
+and gate from djay's FX tab, cuts and djay's transition. It only ever
+controls djay. It never buys, starts trials, opens Automix, Sampler or
+Neural Mix, records, or uses the network. Background mixing is optional.
 
 ONE-TIME SETUP
   1  Done on this Mac (19 Dec 2026; confirmed by live check D4AD9AB1).
@@ -31,14 +31,17 @@ MIXING STYLES
   Relay maps every song's sections (intro, build-up, drop, break, outro) and
   lands each transition on a section boundary: a new drop where the old song
   breaks down, or exactly where its own drop would have been.
+  Mainstage techno (default)
+                drops, layered grooves and hypnotic weaves, chosen for each
+                pair of sections
   Auto          picks the move from both songs' structure, keys and tempo
-  Festival      drop swaps, double drops, switch-ups and loop builds, with
-                filter rises and rolls, slammed on the 1 (Martin Garrix)
+  Festival      drop swaps, double drops and switch-ups, with filter and
+                flanger rises and fast loops, slammed on the 1 (Martin Garrix)
   Live edits    two glimpses of a one-bar hook, broken-beat rolls with
                 space between them, echo and phrase cuts (Fred again..)
   Hypnotic      a slow exchange of mids and hats, low-pass reveals and
                 bass swaps on the downbeat (Boris Brejcha)
-  Driving techno
+  Hard techno
                 up to 32 bars of percussion over one bass line or a shorter
                 filter rise and roll into the new kick (Charlotte de Witte)
   Latin groove  a short percussion exchange with an offbeat answer (HUGEL)
