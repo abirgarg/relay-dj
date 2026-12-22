@@ -28,10 +28,14 @@ test("Mainstage is the default and picks the move family from the section pair",
     a.equal(P.resolveStyle(""), "mainstage");
     const groove = plan("mainstage", "groove");
     a.equal(groove.context, "groove");
-    a.ok(["layerBlend", "filterBlend", "rollingSwap", "echoBlend"].includes(groove.id), groove.id);
-    a.ok(groove.lead >= 16 && groove.lead <= 32, "16–32 bar layer: " + groove.lead);
+    // The owner's call of 22 Dec, "less like mixing, more like a DJ": a groove
+    // may hand over to a drop as well, and layers stay at 8–16 bars.
+    a.ok(["layerBlend", "filterBlend", "rollingSwap", "echoBlend", "dropSwap"].includes(groove.id), groove.id);
+    a.ok(groove.lead >= 8 && groove.lead <= 16, "8–16 bar layer: " + groove.lead);
+    a.equal(inMap[groove.landing].name, "Drop", "lands on the new song's drop");
     a.ok(has(groove, "eq.swap").some(s => s.beat === 0), "bass swap on the 1");
-    a.ok(has(groove, "fader.ramp").length && has(groove, "fader.restore").length, "channel-fader moves");
+    const layered = plan("mainstage", "groove", { only: "layerBlend" });
+    a.ok(has(layered, "fader.ramp").length && has(layered, "fader.restore").length, "channel-fader moves");
     const breakdown = plan("mainstage", "breakdown");
     a.equal(breakdown.context, "breakdown");
     a.ok(["dropSwap", "doubleDrop"].includes(breakdown.id), breakdown.id);
@@ -223,7 +227,7 @@ test("four styles use different rhythms with the controls available on a dry mix
     const dry = { echo: false, gate: false, flanger: false };
     const edit = plan("edit", "groove", { only: "callResponse", caps: dry });
     a.ok(has(edit, "xf.stab").some(s => s.arg.beats === 2));
-    a.ok(has(edit, "pad.juggle").some(s => s.arg.size === 3 && s.beat === -1));
+    a.ok(has(edit, "pad.juggle").some(s => s.arg.size === 3 && s.beat === -1) || has(edit, "loop.rollTo", "out").length, "a pad juggle or fast loops into the 1");
     const latin = plan("latin", "groove", { only: "percussionTrade", caps: dry });
     a.deepEqual(has(latin, "eq.trade").map(s => [s.arg.bands, s.beat]), [["high", -24], ["mid", -8]]);
     a.ok(has(latin, "knob.breathe").some(s => s.arg.every === 4));

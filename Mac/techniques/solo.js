@@ -130,11 +130,17 @@
         const progress = Number.isFinite(ctx.progress) ? ctx.progress : 0.5;
         const drive = energy >= 0.7 || (progress > 0.6 && energy >= 0.5);
         const recent = Array.isArray(ctx.recent) ? ctx.recent.slice(-4) : [];
+        // The two shades are barely audible: a filler for the soft styles only.
+        const soft = ["hypnotic", "edit", "latin"].includes(style) ? quiet : [];
         let order = profile;
         if (intoDrop) order = [...(Object.hasOwn(dropBuilds, style) ? dropBuilds[style] : dropBuilds.mainstage), ...builds];
         // Voices and drops stay clean. An echo may carry their last beat over
         // into an instrumental part.
-        else if (vocal || role === "drop") order = ctx.atEnd === true && next && !hasVoice(ctx.nextRole) ? ["echoAnswer"] : [];
+        // The loud styles also drop the bass out for the last two bars and bring
+        // it back on the 1, which leaves the voice alone.
+        else if (vocal || role === "drop")
+            order = [...(ctx.atEnd === true && next && !hasVoice(ctx.nextRole) ? ["echoAnswer"] : []),
+                ...(soft.length ? [] : ["bassRelease", "hatSnap", "drumLift"])];
         else if (role === "break" || role === "intro") order = spacious;
         else if (role === "build" || next === "drop")
             order = ["hypnotic", "edit"].includes(style) ? ["longSwirl", "softFocus", "slowShimmer"] : ["jetAnswer", ...builds];
@@ -145,7 +151,7 @@
         const context = { intoDrop, barsAfter: Number.isFinite(ctx.barsAfter) ? ctx.barsAfter : 0 };
         const shares = (a, b) => !!b && a.some(control => b.includes(control));
         const options = [];
-        for (const id of new Set([...order, ...quiet])) {
+        for (const id of new Set([...order, ...soft])) {
             const [name, controls, compose] = motifs[id];
             if (!controls.every(control => available[control])) continue;
             const steps = compose(caps, context).map((step, i) => [step, i])

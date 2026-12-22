@@ -46,16 +46,18 @@ test("the retry stays local even with a six-minute runway and handles a long rel
     a.equal(P.turnWindow(72,12,2,1),null);
     a.equal(P.turnWindow(72,12,2,NaN),null);
 });
-test("the next turn changes length with musical context, protecting space after a big reveal", () => {
+test("the next turn changes length with musical context; only the long styles pause after a big reveal", () => {
     for (const bpm of [118,125,134,145]) {
         const time = (style,i,prev) => P.turnSeconds(1800,18,305,style,bpm,i,0.78,"peak",prev);
         for (const style of ["mainstage","auto","techno","festival","edit","latin","cut","hypnotic"]) {
             const first = time(style,1,[]), afterDrop = time(style,3,["dropSwap"]), push = time(style,3,["layerBlend"]);
             a.ok(first <= (style==="hypnotic" ? 125 : 70));
-            a.ok(afterDrop > push && push >= 30, [style,bpm,push,afterDrop].join(" "));
+            // The long styles give a big moment room; the others answer it.
+            const roomy = ["techno","latin","hypnotic"].includes(style);
+            a.ok((roomy ? afterDrop > push : afterDrop === push) && push >= 30, [style,bpm,push,afterDrop].join(" "));
         }
         a.ok(time("hypnotic",1,[]) > time("techno",1,[]));
-        a.ok(time("edit",1,[]) < time("auto",1,[]));
+        a.ok(time("edit",1,[]) <= time("auto",1,[]));
     }
 });
 test("mapped techno has multiple safe short trades even on a 16-bar deadline", () => {

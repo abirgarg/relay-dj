@@ -146,32 +146,46 @@ function artistList(name) {
 // `rise` is the move intensity at the start and end of the set (the energy
 // arc); `pace` is seconds per song.
 const STYLES = {
-    mainstage: { name: "Mainstage techno", leads: [16, 8, 32], rise: [0.45, 0.92], pace: [62, 90], curve: "mainstage",
-        moves: { dropSwap: 3, doubleDrop: 2.6, switchUp: 2.8, tensionSwitch: 2.5, layerBlend: 2.6, filterBlend: 2.1, rollingSwap: 2.3, echoBlend: 1.9, breathingBlend: 1.2 },
+    mainstage: { name: "Mainstage techno", leads: [8, 16], rise: [0.5, 0.95], pace: [42, 60], curve: "mainstage",
+        moves: { dropSwap: 3, doubleDrop: 2.6, switchUp: 2.8, tensionSwitch: 2.5, layerBlend: 2.6, filterBlend: 2.1, rollingSwap: 2.3, echoBlend: 1.9 },
         fallback: ["layerBlend", "echoBlend", "filterBlend", "rollingSwap", "phraseCut"] },
-    techno: { name: "Hard techno", leads: [16, 32, 8], rise: [0.55, 0.85], pace: [60, 88], curve: "techno",
+    techno: { name: "Hard techno", leads: [8, 16, 32], rise: [0.58, 0.88], pace: [50, 72], curve: "techno",
         moves: { rollingSwap: 3, percussionTrade: 2.45, pressureSwap: 2.8, drumLayer: 2.6, echoBlend: 2.4, tensionSwitch: 1.8, switchUp: 1.3 },
         fallback: ["rollingSwap", "pressureSwap", "drumLayer", "percussionTrade", "echoBlend"] },
     hypnotic: { name: "Hypnotic", leads: [32, 64, 16], rise: [0.3, 0.5], pace: [104, 150], curve: "hypnotic",
         moves: { hypnoticWeave: 3, pulseLayer: 2.6, breathingBlend: 2.8, filterBlend: 2.4, layerBlend: 1.9 },
         fallback: ["hypnoticWeave", "breathingBlend", "pulseLayer", "filterBlend", "layerBlend"] },
-    festival: { name: "Festival", leads: [8, 16], rise: [0.53, 0.96], pace: [50, 76], curve: "festival",
+    festival: { name: "Festival", leads: [8, 16], rise: [0.56, 0.97], pace: [38, 54], curve: "festival",
         moves: { anthemRise: 2.4, dropSwap: 3, doubleDrop: 3, switchUp: 3, tensionSwitch: 2.6, echoBlend: 1.6, layerBlend: 1.4, filterBlend: 1, phraseCut: 1.5 },
         fallback: ["anthemRise", "echoBlend", "phraseCut", "filterBlend", "layerBlend"] },
-    auto: { name: "Auto", leads: [16, 8, 32], rise: [0.4, 0.9], pace: [64, 96], curve: "mainstage",
-        moves: { anthemRise: 1.4, hookReveal: 1.6, drumAnswer: 1.6, callResponse: 1.6, percussionTrade: 1.8, pulseLayer: 1.5, dropSwap: 2.4, doubleDrop: 2, switchUp: 2.2, tensionSwitch: 2, layerBlend: 2.4, filterBlend: 2, rollingSwap: 2, echoBlend: 1.8, breathingBlend: 1.6, hypnoticWeave: 1.2, drumLayer: 1.4 },
-        fallback: ["layerBlend", "echoBlend", "filterBlend", "breathingBlend", "phraseCut"] },
-    edit: { name: "Live edits", leads: [8, 16], rise: [0.38, 0.88], pace: [48, 72], curve: "edit",
+    auto: { name: "Auto", leads: [8, 16], rise: [0.5, 0.94], pace: [42, 60], curve: "mainstage",
+        moves: { anthemRise: 1.4, hookReveal: 1.6, drumAnswer: 1.6, callResponse: 1.6, percussionTrade: 1.8, dropSwap: 2.8, doubleDrop: 2.4, switchUp: 2.6, tensionSwitch: 2.2, layerBlend: 2, filterBlend: 1.7, rollingSwap: 2, echoBlend: 1.8, drumLayer: 1.4 },
+        fallback: ["layerBlend", "echoBlend", "rollingSwap", "filterBlend", "phraseCut"] },
+    edit: { name: "Live edits", leads: [8, 16], rise: [0.38, 0.88], pace: [40, 58], curve: "edit",
         moves: { hookReveal: 3, callResponse: 3, layerBlend: 1.9, switchUp: 3, echoBlend: 2.6, phraseCut: 2.4, dropSwap: 2.2, tensionSwitch: 1.8 },
         fallback: ["hookReveal", "callResponse", "phraseCut", "echoBlend", "layerBlend"] },
-    latin: { name: "Latin groove", leads: [8, 16], rise: [0.45, 0.72], pace: [62, 94], curve: "latin",
+    latin: { name: "Latin groove", leads: [8, 16], rise: [0.45, 0.72], pace: [50, 74], curve: "latin",
         moves: { percussionTrade: 3, drumAnswer: 2.8, layerBlend: 2.4, drumLayer: 2.2, filterBlend: 2.4, echoBlend: 2.2, dropSwap: 1.6 },
         fallback: ["percussionTrade", "drumAnswer", "layerBlend", "drumLayer", "filterBlend", "echoBlend"] },
-    cut: { name: "Cuts", leads: [8], rise: [0.7, 0.7], pace: [45, 66], curve: null,
+    cut: { name: "Cuts", leads: [8], rise: [0.75, 0.8], pace: [34, 50], curve: null,
         moves: { phraseCut: 3, switchUp: 2.6, callResponse: 1.8, echoBlend: 1, layerBlend: 1 },
         fallback: ["phraseCut", "callResponse", "echoBlend", "layerBlend"] },
     native: { name: "djay transitions", leads: [8], rise: [0.5, 0.5], pace: [45, 270], curve: null, moves: {}, fallback: ["native"] }
 };
+// What the new song plays when it takes over. A DJ set lives on its drops:
+// the swap belongs on one, or on a chorus, not in a verse or an intro.
+const DROPS_FIRST = { drop: 3.2, hook: 1.6, groove: 0, verse: -2.5, other: -1.5, build: -4, break: -4, intro: -5, outro: -6 };
+const LANDINGS = {
+    mainstage: DROPS_FIRST, festival: DROPS_FIRST, auto: DROPS_FIRST, edit: DROPS_FIRST, cut: DROPS_FIRST,
+    techno: { ...DROPS_FIRST, drop: 2.6, hook: 0.6, groove: 0.8 }, latin: { ...DROPS_FIRST, drop: 1.6, hook: 1, groove: 0.8 }
+};
+// Bars of the new song that should still follow the swap. Less than this and
+// the next mix has to be rushed.
+const PLAY_ON = 52;
+// Every style except the hypnotic one leaves in four bars after an eight-bar
+// layer: in, swap on the 1, out. A long double-play sounds like a crossfade.
+const quickExit = (style, lead) => resolveStyle(style) !== "hypnotic" && lead === 8;
+const exitBeats = (id, style, lead) => MOVES[id].quick && quickExit(style, lead) ? 16 : MOVES[id].exit;
 const STYLE_ALIAS = { "": "mainstage", default: "mainstage", hardtechno: "techno", "hard-techno": "techno", hard: "techno" };
 function resolveStyle(style) {
     const s = String(style ?? "").toLowerCase();
@@ -505,14 +519,15 @@ function sectionContext(map, boundary) {
 // song (0 = slam or cut on the 1). intensity: 0 (weave) … 1 (double drop).
 // contexts: how well the move fits each section pair. landingDrop: the
 // incoming song must reach a labelled Drop on beat 0. dropCut: the incoming
-// starts on its Drop at beat 0 (the only short-overlap exception).
+// starts on its Drop at beat 0 (the only short-overlap exception). quick: the
+// recipe also has a four-bar exit (`m.X` = 16) for an eight-bar layer.
 const MOVES = {
-    layerBlend:     { name: "Layered blend",     intensity: 0.5,  exit: 32, leads: [16, 32, 8],  contexts: { groove: 2, breakdown: 0.8, build: 0.4 } },
-    filterBlend:    { name: "Filter ride",       intensity: 0.42, exit: 32, leads: [16, 32],     compact: true, contexts: { groove: 1.8, breakdown: 1, build: 0.2 } },
-    rollingSwap:    { name: "Rolling bass swap", intensity: 0.66, exit: 32, leads: [16, 32],     compact: true, contexts: { groove: 2, breakdown: 0.6, build: 0.6 } },
-    pressureSwap:   { name: "Pressure swap",     intensity: 0.76, exit: 32, leads: [16],         compact: true, contexts: { groove: 1.6, build: 1.2, breakdown: 0.4 } },
-    drumLayer:      { name: "Drum layer",        intensity: 0.56, exit: 32, leads: [32, 16],     contexts: { groove: 2, breakdown: 0.6, build: 0.4 } },
-    echoBlend:      { name: "Echo exit",         intensity: 0.6,  exit: 32, leads: [8, 16],      contexts: { groove: 1.6, breakdown: 1, build: 0.6 } },
+    layerBlend:     { name: "Layered blend",     intensity: 0.5,  exit: 32, quick: true, leads: [16, 32, 8],  contexts: { groove: 2, breakdown: 0.8, build: 0.4 } },
+    filterBlend:    { name: "Filter ride",       intensity: 0.42, exit: 32, quick: true, leads: [16, 32],     compact: true, contexts: { groove: 1.8, breakdown: 1, build: 0.2 } },
+    rollingSwap:    { name: "Rolling bass swap", intensity: 0.66, exit: 32, quick: true, leads: [16, 32],     compact: true, contexts: { groove: 2, breakdown: 0.6, build: 0.6 } },
+    pressureSwap:   { name: "Pressure swap",     intensity: 0.76, exit: 32, quick: true, leads: [16],         compact: true, contexts: { groove: 1.6, build: 1.2, breakdown: 0.4 } },
+    drumLayer:      { name: "Drum layer",        intensity: 0.56, exit: 32, quick: true, leads: [32, 16],     contexts: { groove: 2, breakdown: 0.6, build: 0.4 } },
+    echoBlend:      { name: "Echo exit",         intensity: 0.6,  exit: 32, quick: true, leads: [8, 16],      contexts: { groove: 1.6, breakdown: 1, build: 0.6 } },
     hypnoticWeave:  { name: "Hypnotic weave",    intensity: 0.3,  exit: 64, leads: [32, 64],     contexts: { groove: 2, breakdown: 1.5, build: 0.6 } },
     breathingBlend: { name: "Breathing blend",   intensity: 0.36, exit: 32, leads: [32, 16],     compact: true, contexts: { groove: 1.8, breakdown: 1.6, build: 0.5 } },
     dropSwap:       { name: "Drop swap",         intensity: 0.8,  exit: 0,  leads: [8, 16],      contexts: { breakdown: 3, groove: 0.6, build: 1 }, landingDrop: true },
@@ -520,10 +535,10 @@ const MOVES = {
     switchUp:       { name: "Switch-up",         intensity: 0.9,  exit: 0,  leads: [0],          contexts: { build: 3, groove: 0.5 }, dropCut: true },
     tensionSwitch:  { name: "Tension build",     intensity: 0.85, exit: 0,  leads: [8, 16],      contexts: { build: 2.8, breakdown: 1.2 }, landingDrop: true },
     anthemRise:     { name: "Anthem rise", intensity: 0.81, exit: 0, leads: [8, 16], contexts: { groove: 1.6, breakdown: 1.8, build: 2 } },
-    hookReveal:     { name: "Hook reveal", intensity: 0.46, exit: 32, leads: [16, 8], contexts: { groove: 1.9, breakdown: 2, build: 1 } },
-    drumAnswer:     { name: "Drum response", intensity: 0.59, exit: 32, leads: [8, 16], contexts: { groove: 2, breakdown: 1.6, build: 1.2 } },
-    callResponse:   { name: "Call and response", intensity: 0.83, exit: 32, leads: [8, 16], contexts: { groove: 2, breakdown: 1.5, build: 1.7 } },
-    percussionTrade:{ name: "Percussion trade", intensity: 0.64, exit: 32, leads: [16, 8], contexts: { groove: 2.4, breakdown: 1, build: 0.8 } },
+    hookReveal:     { name: "Hook reveal", intensity: 0.46, exit: 32, quick: true, leads: [16, 8], contexts: { groove: 1.9, breakdown: 2, build: 1 } },
+    drumAnswer:     { name: "Drum response", intensity: 0.59, exit: 32, quick: true, leads: [8, 16], contexts: { groove: 2, breakdown: 1.6, build: 1.2 } },
+    callResponse:   { name: "Call and response", intensity: 0.83, exit: 32, quick: true, leads: [8, 16], contexts: { groove: 2, breakdown: 1.5, build: 1.7 } },
+    percussionTrade:{ name: "Percussion trade", intensity: 0.64, exit: 32, quick: true, leads: [16, 8], contexts: { groove: 2.4, breakdown: 1, build: 0.8 } },
     pulseLayer:     { name: "Pulsing layer", intensity: 0.4, exit: 32, leads: [32, 16], compact: true, contexts: { groove: 2, breakdown: 1.4, build: 0.8 } },
     phraseCut:      { name: "Phrase cut",        intensity: 0.7,  exit: 0,  leads: [8],          contexts: { groove: 1.5, build: 1.5, breakdown: 1 } },
     // Fixed moves: the live handoff check, the short-runway blend and djay's own.
@@ -607,6 +622,8 @@ const trade = (m, bands, at, beats) => m.bass === "eq" ? tech().eq.trade({ at, b
 const outFilter = m => m.caps.filter === true && m.bass !== "filter";
 const inFilter = m => m.caps.filter === true && m.bass !== "filter";
 const blendIn = (m, beats, to = 0.5) => tech().crossfader.blendIn({ at: m.P, beats, to });
+// The old song thins out as it leaves: done by `at`, or by the end of a short exit.
+const thinOut = (m, at, beats, to = 0.65) => tech().knobs.hpfOut(m.X < 32 ? { at: m.X, beats: 12, to } : { at, beats, to });
 // Below centre the outgoing song keeps its weight until the swap.
 const LAYER = 0.42;
 // The new song lands on the 1. Leaving the crossfader at centre after the
@@ -660,24 +677,27 @@ const buildUp = (m, ...names) => pick(m, names.map(name => () => buildUps[name](
 const rise = (m, beats = 16) => tech().songfx.flangerRise({ at: 0, beats, wet: 0.7, caps: m.caps });
 // The old song stops on the 1 and its last two beats ring over the new song.
 const throwOn1 = (m, rate = 1) => tech().songfx.echoOut({ at: 0, beats: 2, wet: 0.7, rate, caps: m.caps });
-// How the old song leaves a blend by beat 32. An echo or chops need it still
+// How the old song leaves a blend by beat m.X (32, or 16 after a short
+// layer): [beats the fader needs, effect]. An echo or chops need it still
 // heard when they start, so the fader waits and closes underneath them.
 const exits = {
-    echo: [28, m => tech().songfx.echoOut({ at: 32, beats: 6, wet: 0.7, rate: 1, caps: m.caps })],
-    dotted: [28, m => tech().songfx.echoOut({ at: 32, beats: 6, wet: 0.6, rate: 0.75, caps: m.caps })],
-    chops: [24, m => tech().songfx.gateOut({ at: 32, beats: 8, wet: 0.9, rate: 0.5, caps: m.caps })],
-    swirl: [16, m => tech().songfx.swirl({ at: 32, beats: 16, wet: 0.4, caps: m.caps })]
+    echo: [4, m => tech().songfx.echoOut({ at: m.X, beats: 6, wet: 0.7, rate: 1, caps: m.caps })],
+    dotted: [4, m => tech().songfx.echoOut({ at: m.X, beats: 6, wet: 0.6, rate: 0.75, caps: m.caps })],
+    chops: [8, m => tech().songfx.gateOut({ at: m.X, beats: 8, wet: 0.9, rate: 0.5, caps: m.caps })],
+    // Sixteen beats of swirl need a long exit.
+    swirl: [16, m => m.X < 32 ? [] : tech().songfx.swirl({ at: m.X, beats: 16, wet: 0.4, caps: m.caps })]
 };
 // `from`, `curve`: the plain fade, used when no effect is ready. `held`: where
 // the crossfader stands before it.
 function leave(m, names, { from = 16, curve = "sCurve", held = 0.75 } = {}) {
+    const short = m.X < 32, begin = short ? Math.min(from, held < 0.75 ? 4 : 8) : from, rise = short ? 4 : 8;
     const steps = pick(m, names.map(name => () => {
-        const [start, accent] = exits[name], effect = accent(m);
+        const [need, accent] = exits[name], effect = accent(m);
         if (!effect.length) return [];
-        const open = held < 0.75 ? tech().crossfader.ramp({ at: from, beats: 8, to: 0.75, curve: "easeOut" }) : [];
-        return [...open, ...exitRamp(Math.max(open.length ? from + 9 : from, start), 32, name === "swirl" ? "easeIn" : "sCurve"), ...effect];
+        const open = held < 0.75 ? tech().crossfader.ramp({ at: begin, beats: rise, to: 0.75, curve: "easeOut" }) : [];
+        return [...open, ...exitRamp(Math.max(open.length ? begin + rise + 1 : begin, m.X - need), m.X, name === "swirl" ? "easeIn" : "sCurve"), ...effect];
     }));
-    return steps.length ? steps : exitRamp(from, 32, curve);
+    return steps.length ? steps : exitRamp(begin, m.X, curve);
 }
 // Long hypnotic exits stay slow. The colour comes early, while the old song
 // can still be heard: one long swirl, or a dotted echo of its percussion.
@@ -693,19 +713,19 @@ const BUILD = {
     // Groove → groove: hats first, mids trade, bass swap on the 1, the
     // outgoing thins out and leaves on the next phrase.
     layerBlend(m) {
-        const t = tech(), pause = 33, s = [];
+        const t = tech(), pause = m.X + 1, s = [];
         s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
         s.push(...blendIn(m, Math.min(16, m.B / 2), LAYER));
         s.push(...trade(m, ["mid"], -Math.max(16, m.B / 4), Math.max(8, m.B / 8)));
         s.push(...thinLoops(m), ...bassSwap(m, "snap"));
         if (m.bass === "eq") s.push(...t.eq.sweep({ at: 4, deck: "out", band: "high", to: "duck", beats: 8, curve: "sCurve" }));
-        if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 32, beats: 16, to: 0.65 }));
+        if (outFilter(m)) s.push(...thinOut(m, 32, 16));
         s.push(...pushOn1(), ...leave(m, ["echo", "chops", "swirl"], { from: 16 }), pauseStep(pause));
         return s;
     },
     // Incoming opens out of a low-pass while the outgoing high-passes away.
     filterBlend(m) {
-        const t = tech(), pause = 33, s = [];
+        const t = tech(), pause = m.X + 1, s = [];
         s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "duck" }));
         if (inFilter(m)) s.push(...t.knobs.lpfIn({ at: m.P + m.B / 2, beats: m.B / 2, from: 0.3 }));
         s.push(playStep(m.P), ...blendIn(m, 8, LAYER));
@@ -719,20 +739,20 @@ const BUILD = {
     // last beat (fast loops into a drop), kick swap on the 1, then an echo, a
     // dotted echo or gate chops take the old song out.
     rollingSwap(m) {
-        const t = tech(), pause = 33, s = [], loops = thinLoops(m);
+        const t = tech(), pause = m.X + 1, s = [], loops = thinLoops(m);
         s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep", high: "duck" }), playStep(m.P));
         s.push(...blendIn(m, 4, LAYER));
         if (m.bass === "eq") s.push(...trade(m, ["high"], m.P + (m.L === 8 ? 8 : 16), m.L === 8 ? 4 : 16));
         s.push(...trade(m, ["mid"], -16, 8));
         s.push(...(loops.length ? loops : fill(m, 0, "loop")), ...bassSwap(m, "snap"));
-        if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 16, beats: 12, to: 0.7 }));
+        if (outFilter(m)) s.push(...thinOut(m, 16, 12, 0.7));
         s.push(...pushOn1(), ...leave(m, ["echo", "chops", "dotted"], { from: 16 }), pauseStep(pause));
         return s;
     },
     // A high-pass squeeze and a flanger rise on the outgoing, crossfader chops
     // on the incoming in the last bars, then the kick swap releases it all.
     pressureSwap(m) {
-        const t = tech(), pause = 33, s = [];
+        const t = tech(), pause = m.X + 1, s = [];
         const chops = t.crossfader.stabFeasible(m.bpm, 0.5) ? t.crossfader.stabs({ at: -8, beats: 4, every: 0.5, gate: "in", bpm: m.bpm }) : [];
         s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
         s.push(...blendIn(m, 8), ...trade(m, ["mid"], m.P + (m.L === 8 ? 8 : 16), m.L === 8 ? 8 : 16));
@@ -744,12 +764,12 @@ const BUILD = {
     // A long drum layer: incoming percussion only, mids trade a phrase
     // early, the outgoing highs dim and the bass rolls over on the 1.
     drumLayer(m) {
-        const t = tech(), pause = 33, s = [];
+        const t = tech(), pause = m.X + 1, s = [];
         s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep" }), playStep(m.P));
         s.push(...blendIn(m, 16, LAYER), ...trade(m, ["mid"], -32, 16));
         if (m.bass === "eq") s.push(...t.eq.sweep({ at: -16, deck: "out", band: "high", to: "whisper", beats: 8, curve: "sCurve" }));
         s.push(...thinLoops(m), ...bassSwap(m, "roll"));
-        if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 32, beats: 16, to: 0.65 }));
+        if (outFilter(m)) s.push(...thinOut(m, 32, 16));
         s.push(...pushOn1(), ...leave(m, ["chops", "dotted"], { from: 8 }), pauseStep(pause));
         return s;
     },
@@ -757,12 +777,12 @@ const BUILD = {
     // crossfader takes it away. Without a free echo: a roll on the exit.
     echoBlend(m) {
         const t = tech(), s = [];
-        const pause = 33;
+        const pause = m.X + 1;
         s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
         s.push(...blendIn(m, 8, LAYER), ...trade(m, ["mid"], -16, 8), ...thinLoops(m), ...bassSwap(m, "snap"));
-        if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 24, beats: 16, to: 0.65 }));
+        if (outFilter(m)) s.push(...thinOut(m, 24, 16));
         const exit = leave(m, ["echo", "dotted"], { from: 24, curve: "easeIn" });
-        if (exit.length === 1) s.push(...fill(m, 32, "loop"));
+        if (exit.length === 1 && m.X % 32 === 0) s.push(...fill(m, m.X, "loop"));
         s.push(...pushOn1(), ...exit, pauseStep(pause));
         return s;
     },
@@ -821,7 +841,8 @@ const BUILD = {
         if (m.bass === "eq") s.push(...t.eq.restore({ at: -16, deck: "in", band: "mid", beats: 8, curve: "sCurve" }));
         s.push(...(loops.length ? loops : fill(m, 0, "pad")), ...bassSwap(m, "snap"));
         if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 32, beats: 16, to: 0.65 }));
-        s.push(...leave(m, ["echo", "chops"], { from: 16, held: 0.5 }), pauseStep(pause));
+        // Two drops need their eight bars together, whatever the style.
+        s.push(...leave({ ...m, X: 32 }, ["echo", "chops"], { from: 16, held: 0.5 }), pauseStep(pause));
         return s;
     },
     // Build → drop: the outgoing builds (filter and flanger rise, its bass
@@ -867,34 +888,34 @@ const BUILD = {
     // Leave the last lyric intact. Open the incoming melody in the final
     // two bars and let the previous backing dissolve under it.
     hookReveal(m) {
-        const t = tech(), pause = 33;
+        const t = tech(), pause = m.X + 1;
         const s = [...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep" })];
         if (inFilter(m)) s.push(...t.knobs.lpfIn({ at: -8, beats: m.B - 8, from: 0.35 }));
         s.push(playStep(m.P), ...blendIn(m, 16, 0.34),
             ...t.crossfader.ramp({ at: -12, beats: 8, to: 0.5, curve: "sCurve" }),
             ...trade(m, ["mid"], -8, 6), ...bassSwap(m, "roll"));
-        if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 20, beats: 16, to: 0.65 }));
+        if (outFilter(m)) s.push(...thinOut(m, 20, 16));
         s.push(...leave(m, ["echo", "dotted"], { from: 4, curve: "easeOut", held: 0.5 }), pauseStep(pause));
         return s;
     },
     // Latin groove. Let the new drums answer the old ones over two
     // alternating two-bar swells. No stutter over the syncopation.
     drumAnswer(m) {
-        const t = tech(), pause = 33;
+        const t = tech(), pause = m.X + 1;
         const s = [...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep", high: "duck" }),
             playStep(m.P), ...blendIn(m, 4, 0.38), ...trade(m, ["high"], -24, 4),
             ...t.crossfader.ramp({ at: -16, beats: 4, to: 0.5, curve: "easeOut" }),
             ...trade(m, ["mid"], -8, 4), ...bassSwap(m, "roll")];
         if (inFilter(m)) s.push(...t.knobs.breathe({ at: -16, deck: "in", depth: -0.1, every: 8, beats: 8 }));
         if (outFilter(m)) s.push(...t.knobs.breathe({ at: -8, deck: "out", depth: 0.1, every: 8, beats: 8 }),
-            ...t.knobs.hpfOut({ at: 24, beats: 16, to: 0.6 }));
+            ...thinOut(m, 24, 16, 0.6));
         s.push(...pushOn1(), ...leave(m, ["dotted", "chops", "echo"], { from: 8 }), pauseStep(pause));
         return s;
     },
     // Live edits: tease the new hook, chop it for two beats over the old
     // groove, then answer with a quarter-beat roll (fast loops into a drop).
     callResponse(m) {
-        const t = tech(), pause = 33;
+        const t = tech(), pause = m.X + 1;
         const s = [...setupSteps(m, { pause, outFader: false }), ...bassPrep(m), playStep(m.P),
             ...blendIn(m, 4), ...trade(m, ["mid"], -24, 4)];
         if (t.crossfader.stabFeasible(m.bpm, 0.5))
@@ -909,12 +930,12 @@ const BUILD = {
     // Latin / hard groove: hand the hats over before the mids, leave a
     // pocket for the outgoing percussion, then take the old drums away.
     percussionTrade(m) {
-        const t = tech(), pause = 33;
+        const t = tech(), pause = m.X + 1;
         const s = [...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep", high: "whisper" }),
             playStep(m.P), ...blendIn(m, 8, 0.44), ...trade(m, ["high"], -24, 4),
             ...trade(m, ["mid"], -8, 4), ...thinLoops(m), ...bassSwap(m, "roll")];
-        if (outFilter(m)) s.push(...t.knobs.breathe({ at: 4, deck: "out", depth: 0.1, every: 4, beats: 8 }),
-            ...t.knobs.hpfOut({ at: 28, beats: 12, to: 0.65 }));
+        if (outFilter(m)) s.push(...(m.X < 32 ? [] : t.knobs.breathe({ at: 4, deck: "out", depth: 0.1, every: 4, beats: 8 })),
+            ...thinOut(m, 28, 12));
         s.push(...pushOn1(), ...leave(m, ["chops", "echo", "swirl"], { from: 12 }), pauseStep(pause));
         return s;
     },
@@ -979,7 +1000,7 @@ function moveContext(o) {
     const style = resolveStyle(o.style);
     const L = o.lead || 0;
     const m = {
-        caps, style, L, P: L ? -4 * L : 0, B: 4 * L, key: o.key || "", nextKey: o.nextKey || "",
+        caps, style, L, P: L ? -4 * L : 0, B: 4 * L, X: quickExit(style, L) ? 16 : 32, key: o.key || "", nextKey: o.nextKey || "",
         bpm: validBpm(o.bpm) ? o.bpm : 0, inBpm: validBpm(o.inBpm) ? o.inBpm : 0,
         entry: o.entry, loop: o.loop || null, outEndBeat: o.outEndBeat,
         // A labelled drop of the new song on beat 0. `turn`: mixes so far.
@@ -1571,7 +1592,7 @@ function planHandoff(s, options = {}) {
         const compact = !mv.dropCut && !leads.includes(8) && (mv.compact || mv.leads.includes(8));
         if (compact) leads.push(8);
         for (const lead of leads) {
-            const tail = mv.exit / 4 + 2;
+            const leave = exitBeats(id, style, lead) / 4, tail = leave + 2;
             const loops = !mv.dropCut && !mv.landingDrop && caps.loops === true && caps.quantize === true && lead >= 16 ? [null, { bars: 8, passes: 2 }] : [null];
             for (const loop of loops) {
                 const list = pairs(mv.dropCut ? { dropCut: true, tail, prepBars } : loop ? { lead, tail, prepBars, loop } : { lead, tail, prepBars });
@@ -1600,9 +1621,11 @@ function planHandoff(s, options = {}) {
                     // A strong next phrase matters more than a label on the
                     // exact swap. Keep enough of the tune left to play it.
                     score += landingScore(inProfile, pair.inBar);
+                    const taste = LANDINGS[style];
+                    if (taste) score += landing ? taste[landing] ?? taste.other : arrival ? (taste[arrival.role] ?? taste.other) / 2 - 1 : 0;
                     const barsRemaining = (inProfile.at(-1)?.end ?? 0) - pair.inBar;
                     if (inComplete) {
-                        score -= Math.max(0, (40 - barsRemaining) / 4);
+                        score -= taste ? Math.max(0, (PLAY_ON - barsRemaining) / 5) : Math.max(0, (40 - barsRemaining) / 4);
                     }
                     // A drop an entire section late must not crowd out an
                     // on-time answer. Give the first four bars room to breathe.
@@ -1610,7 +1633,7 @@ function planHandoff(s, options = {}) {
                     if (Number.isFinite(target)) {
                         score -= Math.max(0, pair.bars - target - 4) * 0.32;
                     }
-                    const clash = vocalOverlap(outVocals, inVocals, pair, mv.exit / 4);
+                    const clash = vocalOverlap(outVocals, inVocals, pair, leave);
                     if (clash && mv.outDrop) continue;
                     // Favour one clear lead, especially when revealing a hook.
                     if (clash) score -= 6 + Math.min(4, clash / 4);
@@ -1782,10 +1805,12 @@ function turnSeconds(total, count, duration, style, bpm, index, progress, shape,
     const s = resolveStyle(style), even = trackShare(total, count, duration, s);
     if (!validBpm(bpm) || s === "native") return even;
     const bar = 240 / bpm;
-    const opening = { mainstage: 32, auto: 32, festival: 24, edit: 24, techno: 32, hypnotic: 56, latin: 32, cut: 24 };
+    const opening = { mainstage: 24, auto: 24, festival: 24, edit: 24, techno: 32, hypnotic: 56, latin: 32, cut: 24 };
     const target = Math.round(even / (8 * bar)) * 8;
     const last = MOVES[recent.at(-1)];
-    const breathe = last && last.intensity >= 0.8;
+    // Only the long styles let a song run on after a big moment. The others
+    // answer it with the next one.
+    const breathe = ["hypnotic", "latin", "techno"].includes(s) && last && last.intensity >= 0.8;
     const push = !breathe && (intensityTarget(s, progress, shape) >= 0.78 || index % 3 === 0);
     const floor = s === "hypnotic" ? 48 : ["edit", "cut", "festival"].includes(s) ? 24 : 32;
     const bars = index <= 1 ? Math.min(opening[s], target)
@@ -1799,7 +1824,7 @@ function turnSeconds(total, count, duration, style, bpm, index, progress, shape,
 // bars for odd section lengths, never to the entire rest of the song.
 function turnWindow(share, lived, bar, latest) {
     if (![share, lived, bar, latest].every(Number.isFinite) || bar <= 0 || latest < 2) return null;
-    const target = Math.min(latest, Math.max(16, (share - lived) / bar));
+    const target = Math.min(latest, Math.max(13, (share - lived) / bar));
     const min = Math.max(2, target - 8);
     return { min, target, max: Math.min(latest, target + 8), retry: Math.min(latest, target + 12) };
 }

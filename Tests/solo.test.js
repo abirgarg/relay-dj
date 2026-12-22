@@ -95,6 +95,8 @@ test("entire dry envelopes fit and restore under all supported tempo and runway 
         for (const caps of [{ eq: true }, { filter: true, fx: true }, dry]) {
             const ctx = { ...base, style, bpm, barsAhead, caps };
             const p = plan(ctx);
+            // Under two bars only the faint shades fit: the loud styles skip them.
+            if (!p) { a.ok(barsAhead < 2.5 && !["hypnotic", "edit", "latin"].includes(style), style + barsAhead); continue; }
             ids.add(p.id);
             const steps = p.steps;
             a.deepEqual(validate(JSON.parse(JSON.stringify(p)), ctx), []);
@@ -133,15 +135,17 @@ test("entire dry envelopes fit and restore under all supported tempo and runway 
 test("protect vocals and drops and leave disabled controls untouched", () => {
     for (const role of ["Verse", "Vocal build", "Rap", "Chorus", "Hook", "Drop", "Pre-Chorus"]) {
         const ctx = { ...base, role, caps: full, energy: 0.9, style: "techno", index: 2 };
-        for (const recent of [[], ["topShade"]]) {
+        for (const recent of [[], ["bassRelease"]]) {
             const p = plan({ ...ctx, recent });
-            a.ok(["topShade", "softShade"].includes(p.id));
-            a.equal(p.steps[0].arg.to, 0.45);
+            a.ok(["bassRelease", "hatSnap", "drumLift"].includes(p.id), p.id);
+            const soft = plan({ ...ctx, style: "latin", recent });
+            a.ok(["topShade", "softShade"].includes(soft.id), soft.id);
+            a.equal(soft.steps[0].arg.to, 0.45);
         }
         // At its very end an echo may carry the last beat over, but only into
         // a part without a voice.
         a.equal(plan({ ...ctx, atEnd: true, nextRole: "Groove" }).id, "echoAnswer");
-        a.ok(["topShade", "softShade"].includes(plan({ ...ctx, atEnd: true, nextRole: "Verse" }).id));
+        a.ok(["bassRelease", "hatSnap", "drumLift"].includes(plan({ ...ctx, atEnd: true, nextRole: "Verse" }).id));
     }
     for (const override of [{ style: "native" }, { role: "trim" }, { role: "outro" }, { caps: {} },
         { caps: { ...fx, fx: false, filter: true } }, { caps: { eq: 1, filter: "true", fx: true } },

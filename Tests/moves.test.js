@@ -52,7 +52,7 @@ test("every move is prep → layer → swap → exit on phrase lines", () => {
         // Exit: the crossfader reaches the incoming on a phrase line, then the pause.
         const last = xf.at(-1);
         const exit = last.do === "xf.ramp" ? last.beat + last.arg.beats : last.beat;
-        a.equal(exit % 32, 0, id + " exits on a phrase line");
+        a.equal(exit % 16, 0, id + " exits on a phrase line or half a phrase after the swap");
         a.ok(pause.beat > exit && pause.beat <= exit + 2, id + " pauses right after the exit");
         if (!p.designedDrop) a.ok(exit - play.beat >= 32, id + " overlaps eight bars or more");
         a.deepEqual(P.validateMove(p, ctx()), [], id);
@@ -189,10 +189,10 @@ test("every move runs in both deck directions through the same relative steps", 
     for (const id of LIBRARY) for (const s of force(id).steps) a.ok(["out", "in", "mix"].includes(s.deck), id);
 });
 
-test("a dry echo exit uses a supported positive-beat loop fill, never a late pad", () => {
+test("a dry echo exit never uses a late pad, and fills only on a phrase line", () => {
     const caps = { ...FULL, fx: false };
     const p = force("echoBlend", caps);
-    a.ok(p.steps.some(s => s.do === "loop.fill" && s.beat === 31));
+    a.ok(p.steps.every(s => s.do !== "loop.fill" || (s.beat + 1) % 32 === 0));
     a.ok(p.steps.every(s => !/^fx\.|^pad\./.test(s.do)));
     a.deepEqual(P.validateMove(p, ctx(caps)), []);
 });

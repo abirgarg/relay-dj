@@ -318,7 +318,9 @@
             }
             const exit = exits.sort((x, y) => x.beat - y.beat)[0];
             if (exit) {
-                if (exit.beat % line) add("overlap", exit, "Outgoing layer ends mid-phrase");
+                // After the swap the old song may leave half a phrase (four
+                // bars) later: a quick exit still ends on a bar the floor counts.
+                if (exit.beat % (exit.beat > 0 ? Math.min(line, 2 * UNIT) : line)) add("overlap", exit, "Outgoing layer ends mid-phrase");
                 const designed = ctx.designedDrop === true && start.beat === 0 && exit.beat === 0 &&
                     ["cutTo", "slam", "xf.slam", "xf.cut"].includes(exit.do);
                 if (!designed && exit.beat - start.beat < 4 * UNIT)
