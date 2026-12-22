@@ -66,6 +66,13 @@ enum CueProof {
         return section.bars > 0 && distance >= 0.9 && abs(distance - expected) <= max(1.5, expected * 0.025)
     }
 
+    /// The bar count on a Trim lead-in varies between visits (8 or 16, then
+    /// 1), so it never tells two songs or two analyses apart.
+    static func same(_ a: SongSection?, _ b: SongSection?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return a == b || (SectionRole(a.name) == .trim && SectionRole(b.name) == .trim)
+    }
+
     static func describe(_ section: SongSection?) -> String {
         guard let section else { return "unreadable" }
         return "\(SectionRole(section.name).rawValue) \(section.bars)b"
@@ -173,9 +180,10 @@ extension Engine {
 
     /// Cleanup has a separate, short allowance. An expired scan still has to
     /// undo its last seek. Cancellation and the link's hard deadline always win.
-    private func rewindSections(_ deck: Int, track: StructureState.Track?) async throws {
+    /// `settled`: also wait until the bar count shown belongs to the start.
+    private func rewindSections(_ deck: Int, track: StructureState.Track?, settled: Bool = true) async throws {
         guard let djay, let link else { throw CancellationError() }
-        _ = try pausedReading(deck, track: track)
+        let left = try pausedReading(deck, track: track)
         try djay.menu(["Deck \(deck + 1)", "Go to Beginning"])
         var prior: DeckReading?
         let began = ContinuousClock.now
@@ -184,7 +192,11 @@ extension Engine {
             try await checkSourceDuringSeek()
             let r = try pausedReading(deck, track: track)
             guard CueProof.atStart(r) else { prior = nil; continue }
-            if prior?.remaining == r.remaining, prior?.mappedSection == r.mappedSection { return }
+            if prior?.remaining == r.remaining, prior?.mappedSection == r.mappedSection {
+                // The count on screen may belong to where the deck was, or was
+                // before that. A full redraw at the start makes it this section's.
+                if !settled || CueProof.atStart(left) || seconds(since: began) >= 1.15 { return }
+            }
             prior = r
         }
         throw BridgeIssue("Couldn't confirm deck \(deck + 1) returned to the beginning.")
@@ -219,6 +231,24 @@ extension Engine {
             previous = r
         }
         return nil
+    }
+
+    /// djay redraws a section's label first and its bar count up to a second
+    /// later. Read on, without another seek, until the count is believable.
+    private func lateCount(_ deck: Int, _ reading: DeckReading, until ready: (SongSection) -> Bool) async throws -> DeckReading {
+        guard let link else { throw CancellationError() }
+        let track = StructureState.Track(reading), began = ContinuousClock.now
+        var last = reading
+        while canPrepareSection, seconds(since: began) < 1.2 {
+            if let section = last.mappedSection, ready(section) { return last }
+            try await link.wait(0.055)
+            try await checkSourceDuringSeek()
+            let r = try pausedReading(deck, track: track)
+            // Only the count may still change. The position and label may not.
+            guard r.remaining == reading.remaining, r.section == reading.section else { return last }
+            last = r
+        }
+        return last
     }
 
     /// Flow owns the setting. Never seek if the operator changed it.
@@ -256,7 +286,7 @@ extension Engine {
 
         var sections = [opening]
         let key = track.key
-        let cached = structureState.cache[key].flatMap { $0.sections.first == opening ? $0 : nil }
+        let cached = structureState.cache[key].flatMap { CueProof.same($0.sections.first, opening) ? $0 : nil }
         if cached == nil { structureState.cache[key] = nil }
         // A map scanned before djay's labels (all plain phrases) is re-scanned.
         let plain = cached?.sections.allSatisfy { ["phrase", "trim"].contains($0.name.lowercased()) } ?? true
@@ -268,8 +298,13 @@ extension Engine {
         } else if canPrepareSection, phraseReady(deck) {
             var r = first
             for _ in 0..<32 {
-                guard canPrepareSection, let after = try await jumpSection(deck, from: r.remaining, expected: r),
-                      let next = after.mappedSection else { break }
+                guard canPrepareSection, var after = try await jumpSection(deck, from: r.remaining, expected: r) else { break }
+                // The first phrase showing exactly the lead-in's count is
+                // most likely the lead-in's count.
+                if let left = r.mappedSection, SectionRole(left.name) == .trim {
+                    after = try await lateCount(deck, after) { $0.bars != left.bars }
+                }
+                guard let next = after.mappedSection else { break }
                 if next.name.lowercased() == "trim" {
                     complete = sections.contains { $0.name.lowercased() != "trim" } && (after.remaining ?? .infinity) <= 6
                     if complete { sections.append(next) }
@@ -282,12 +317,12 @@ extension Engine {
                     break
                 }
             }
-            try await rewindSections(deck, track: track)
+            try await rewindSections(deck, track: track, settled: false)
         }
         // A longer prefix from an earlier, verified scan of the same song
         // beats a shorter one cut off by this scan's budget.
         if !complete, let cached, cached.sections.count > sections.count,
-           Array(cached.sections.prefix(sections.count)) == sections {
+           zip(cached.sections, sections).allSatisfy({ CueProof.same($0, $1) }) {
             sections = cached.sections
             usedPrefix = true
         }
@@ -319,7 +354,7 @@ extension Engine {
         try await checkSourceDuringSeek()
         let before = try pausedReading(deck, track: expected.flatMap(StructureState.Track.init))
         structureState.lastSeek = "before jump \(CueProof.describe(before.mappedSection))"
-        if let expected, before.mappedSection != expected.mappedSection { return nil }
+        if let expected, !CueProof.same(before.mappedSection, expected.mappedSection) { return nil }
         guard phraseReady(deck) else {
             flowState.hasControl = false
             throw BridgeIssue("Beat Jump changed during cueing. Control released.")
@@ -379,16 +414,18 @@ extension Engine {
         let limit = min(14, 2.1 + 1.8 * Double(index), max(0, preparationTimeAvailable()))
         structureState.deadline = .now.advanced(by: .seconds(limit))
         defer { structureState.deadline = nil }
-        if !CueProof.atStart(before) || before.mappedSection != map.first {
+        if !CueProof.atStart(before) || !CueProof.same(before.mappedSection, map.first) {
             try await rewindSections(deck, track: track)
         }
-        guard var current = try await stableSection(deck, track: track, from: nil, timeout: 1.1),
-              current.mappedSection == map.first else {
+        guard let opening = try await stableSection(deck, track: track, from: nil, timeout: 1.1),
+              case var current = try await lateCount(deck, opening, until: { CueProof.same($0, map.first) }),
+              CueProof.same(current.mappedSection, map.first) else {
             try await rejectCue(deck, track: track, reason: "Opening changed · expected \(CueProof.describe(map.first))")
         }
         for i in 0..<index {
-            guard let r = try await jumpSection(deck, from: current.remaining, expected: current),
-                  r.mappedSection == map[i + 1] else {
+            guard let jumped = try await jumpSection(deck, from: current.remaining, expected: current),
+                  case let r = try await lateCount(deck, jumped, until: { $0 == map[i + 1] }),
+                  CueProof.same(r.mappedSection, map[i + 1]) else {
                 let reason = "Jump \(i + 1) of \(index) · wanted \(CueProof.describe(map[i + 1])) · \(structureState.lastSeek)"
                 try await rejectCue(deck, track: track, reason: reason)
             }

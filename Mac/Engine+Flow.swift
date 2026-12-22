@@ -944,6 +944,10 @@ extension Engine {
                 try await checkLive(live)
                 refresh()
                 let waited = seconds(since: mapWait)
+                // Some songs get a label but never a bar count. Set 12 spent
+                // 25 s on each of them; djay's counts otherwise follow within 3 s.
+                let labelled = decks[deck].bpm != nil && !decks[deck].section.isEmpty && decks[deck].sectionBars == nil
+                if labelled, waited > 9, preparationTimeAvailable() > 60, attempted.count < 4 { break }
                 if waited - lastReport >= 6 {
                     lastReport = waited
                     let d = decks[deck]

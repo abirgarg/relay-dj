@@ -16,12 +16,17 @@ final class Deck {
     var playing = false, live = true, cancelled = false, frozen = false, clockKnown = true
     var title = "b", jump = "Phrase"
     var remaining = 100.0
+    var bars = [0, 8, 8, 8, 8]
+    /// djay redraws the label first and its bar count up to a second later.
+    var lateReads = 0, staleBars = 0, readsLeft = 0
     var afterPress: (() -> Void)?
     var beforeRewind: (() throws -> Void)?
     func read(_ d: Int) -> DeckReading {
         let elapsed = Double(max(0, (at - 1) * 16))
+        let count = readsLeft > 0 ? staleBars : bars[at]
+        readsLeft = max(0, readsLeft - 1)
         return DeckReading(title: title, artist: "Test", bpm: 120, remaining: clockKnown ? 64 - elapsed : nil,
-                           elapsed: elapsed, duration: 64, section: labels[at], sectionBars: at == 0 ? 0 : 8,
+                           elapsed: elapsed, duration: 64, section: labels[at], sectionBars: count,
                            playing: playing, playKnown: true)
     }
     func toggleState(_ key: String, _ d: Int) -> Bool? { d == 0 ? live : playing }
@@ -30,6 +35,7 @@ final class Deck {
     func press(_ key: Key) throws {
         guard case .beatJump(1, forward: true) = key else { fatalError("unsafe seek") }
         jumps += 1
+        staleBars = bars[at]; readsLeft = lateReads
         if !frozen { at = min(at + 1, labels.count - 1) }
         afterPress?()
     }
@@ -38,6 +44,7 @@ final class Deck {
         precondition(path == ["Deck 2", "Go to Beginning"])
         try beforeRewind?()
         rewinds += 1
+        staleBars = bars[at]; readsLeft = lateReads
         at = 0
     }
 }
@@ -108,6 +115,38 @@ do {
     fatalError("accepted failed rewind")
 } catch let problem as BridgeIssue {
     precondition(problem.message == "rewind refused" && d.at == 2)
+}
+// Set 11 threw away correct maps: the Trim count and the count after a jump
+// were still the previous section's. Neither is a changed song.
+do {
+    let s = Engine(), late = s.deck
+    late.bars = [1, 8, 8, 8, 8]
+    late.lateReads = 6
+    let map = try await s.scanStructure(1)
+    precondition(map.dropFirst().allSatisfy { $0.bars == 8 }, "stale count mapped: \(map)")
+    for stale in [8, 16] {
+        s.maps[1][0] = SongSection(name: "Trim", bars: stale)          // the lead-in as an earlier read had it
+        try await s.cueSection(1, 1)
+        precondition(late.at == 1 && s.maps[1].count == 5)
+    }
+    // A count that stays different is a changed map and is still refused.
+    late.bars[1] = 4
+    do {
+        try await s.cueSection(1, 1)
+        fatalError("accepted a changed first phrase")
+    } catch is CueMismatch {}
+}
+// After a rewind the opening may still show the count of the place it left.
+do {
+    let s = Engine(), late = s.deck
+    late.labels[0] = "Intro"
+    late.bars = [16, 8, 8, 8, 9]
+    late.lateReads = 6
+    let map = try await s.scanStructure(1)
+    late.at = 4
+    s.structureState.cache = [:]
+    let again = try await s.scanStructure(1)
+    precondition(map.first?.bars == 16 && again.first?.bars == 16, "stale opening: \(again)")
 }
 for scenario in 0...6 {
     let s = Engine()

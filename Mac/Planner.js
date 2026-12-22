@@ -610,7 +610,7 @@ const LAYER = 0.42;
 // The new song lands on the 1. Leaving the crossfader at centre after the
 // bass swap keeps both songs 3 dB down, which measured as a 5–7 LU hole on
 // the drop. The old song stays under it as texture until the exit.
-const pushOn1 = () => tech().crossfader.ramp({ at: 0, beats: 4, to: 0.75, curve: "easeOut" })
+const pushOn1 = (at = 0) => tech().crossfader.ramp({ at, beats: 4, to: 0.75, curve: "easeOut" })
     .map(s => ({ ...s, label: "Push on the 1" }));
 const exitRamp = (from, to, curve = "sCurve") => tech().crossfader.ramp({ at: from, beats: to - from, to: 1, curve });
 // An echo on the outgoing deck: the Song FX tab when a free Echo was
@@ -917,7 +917,7 @@ const BUILD = {
         m.fixedMatch = true;
         s.push(...setupSteps(m, { pause: 32 }));
         s.push(...bassPrep(m, { mid: tradeDrums ? "deep" : null }));
-        s.push(playStep(0), ...blendIn(m, tradeDrums ? 4 : 8));
+        s.push(playStep(0), ...blendIn(m, tradeDrums ? 4 : 8, LAYER));
         if (tradeDrums) s.push(...trade(m, ["mid"], 8, 4));
         if (m.bass === "eq") {
             s.push(...t.eq.sweep({ at: 16, deck: "out", band: "low", to: "floor", beats: 2, curve: "sCurve" }));
@@ -925,7 +925,7 @@ const BUILD = {
         } else if (m.bass === "filter") {
             s.push(...bassSwap(m).map(step => ({ ...step, beat: step.beat + 16 })));
         }
-        s.push(...exitRamp(tradeDrums ? 24 : 20, 32, tradeDrums ? "easeIn" : "sCurve"), pauseStep(32));
+        s.push(...pushOn1(16), ...exitRamp(24, 32, tradeDrums ? "easeIn" : "sCurve"), pauseStep(32));
         return s;
     },
     native(m) {

@@ -88,6 +88,14 @@ test("a layered blend has no hole: the new song is on top right after the 1", ()
     }
 });
 
+test("the short-runway blends hand over at their swap too", () => {
+    for (const id of ["emergency", "quickTrade"]) {
+        const p = { steps: P.moveSteps(id, FULL, { bpm: 128, nextBpm: 130, style: "mainstage", barsLeft: 16, room: 90, incomingRoom: 100 }).steps };
+        for (let beat = 0; beat < 16; beat++) a.ok(levels(p, beat).out >= -3.1, `${id} out at ${beat}`);
+        for (let beat = 20; beat <= 32; beat++) a.ok(levels(p, beat).in >= -1, `${id} in at ${beat}: ${levels(p, beat).in}`);
+    }
+});
+
 test("each move turns off any optional control without leaving a hole", () => {
     const optional = ["eq", "filter", "loops", "rolls", "fx", "echo", "flanger", "gate", "volume", "gain", "xfCurve", "sync",
         "songFXEcho", "songFXGate", "songFXReverb", "quantize"];
