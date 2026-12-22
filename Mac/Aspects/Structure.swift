@@ -9,6 +9,8 @@ struct StructureState {
     struct Entry {
         var sections: [SongSection]
         var complete: Bool
+        /// djay's clock (seconds left) at the start of each section.
+        var starts: [Double]
     }
     struct Track: Hashable {
         let title: String
@@ -35,6 +37,8 @@ struct StructureState {
     var cache = [String: Entry]()
     var loaded = [Int: Track]()
     var completedMaps = [Int: [SongSection]]()
+    /// `Entry.starts` of the map loaded on each deck.
+    var starts = [Int: [Double]]()
     var deadline: ContinuousClock.Instant?
     var lastLiveCheck: ContinuousClock.Instant?
     var lastSeek = ""
@@ -56,26 +60,46 @@ enum CueProof {
         return true
     }
 
-    static func jumped(from: Double, to: Double, section: SongSection, bpm: Double, changed: Bool) -> Bool {
-        guard from.isFinite, to.isFinite, to > 0, from >= to, (40...250).contains(bpm) else { return false }
-        let expected = Double(section.bars) * 240 / bpm
-        let distance = from - to
-        if SectionRole(section.name) == .trim {
-            return changed && distance <= max(6, expected + 1.5)
-        }
-        return section.bars > 0 && distance >= 0.9 && abs(distance - expected) <= max(1.5, expected * 0.025)
-    }
-
-    /// The bar count on a Trim lead-in varies between visits (8 or 16, then
-    /// 1), so it never tells two songs or two analyses apart.
-    static func same(_ a: SongSection?, _ b: SongSection?) -> Bool {
+    /// Names as djay shows them. An unlabelled phrase matches any playable
+    /// name: labels can arrive after a map was made, and the clock proves the
+    /// place. A lead-in ("Trim") only matches a lead-in.
+    static func same(_ a: String?, _ b: String?) -> Bool {
         guard let a, let b else { return a == nil && b == nil }
-        return a == b || (SectionRole(a.name) == .trim && SectionRole(b.name) == .trim)
+        if SectionRole(a) == .trim || SectionRole(b) == .trim { return SectionRole(a) == SectionRole(b) }
+        return a == b || a == "Phrase" || b == "Phrase"
     }
 
-    static func describe(_ section: SongSection?) -> String {
-        guard let section else { return "unreadable" }
-        return "\(SectionRole(section.name).rawValue) \(section.bars)b"
+    static func describe(_ name: String?, _ bars: Int?) -> String {
+        guard let name else { return "unreadable" }
+        return "\(SectionRole(name).rawValue) \(bars.map(String.init) ?? "?")b"
+    }
+}
+
+/// Section lengths from djay's clock. On a paused deck djay's bar count can
+/// keep another section's value until some later redraw. Measured on 22 Dec,
+/// it was wrong after 9 of 11 jumps and stayed wrong, while the clock was
+/// right every time. So a section is as long as the clock moved between its
+/// start and the next one, and the count only confirms the whole bars.
+struct SectionRuler {
+    let bar: Double
+    private var carry = 0.0
+
+    init(bpm: Double) { bar = 240 / bpm }
+
+    /// Does this many bars take `moved` seconds, by a clock cut to whole seconds?
+    func fits(_ shown: Int, _ moved: Double) -> Bool {
+        shown > 0 && abs(moved - Double(shown) * bar) <= min(1.3, 0.65 * bar)
+    }
+
+    /// Each clock reading is up to a second short. `carry` keeps those
+    /// errors from adding up along the song.
+    mutating func bars(from: Double, to: Double, shown: Int?) -> Int {
+        let moved = from - to
+        let count: Int
+        if let shown, fits(shown, moved) { count = shown }
+        else { count = max(1, Int(((moved + carry) / bar).rounded())) }
+        carry = min(1, max(-1, carry + moved - Double(count) * bar))
+        return count
     }
 }
 
@@ -128,17 +152,12 @@ enum SectionRole: String, CaseIterable {
     }
 }
 
-private extension DeckReading {
-    var mappedSection: SongSection? {
-        // Some songs show a Trim label with no countdown: a lead-in shorter
-        // than a bar. It is still the start of the song, before the first phrase.
-        if sectionBars == nil, section.lowercased() == "trim" { return SongSection(name: section, bars: 0) }
-        guard let count = sectionBars else { return nil }
-        // Songs djay hasn't labelled show only a bar countdown: map them as
-        // plain phrases (role unknown), so their boundaries still time moves.
-        if section.isEmpty { return (1...4096).contains(count) ? SongSection(name: "Phrase", bars: count) : nil }
-        guard (1...4096).contains(count) || (count == 0 && section.lowercased() == "trim") else { return nil }
-        return SongSection(name: section, bars: count)
+extension DeckReading {
+    /// djay's name for the section. Songs it hasn't labelled show only a bar
+    /// countdown: their phrases are mapped as plain ones (role unknown), so
+    /// their boundaries still time moves.
+    var sectionName: String? {
+        section.isEmpty ? ((sectionBars ?? 0) > 0 ? "Phrase" : nil) : section
     }
 }
 
@@ -152,9 +171,18 @@ extension Engine {
 
     /// Check just before *each* seek, including rewinds. With both transports
     /// parked (opening pair), either side is silent regardless of mixer position.
-    private func pausedReading(_ deck: Int, track: StructureState.Track? = nil) throws -> DeckReading {
+    /// `track`: nil unless djay still reads this analysis. Its tempo or length
+    /// can blank out or be revised while the same song stays loaded, which is
+    /// no reason to give up the decks. A different song is.
+    private func pausedReading(_ deck: Int, track: StructureState.Track) throws -> DeckReading? {
+        let r = try pausedReading(deck)
+        return StructureState.Track(r) == track ? r : nil
+    }
+
+    private func pausedReading(_ deck: Int) throws -> DeckReading {
         try Task.checkCancellation()
         guard let djay, flowState.hasControl, link?.cancelled == false else { throw CancellationError() }
+        try yieldToLateSong()
         let r = djay.read(deck)
         let other = 1 - deck
         guard r.playKnown, !r.playing, !r.title.isEmpty, normalized(r.title) == flowState.loadedTitles[deck],
@@ -162,10 +190,6 @@ extension Engine {
               flowState.live == nil || (faderToward(deck).map { (0...0.005).contains($0) } == true) else {
             flowState.hasControl = false
             throw BridgeIssue("Can't confirm deck \(deck + 1) is paused and silent.")
-        }
-        if let track, track != StructureState.Track(r) {
-            flowState.hasControl = false
-            throw BridgeIssue("The song changed during section preparation.")
         }
         return r
     }
@@ -180,75 +204,60 @@ extension Engine {
 
     /// Cleanup has a separate, short allowance. An expired scan still has to
     /// undo its last seek. Cancellation and the link's hard deadline always win.
-    /// `settled`: also wait until the bar count shown belongs to the start.
-    private func rewindSections(_ deck: Int, track: StructureState.Track?, settled: Bool = true) async throws {
+    private func rewindSections(_ deck: Int) async throws {
         guard let djay, let link else { throw CancellationError() }
-        let left = try pausedReading(deck, track: track)
+        let left = try pausedReading(deck)
         try djay.menu(["Deck \(deck + 1)", "Go to Beginning"])
         var prior: DeckReading?
+        var same = 0
         let began = ContinuousClock.now
         while seconds(since: began) < 1.65 {
             try await link.wait(0.05)
             try await checkSourceDuringSeek()
-            let r = try pausedReading(deck, track: track)
-            guard CueProof.atStart(r) else { prior = nil; continue }
-            if prior?.remaining == r.remaining, prior?.mappedSection == r.mappedSection {
-                // The count on screen may belong to where the deck was, or was
-                // before that. A full redraw at the start makes it this section's.
-                if !settled || CueProof.atStart(left) || seconds(since: began) >= 1.15 { return }
-            }
+            let r = try pausedReading(deck)
+            guard CueProof.atStart(r) else { prior = nil; same = 0; continue }
+            same = prior?.remaining == r.remaining && prior?.section == r.section ? same + 1 : 0
             prior = r
+            // The name may still be the one the deck came from.
+            if same >= (r.section == left.section && !CueProof.atStart(left) ? 4 : 1) { return }
         }
         throw BridgeIssue("Couldn't confirm deck \(deck + 1) returned to the beginning.")
     }
 
-    /// Two consecutive matching samples. A moving clock alone can precede
-    /// djay's new label, and equal labels on adjacent phrases are common.
-    /// `leaving`: the section a jump starts from. A Trim lead-in can be
-    /// shorter than one clock step, so leaving it may not move djay's
-    /// whole-second clock; a new label or countdown then proves the jump.
-    private func stableSection(_ deck: Int, track: StructureState.Track?, from left: Double?,
-                               timeout: Double, leaving: SongSection? = nil) async throws -> DeckReading? {
+    /// Two consecutive matching samples of the name and the clock. djay's bar
+    /// count is left out: it can belong to another section (see SectionRuler).
+    /// `leaving`: the name a jump starts from. A lead-in can be shorter than
+    /// one clock step, so leaving it may not move the clock; a new name then
+    /// proves the jump. `target`: the name and clock the map has for this place.
+    private func stableSection(_ deck: Int, track: StructureState.Track?, from left: Double?, timeout: Double,
+                               leaving: String? = nil, target: (name: String, start: Double)? = nil) async throws -> DeckReading? {
         guard let link else { throw CancellationError() }
         let began = ContinuousClock.now
+        let leadIn = leaving.map { SectionRole($0) == .trim } ?? false
         var previous: DeckReading?
+        var same = 0
         while canPrepareSection, seconds(since: began) < timeout {
             try await link.wait(0.055)
             guard canPrepareSection else { break }
             try await checkSourceDuringSeek()
-            let r = try pausedReading(deck, track: track)
+            let r = try pausedReading(deck)
             guard canPrepareSection, seconds(since: began) < timeout else { break }
-            let newSection = leaving.map { r.mappedSection != nil && r.mappedSection != $0 &&
-                SectionRole(r.section) != .trim && (r.remaining ?? .infinity) <= (left ?? 0) } ?? false
-            guard let now = r.remaining, now.isFinite, let elapsed = r.elapsed,
-                  (left.map { now < $0 - 0.5 } ?? (elapsed <= 1 && CueProof.atStart(r))) || newSection,
-                  StructureState.Track(r) != nil, let section = r.mappedSection else {
+            guard let now = r.remaining, now.isFinite, r.elapsed != nil, let read = StructureState.Track(r),
+                  track == nil || track == read, let name = r.sectionName ?? (now <= 1 && left != nil ? "Trim" : nil),
+                  leadIn ? SectionRole(name) != .trim && now <= (left ?? 0)
+                         : left.map({ now < $0 - 0.5 }) ?? CueProof.atStart(r),
+                  target.map({ CueProof.same($0.name, name) && abs($0.start - now) <= 1 }) ?? true else {
                 previous = nil
+                same = 0
                 continue
             }
-            if let p = previous, p.remaining == now, p.mappedSection == section,
-               StructureState.Track(p) == StructureState.Track(r) { return r }
+            same = previous?.remaining == now && previous?.sectionName == name ? same + 1 : 0
             previous = r
+            // The same name as before may be the old one, not redrawn yet
+            // (165 ms at most when measured). Give it time to change.
+            if same >= (target == nil && name == leaving ? 4 : 1) { return r }
         }
         return nil
-    }
-
-    /// djay redraws a section's label first and its bar count up to a second
-    /// later. Read on, without another seek, until the count is believable.
-    private func lateCount(_ deck: Int, _ reading: DeckReading, until ready: (SongSection) -> Bool) async throws -> DeckReading {
-        guard let link else { throw CancellationError() }
-        let track = StructureState.Track(reading), began = ContinuousClock.now
-        var last = reading
-        while canPrepareSection, seconds(since: began) < 1.2 {
-            if let section = last.mappedSection, ready(section) { return last }
-            try await link.wait(0.055)
-            try await checkSourceDuringSeek()
-            let r = try pausedReading(deck, track: track)
-            // Only the count may still change. The position and label may not.
-            guard r.remaining == reading.remaining, r.section == reading.section else { return last }
-            last = r
-        }
-        return last
     }
 
     /// Flow owns the setting. Never seek if the operator changed it.
@@ -265,146 +274,190 @@ extension Engine {
         return structureState.completedMaps[deck] == maps[deck]
     }
 
+    /// djay's clock at the start of a mapped section, for the loaded map only.
+    func sectionStart(_ deck: Int, _ index: Int) -> Double? {
+        guard let starts = structureState.starts[deck], maps.indices.contains(deck), starts.count == maps[deck].count,
+              starts.indices.contains(index) else { return nil }
+        return starts[index]
+    }
+
+    /// Is a parked deck at the start of a mapped section? By name and clock.
+    func parkedAt(_ deck: Int, _ index: Int, _ r: DeckReading) -> Bool {
+        guard let start = sectionStart(deck, index), let now = r.remaining, maps[deck][index].bars > 0 else { return false }
+        return abs(now - start) <= 1 && CueProof.same(r.sectionName, maps[deck][index].name)
+    }
+
+    private func adoptMap(_ deck: Int, _ track: StructureState.Track, _ entry: StructureState.Entry) {
+        structureState.loaded[deck] = track
+        structureState.starts[deck] = entry.starts
+        structureState.completedMaps[deck] = entry.complete ? entry.sections : nil
+        maps[deck] = entry.sections
+    }
+
+    private func forgetMap(_ deck: Int) {
+        structureState.loaded[deck] = nil
+        structureState.starts[deck] = nil
+        structureState.completedMaps[deck] = nil
+        maps[deck] = []
+    }
+
     @discardableResult
     func scanStructure(_ deck: Int) async throws -> [SongSection] {
         guard maps.indices.contains(deck), let djay, link != nil else { return [] }
         let initial = djay.read(deck)
         guard initial.playKnown, !initial.playing else { return [] }
-        maps[deck] = []
-        structureState.loaded[deck] = nil
-        structureState.completedMaps[deck] = nil
+        forgetMap(deck)
         guard canPrepareSection else { return [] }
         let began = ContinuousClock.now
         structureState.deadline = began.advanced(by: .seconds(8))
         defer { structureState.deadline = nil }
-        if let elapsed = initial.elapsed, elapsed > 1 {
-            guard let track = StructureState.Track(initial) else { return [] }
-            try await rewindSections(deck, track: track)
+        // Even one second in would make the first section a bar short.
+        if let elapsed = initial.elapsed, elapsed >= 1 {
+            try await rewindSections(deck)
         }
         guard let first = try await stableSection(deck, track: StructureState.Track(initial), from: nil, timeout: 1.1),
-              let track = StructureState.Track(first), let opening = first.mappedSection else { return [] }
+              let track = StructureState.Track(first), let opening = first.sectionName, let start = first.remaining else { return [] }
 
-        var sections = [opening]
         let key = track.key
-        let cached = structureState.cache[key].flatMap { CueProof.same($0.sections.first, opening) ? $0 : nil }
+        func agrees(_ a: StructureState.Entry, _ b: StructureState.Entry) -> Bool {
+            zip(zip(a.sections, a.starts), zip(b.sections, b.starts)).allSatisfy {
+                CueProof.same($0.0.name, $1.0.name) && abs($0.1 - $1.1) <= 1
+            }
+        }
+        var scan = StructureState.Entry(sections: [SongSection(name: opening, bars: first.sectionBars ?? 0)],
+                                        complete: false, starts: [start])
+        let cached = structureState.cache[key].flatMap { agrees($0, scan) ? $0 : nil }
         if cached == nil { structureState.cache[key] = nil }
         // A map scanned before djay's labels (all plain phrases) is re-scanned.
         let plain = cached?.sections.allSatisfy { ["phrase", "trim"].contains($0.name.lowercased()) } ?? true
-        let hit = cached?.complete == true && !plain
-        var complete = hit
-        var usedPrefix = false
-        if hit, let cached {
-            sections = cached.sections
-        } else if canPrepareSection, phraseReady(deck) {
-            var r = first
-            for _ in 0..<32 {
-                guard canPrepareSection, var after = try await jumpSection(deck, from: r.remaining, expected: r) else { break }
-                // The first phrase showing exactly the lead-in's count is
-                // most likely the lead-in's count.
-                if let left = r.mappedSection, SectionRole(left.name) == .trim {
-                    after = try await lateCount(deck, after) { $0.bars != left.bars }
-                }
-                guard let next = after.mappedSection else { break }
-                if next.name.lowercased() == "trim" {
-                    complete = sections.contains { $0.name.lowercased() != "trim" } && (after.remaining ?? .infinity) <= 6
-                    if complete { sections.append(next) }
-                    break
-                }
-                sections.append(next)
-                r = after
-                if let left = r.remaining, abs(left - Double(next.bars) * 240 / track.bpm) <= 1.25 {
-                    complete = true
-                    break
-                }
+        var source = "cached"
+        if let cached, cached.complete, !plain {
+            scan = cached
+        } else {
+            if canPrepareSection, phraseReady(deck) {
+                try await measureSections(deck, from: first, bpm: track.bpm, into: &scan)
+                try await rewindSections(deck)
             }
-            try await rewindSections(deck, track: track, settled: false)
+            source = scan.complete ? "mapped" : "prefix"
+            // Without a jump out of it, the last section has only djay's count.
+            // It may be another section's, but it can't outlast the song.
+            if !scan.complete, let last = scan.sections.last, let left = scan.starts.last,
+               last.bars < 1 || Double(last.bars) * 240 / track.bpm > left + 2, SectionRole(last.name) != .trim {
+                scan.sections.removeLast()
+                scan.starts.removeLast()
+            }
+            // A longer prefix from an earlier, verified scan of the same song
+            // beats a shorter one cut off by this scan's budget.
+            if !scan.complete, let cached, cached.sections.count > scan.sections.count, agrees(cached, scan) {
+                scan = cached
+                source = "cached prefix"
+            }
         }
-        // A longer prefix from an earlier, verified scan of the same song
-        // beats a shorter one cut off by this scan's budget.
-        if !complete, let cached, cached.sections.count > sections.count,
-           zip(cached.sections, sections).allSatisfy({ CueProof.same($0, $1) }) {
-            sections = cached.sections
-            usedPrefix = true
-        }
-        guard sections.contains(where: { $0.name.lowercased() != "trim" }) else { return [] }
-        if !hit, !usedPrefix {
-            structureState.cache[key] = StructureState.Entry(sections: sections, complete: complete)
-        }
-        structureState.loaded[deck] = track
-        if complete { structureState.completedMaps[deck] = sections }
-        maps[deck] = sections
-        let source = hit ? "cached" : usedPrefix ? "cached prefix" : (complete ? "mapped" : "prefix")
+        guard scan.sections.contains(where: { SectionRole($0.name) != .trim }) else { return [] }
+        structureState.cache[key] = scan
+        adoptMap(deck, track, scan)
+        if source == "mapped" { SectionStore.save(structureState.cache, djay: link?.djayVersion ?? "") }
         let ms = Int(seconds(since: began) * 1000)
-        note("Deck \(deck + 1) · \(sections.count) sections · \(source) in \(ms) ms")
-        evidence?.feature("sections", deck, "\(source) \(sections.count) in \(ms) ms")
+        note("Deck \(deck + 1) · \(scan.sections.count) sections · \(source) in \(ms) ms")
+        evidence?.feature("sections", deck, "\(source) \(scan.sections.count) in \(ms) ms")
         refresh()
-        return sections
+        return scan.sections
     }
 
-    /// No repeat press on a stale reading. A later redraw could otherwise
-    /// skip an entire phrase. Never change the user's beat jump length.
-    func jumpSection(_ deck: Int, from left: Double?) async throws -> DeckReading? {
-        try await jumpSection(deck, from: left, expected: nil)
+    /// Jump through the song, measuring each section by the clock as the
+    /// deck leaves it. Ends at djay's closing Trim or at the end of the song.
+    private func measureSections(_ deck: Int, from first: DeckReading, bpm: Double,
+                                 into scan: inout StructureState.Entry) async throws {
+        var ruler = SectionRuler(bpm: bpm)
+        var here = first
+        for _ in 0..<48 {
+            let i = scan.sections.count - 1
+            guard let left = here.remaining else { return }
+            guard let hop = try await jumpSection(deck, leaving: here), let now = hop.landed.remaining else {
+                // There was time and djay didn't move: nothing follows this
+                // section. It lasts as long as the song does.
+                if canPrepareSection, SectionRole(scan.sections[i].name) != .trim, left <= 64.5 * ruler.bar,
+                   try pausedReading(deck).remaining == left {
+                    scan.sections[i] = SongSection(name: scan.sections[i].name,
+                                                   bars: ruler.bars(from: left, to: 0, shown: scan.sections[i].bars))
+                    scan.complete = true
+                }
+                return
+            }
+            let name = hop.landed.sectionName ?? "Trim"
+            let leaving = scan.sections[i].name
+            scan.sections[i] = SongSection(name: leaving, bars: SectionRole(leaving) == .trim
+                ? Int(((left - now) / ruler.bar).rounded()) : ruler.bars(from: left, to: now, shown: hop.shown))
+            // A jump out of the last section can stop at the very end.
+            guard now > 1 else { scan.complete = true; return }
+            if SectionRole(name) == .trim {
+                scan.complete = true
+                scan.sections.append(SongSection(name: name, bars: Int((now / ruler.bar).rounded())))
+                scan.starts.append(now)
+                return
+            }
+            let shown = hop.landed.sectionBars ?? 0
+            scan.sections.append(SongSection(name: name, bars: shown))
+            scan.starts.append(now)
+            here = hop.landed
+            // djay's count reaches the end of the song: nothing follows. A
+            // count that repeats the last length may be the last section's.
+            if ruler.fits(shown, now), shown != scan.sections[i].bars { scan.complete = true; return }
+        }
     }
 
-    private func jumpSection(_ deck: Int, from left: Double?, expected: DeckReading?) async throws -> DeckReading? {
+    /// One jump, no repeat press on a stale reading: a later redraw could
+    /// otherwise skip an entire phrase. `shown`: djay's count for the section
+    /// just left, read as late as possible. Never changes the owner's jump size.
+    private func jumpSection(_ deck: Int, leaving: DeckReading,
+                             target: (name: String, start: Double)? = nil) async throws -> (landed: DeckReading, shown: Int?)? {
         guard let link else { throw CancellationError() }
         structureState.lastSeek = "preparation time expired"
-        guard canPrepareSection, let left, left > 0 else { return nil }
+        guard canPrepareSection, let left = leaving.remaining, left > 0 else { return nil }
         try await checkSourceDuringSeek()
-        let before = try pausedReading(deck, track: expected.flatMap(StructureState.Track.init))
-        structureState.lastSeek = "before jump \(CueProof.describe(before.mappedSection))"
-        if let expected, !CueProof.same(before.mappedSection, expected.mappedSection) { return nil }
+        guard let track = StructureState.Track(leaving), let before = try pausedReading(deck, track: track) else {
+            structureState.lastSeek = "analysis changed"
+            return nil
+        }
+        let from = CueProof.describe(before.sectionName, before.sectionBars)
+        structureState.lastSeek = "moved before the jump · \(from)"
+        guard before.remaining == left, CueProof.same(before.sectionName, leaving.sectionName) else { return nil }
         guard phraseReady(deck) else {
             flowState.hasControl = false
             throw BridgeIssue("Beat Jump changed during cueing. Control released.")
         }
-        guard let track = StructureState.Track(before), before.remaining == left,
-              let current = before.mappedSection, canPrepareSection else { return nil }
+        guard let name = before.sectionName, canPrepareSection else { return nil }
         try link.press(.beatJump(deck, forward: true))
         let began = ContinuousClock.now
-        guard let r = try await stableSection(deck, track: track, from: left, timeout: 1.65,
-                                              leaving: current.name.lowercased() == "trim" ? current : nil),
-              let remaining = r.remaining else {
-            structureState.lastSeek = "no stable redraw after \(Int(seconds(since: began) * 1000)) ms"
-            return nil
-        }
-        // A phrase jump should cover the previous countdown. Trim can be
-        // shorter than a bar and AX clocks are rounded to whole seconds.
-        structureState.lastSeek = "\(CueProof.describe(current)) → \(CueProof.describe(r.mappedSection)), \(Int(left - remaining)) s in \(Int(seconds(since: began) * 1000)) ms"
-        guard CueProof.jumped(from: left, to: remaining, section: current, bpm: track.bpm,
-                              changed: current != r.mappedSection && SectionRole(r.section) != .trim) else { return nil }
-        return r
-    }
-
-    func settleJump(_ deck: Int, from left: Double?) async throws -> DeckReading? {
-        guard let left else { return nil }
-        return try await stableSection(deck, track: nil, from: left, timeout: 1.3)
+        let landed = try await stableSection(deck, track: track, from: left, timeout: 1.65, leaving: name, target: target)
+        let shown = try landed ?? pausedReading(deck)
+        structureState.lastSeek = "\(from) → \(CueProof.describe(shown.sectionName, shown.sectionBars)), \(Int(left - (shown.remaining ?? left))) s in \(Int(seconds(since: began) * 1000)) ms"
+        return landed.map { ($0, before.sectionBars) }
     }
 
     /// Invalidate all derived positions on a failed path. Only a verified
     /// rewind returns a CueMismatch that the set runner can retry.
-    private func rejectCue(_ deck: Int, track: StructureState.Track, reason: String) async throws -> Never {
-        structureState.cache[track.key] = nil
-        structureState.completedMaps[deck] = nil
-        structureState.loaded[deck] = nil
-        maps[deck] = []
+    private func rejectCue(_ deck: Int, track: StructureState.Track?, reason: String) async throws -> Never {
+        if let track { structureState.cache[track.key] = nil }
+        forgetMap(deck)
         evidence?.feature("cueMismatch", deck, reason)
         note("Deck \(deck + 1) · \(reason)")
-        try await rewindSections(deck, track: track)
+        try await rewindSections(deck)
         refresh()
         throw CueMismatch(deck: deck, detail: reason)
     }
 
-    /// Verify every occurrence along the path. Two sections named Drop
-    /// are interchangeable only after their positions have been checked.
+    /// Verify every landing along the path by its name and djay's clock. Two
+    /// sections named Drop differ by when they start.
     func cueSection(_ deck: Int, _ index: Int) async throws {
         let before = try pausedReading(deck)
+        // The same song (pausedReading checked). Only djay's analysis can differ.
         guard let track = StructureState.Track(before), track == structureState.loaded[deck] else {
-            throw BridgeIssue("The loaded song no longer matches the section map.")
+            try await rejectCue(deck, track: structureState.loaded[deck], reason: "djay's analysis changed since the map")
         }
         let map = maps[deck]
-        guard map.indices.contains(index), SectionRole(map[index].name) != .trim, canPrepareSection else {
+        guard map.indices.contains(index), SectionRole(map[index].name) != .trim, let start = sectionStart(deck, 0),
+              canPrepareSection else {
             try await rejectCue(deck, track: track, reason: "Section \(index) unavailable")
         }
         if index > 0, !phraseReady(deck) {
@@ -414,24 +467,22 @@ extension Engine {
         let limit = min(14, 2.1 + 1.8 * Double(index), max(0, preparationTimeAvailable()))
         structureState.deadline = .now.advanced(by: .seconds(limit))
         defer { structureState.deadline = nil }
-        if !CueProof.atStart(before) || !CueProof.same(before.mappedSection, map.first) {
-            try await rewindSections(deck, track: track)
+        if !CueProof.atStart(before) || !CueProof.same(before.sectionName, map[0].name) {
+            try await rewindSections(deck)
         }
-        guard let opening = try await stableSection(deck, track: track, from: nil, timeout: 1.1),
-              case var current = try await lateCount(deck, opening, until: { CueProof.same($0, map.first) }),
-              CueProof.same(current.mappedSection, map.first) else {
-            try await rejectCue(deck, track: track, reason: "Opening changed · expected \(CueProof.describe(map.first))")
+        guard var current = try await stableSection(deck, track: track, from: nil, timeout: 1.1, target: (map[0].name, start)) else {
+            let seen = try pausedReading(deck)
+            try await rejectCue(deck, track: track, reason: "Opening changed · expected \(CueProof.describe(map[0].name, map[0].bars)) · shown \(CueProof.describe(seen.sectionName, seen.sectionBars))")
         }
         for i in 0..<index {
-            guard let jumped = try await jumpSection(deck, from: current.remaining, expected: current),
-                  case let r = try await lateCount(deck, jumped, until: { $0 == map[i + 1] }),
-                  CueProof.same(r.mappedSection, map[i + 1]) else {
-                let reason = "Jump \(i + 1) of \(index) · wanted \(CueProof.describe(map[i + 1])) · \(structureState.lastSeek)"
+            guard let next = sectionStart(deck, i + 1),
+                  let hop = try await jumpSection(deck, leaving: current, target: (map[i + 1].name, next)) else {
+                let reason = "Jump \(i + 1) of \(index) · wanted \(CueProof.describe(map[i + 1].name, map[i + 1].bars)) · \(structureState.lastSeek)"
                 try await rejectCue(deck, track: track, reason: reason)
             }
-            current = r
+            current = hop.landed
         }
-        evidence?.feature("sectionCue", deck, "verified \(index) · \(CueProof.describe(current.mappedSection))")
+        evidence?.feature("sectionCue", deck, "verified \(index) · \(CueProof.describe(map[index].name, map[index].bars))")
         refresh()
     }
 
@@ -440,50 +491,57 @@ extension Engine {
     func cueFirstBeat(_ deck: Int) async throws {
         guard canPrepareSection, let link else { throw BridgeIssue("No time to verify the opening cue.") }
         var r = try pausedReading(deck)
-        let track = StructureState.Track(r)
         if !CueProof.atStart(r) {
-            try await rewindSections(deck, track: track)
-            r = try pausedReading(deck, track: track)
+            try await rewindSections(deck)
+            r = try pausedReading(deck)
         }
         try await link.wait(0.075)
-        let confirmed = try pausedReading(deck, track: track)
+        let confirmed = try pausedReading(deck)
         guard CueProof.atStart(confirmed), r.remaining == confirmed.remaining else {
             throw BridgeIssue("Deck \(deck + 1) did not stay at the start.")
         }
         r = confirmed
-        var opening = [SongSection]()
-        if let first = r.mappedSection { opening.append(first) }
+        let track = StructureState.Track(r)
+        var opening = StructureState.Entry(sections: [], complete: false, starts: [])
+        func add(_ reading: DeckReading) {
+            guard let name = reading.sectionName, let left = reading.remaining else { return }
+            opening.sections.append(SongSection(name: name, bars: reading.sectionBars ?? 0))
+            opening.starts.append(left)
+        }
+        add(r)
         if SectionRole(r.section) == .trim {
-            guard let track, phraseReady(deck), r.mappedSection != nil else {
+            guard let track, phraseReady(deck), let left = r.remaining else {
                 throw BridgeIssue("The Trim on deck \(deck + 1) has no verified phrase jump.")
             }
-            // A Trim can be a long beatless lead-in (10 bars seen live), so the
-            // first phrase may start well after 6 s. jumpSection already checked
-            // that the jump covered the Trim's own length.
-            let trimSeconds = Double(r.mappedSection?.bars ?? 0) * 240 / max(60, r.bpm ?? 120)
-            guard let after = try await jumpSection(deck, from: r.remaining, expected: r),
-                  let first = after.mappedSection, (after.elapsed ?? .infinity) <= max(6, trimSeconds + 2),
-                  SectionRole(first.name) != .trim else {
-                try await rewindSections(deck, track: track)
+            // A Trim can be a long beatless lead-in (10 bars seen live). One
+            // jump out of it lands on the first phrase, wherever that starts.
+            guard let hop = try await jumpSection(deck, leaving: r), let now = hop.landed.remaining,
+                  (hop.landed.elapsed ?? .infinity) <= 60, SectionRole(hop.landed.section) != .trim else {
+                try await rewindSections(deck)
                 throw BridgeIssue("Could not confirm the first playable phrase on deck \(deck + 1).")
             }
-            opening.append(first)
-            r = after
+            opening.sections[0] = SongSection(name: r.section, bars: Int(((left - now) * track.bpm / 240).rounded()))
+            r = hop.landed
+            add(r)
         }
-        if let track, !opening.isEmpty {
-            if track != structureState.loaded[deck] || Array(maps[deck].prefix(opening.count)) != opening {
-                maps[deck] = opening
-                structureState.loaded[deck] = track
-                structureState.completedMaps[deck] = nil
+        if let track, let last = opening.sections.last, SectionRole(last.name) != .trim {
+            // Keep a longer map of the same song. Only a new opening replaces it.
+            let known = track == structureState.loaded[deck] && opening.sections.indices.allSatisfy { i in
+                guard let start = sectionStart(deck, i) else { return false }
+                return abs(start - opening.starts[i]) <= 1 && CueProof.same(maps[deck][i].name, opening.sections[i].name)
             }
-            evidence?.feature("sectionCue", deck, "verified first phrase · \(CueProof.describe(r.mappedSection))")
+            if !known {
+                // djay's count may be missing or another section's. Playback
+                // corrects it (observeLiveSection).
+                if last.bars < 1 { opening.sections[opening.sections.count - 1] = SongSection(name: last.name, bars: 8) }
+                adoptMap(deck, track, opening)
+            }
+            evidence?.feature("sectionCue", deck, "verified first phrase · \(CueProof.describe(r.sectionName, r.sectionBars))")
         } else {
             guard flowState.live == nil else {
                 throw BridgeIssue("No stable opening phrase for the incoming song. Playback withheld.")
             }
-            maps[deck] = []
-            structureState.loaded[deck] = nil
-            structureState.completedMaps[deck] = nil
+            forgetMap(deck)
             evidence?.feature("sectionCue", deck, "verified parked start · awaiting phrase analysis")
         }
         refresh()

@@ -196,7 +196,7 @@ final class Engine: ObservableObject, DeckOps {
                 e.failure = "Could not verify the original beat jump size."
             }
             e.extra["lanes"] = ["finished": automation.finished, "corrected": automation.corrected, "failed": automation.failed]
-            e.djayVersion = link?.app.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String } ?? ""
+            e.djayVersion = link?.djayVersion ?? ""
             e.sent = link?.sent ?? []
             let verdict = e.verdict(js)
             e.result = verdict

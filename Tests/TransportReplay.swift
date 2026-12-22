@@ -43,6 +43,7 @@ final class Engine: DeckOps {
     var evidence: CheckEvidence? = CheckEvidence()
     var decks = [DeckReading(), DeckReading()]
     var maps: [[SongSection]] = [[], []]
+    var structureState = (starts: [Int: [Double]](), unused: 0)
     var originalEQ = [[Double?]](repeating: [nil, nil, nil], count: 2)
     var mix = Board(), stepDisplay = [Int](), recentMoves = [String]()
     var faderPath = [[Double]](), slamSent: ContinuousClock.Instant?
@@ -208,6 +209,7 @@ final class Engine: DeckOps {
     func say(_ s: String) {}
     func cueSection(_ d: Int, _ i: Int) async throws { fatalError() }
     func cueFirstBeat(_ d: Int) async throws { fatalError() }
+    func settleSilentDeck(_ d: Int) async throws { fatalError() }
     func sync(_ d: Int) async throws { fatalError() }
     func eq(_ d: Int, _ b: Band, _ kill: Bool) async throws { fatalError() }
     func filterStep(_ d: Int, _ n: Int) async throws { fatalError() }
@@ -225,8 +227,9 @@ final class Engine: DeckOps {
     func prepareDrop() {
         maps[out] = [SongSection(name: "Build", bars: 16)]
         maps[into] = [SongSection(name: "Intro", bars: 10), SongSection(name: "Drop", bars: 16)]
+        structureState.starts[into] = [200, 180]
         decks[into].section = "Drop"
-        decks[into].sectionBars = 16
+        decks[into].sectionBars = 10        // a parked deck can keep the Intro's count
         decks[into].elapsed = 20
         decks[into].loopBeats = 4
         grids[out] = BarGrid(anchor: .now, bar: 15, period: 2)
@@ -414,7 +417,7 @@ for out in 0...1 {
 
     let lostDrop = Engine(out)
     lostDrop.prepareDrop()
-    lostDrop.decks[lostDrop.into].sectionBars = 15
+    lostDrop.decks[lostDrop.into].remaining = 178
     try await lostDrop.withheld(.drop, "changed drop cue", started: false)
     precondition(lostDrop.keys.isEmpty)
 

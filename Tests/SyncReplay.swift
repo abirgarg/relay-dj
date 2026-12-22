@@ -109,6 +109,7 @@ final class Engine {
     func checkLive(_ d: Int) async throws { precondition(mixer.decks[d].playing) }
     func ownsPair() -> Bool { flowState.hasControl && !replaced }
     func refresh() -> [DeckReading] { (0...1).map(mixer.read) }
+    func yieldToLateSong() throws {}
     func seconds(since instant: ContinuousClock.Instant) -> Double {
         let c = instant.duration(to: mixer.now).components
         return Double(c.seconds) + Double(c.attoseconds) / 1e18

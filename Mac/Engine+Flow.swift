@@ -23,6 +23,7 @@ extension Engine {
         }
         controls.rescan()
         djay = controls
+        structureState.cache = SectionStore.load(djay: link.djayVersion)
         until = Date().addingTimeInterval(seconds)
         let pid = link.pid
         let center = NSWorkspace.shared.notificationCenter
@@ -163,9 +164,39 @@ extension Engine {
         var errorDescription: String? { "The silent deck was still loading an earlier song." }
     }
 
+    /// djay can deliver a slow song after Relay stopped waiting for it, and it
+    /// starts some songs as they load. The song Relay itself asked for, on the
+    /// deck the crossfader mutes, is Relay's own late delivery: nobody hears
+    /// it, and it is not the owner taking over.
+    func isLateSong(_ deck: Int, _ r: DeckReading) -> Bool {
+        flowState.pendingStream == deck && flowState.live != deck && !flowState.pendingTitle.isEmpty &&
+            normalized(r.title) == flowState.pendingTitle && (faderToward(deck) ?? 1) <= 0.005
+    }
+
+    /// Throws DeckSettling while a late song plays by itself. Called right
+    /// before a check that would take a second playing deck for the owner.
+    func yieldToLateSong() throws {
+        guard let deck = flowState.pendingStream, let r = djay?.read(deck), r.playKnown, r.playing,
+              isLateSong(deck, r) else { return }
+        throw DeckSettling()
+    }
+
+    /// Silent work on the parked decks. If a late song starts by itself
+    /// meanwhile, pause it and do the work again from the beginning.
+    func settling<T>(_ work: () async throws -> T) async throws -> T {
+        for _ in 0..<2 {
+            do { return try await work() } catch is DeckSettling {
+                guard let deck = flowState.pendingStream else { throw DeckSettling() }
+                try await settleSilentDeck(deck)
+            }
+        }
+        return try await work()
+    }
+
     func load(_ track: TrackRow, on deck: Int) async throws {
         guard let djay, let link else { throw CancellationError() }
         try await link.recoveringWindow {}
+        if flowState.pendingStream == deck { try yieldToLateSong() }
         guard !playing(deck) else {
             flowState.hasControl = false
             throw BridgeIssue("Deck \(deck + 1) is playing. Relay only loads a paused deck.")
@@ -188,9 +219,7 @@ extension Engine {
             throw BridgeIssue("Show the selected Apple Music playlist in djay.")
         }
         if let expected = flowState.loadedTitles[deck], normalized(before[deck].title) != expected {
-            if flowState.pendingStream == deck, normalized(before[deck].title) == flowState.pendingTitle {
-                throw DeckSettling()
-            }
+            if isLateSong(deck, before[deck]) { throw DeckSettling() }
             flowState.hasControl = false
             throw BridgeIssue("The silent song changed. Control released.")
         }
@@ -235,8 +264,7 @@ extension Engine {
                   normalized(target.title) == normalized(before[deck].title) else {
                 // Only Relay's own timed-out stream may still change this
                 // masked deck. Any other change is a takeover.
-                if flowState.pendingStream == deck, target.playKnown, !target.playing,
-                   normalized(target.title) == flowState.pendingTitle { throw DeckSettling() }
+                if target.playKnown, isLateSong(deck, target) { throw DeckSettling() }
                 flowState.hasControl = false
                 throw BridgeIssue("Deck state changed. Nothing loaded.")
             }
@@ -249,7 +277,7 @@ extension Engine {
         flowState.observedBoundary[deck] = 0
         flowState.loadedTitles[deck] = nil
         var stable = 0, autoPlayed = false
-        var duration: Double?
+        var duration: Double?, arrival: ContinuousClock.Instant?
         let began = ContinuousClock.now
         let startupRoom = flowState.loadDeadline.map { max(0, -seconds(since: $0)) } ?? .infinity
         let timeout = min(12, max(2, min(startupRoom, preparationTimeAvailable())))
@@ -261,18 +289,24 @@ extension Engine {
                 flowState.hasControl = false
                 throw BridgeIssue("The crossfader moved. Relay released control.")
             }
+            let arrived = normalized(r.title) == want
+            if arrived, arrival == nil { arrival = .now }
             if r.playing {
-                guard normalized(r.title) == want else {
+                guard arrived || isLateSong(deck, r) else {
                     flowState.hasControl = false
                     throw BridgeIssue("Unexpected playback during loading. Control released.")
                 }
-                autoPlayed = true
+                if arrived { autoPlayed = true }
             }
             if r.playKnown, normalized(r.title) == want, (r.duration ?? 0) > 0, (r.remaining ?? 0) > 0 {
                 stable = duration == r.duration ? stable + 1 : 1
                 duration = r.duration
             } else { stable = 0 }
-            if stable >= 2, seconds(since: began) >= 0.6 { break }
+            // djay starts each song by itself, 0.75 to 0.9 s after its title
+            // appears. Wait for that, so it is paused here and not in the
+            // middle of cueing.
+            if stable >= 2, seconds(since: began) >= 0.6,
+               autoPlayed || arrival.map({ seconds(since: $0) >= 1.5 }) ?? false { break }
         }
         try await link.recoveringWindow {}
         try checkAccepted()
@@ -286,10 +320,13 @@ extension Engine {
         }
         guard stable >= 2, loaded.playKnown, normalized(loaded.title) == want,
               loaded.duration == duration, (loaded.remaining ?? 0) > 0 else {
+            // Slow, not taken over: the deck shows the old song, nothing yet, or
+            // one that Relay asked for, which djay may have started already.
             let selected = elements(table, "AXSelectedRows")
-            guard seconds(since: began) >= timeout, loaded.playKnown, !loaded.playing, !autoPlayed,
+            let title = normalized(loaded.title), own = title == want || isLateSong(deck, loaded)
+            guard seconds(since: began) >= timeout || title == want, loaded.playKnown, !loaded.playing || own,
                   selected.count == 1, CFEqual(selected[0], track.row), normalized(djay.rowTitle(track.row)) == want,
-                  FlowPolicy.settlingTitle(normalized(loaded.title), requested: want, previous: normalized(before[deck].title)) else {
+                  own || FlowPolicy.settlingTitle(title, requested: want, previous: normalized(before[deck].title)) else {
                 flowState.hasControl = false
                 throw BridgeIssue("Unexpected song or playback on deck \(deck + 1). Control released.")
             }
@@ -297,24 +334,40 @@ extension Engine {
             flowState.previousTitle = normalized(before[deck].title)
             throw StreamUnavailable()
         }
-        if playing(deck) {
-            autoPlayed = true
-            try await pause(deck)
-        }
-        try await link.recoveringWindow {
-            let parked = djay.read(deck)
-            guard parked.playKnown, !parked.playing, normalized(parked.title) == want,
-                  let p = faderToward(deck), p <= 0.005 else {
-                throw BridgeIssue("Can't verify the silent deck before cueing.")
+        try await parkLoaded(deck, want: want, autoPlayed: autoPlayed, checkAccepted: checkAccepted)
+    }
+
+    /// The requested song is on the muted deck. Pause it if djay started it,
+    /// return it to the start and hand the deck to the set.
+    private func parkLoaded(_ deck: Int, want: String, autoPlayed early: Bool, checkAccepted: () throws -> Void) async throws {
+        guard let djay, let link else { throw CancellationError() }
+        flowState.loadingTitle = want
+        defer { flowState.loadingTitle = nil }
+        var autoPlayed = early
+        var r = djay.read(deck)
+        for _ in 0..<3 {
+            if playing(deck) {
+                autoPlayed = true
+                try await pause(deck)
             }
-            try djay.menu(["Deck \(deck + 1)", "Go to Beginning"])
-        }
-        var r = loaded
-        for _ in 0..<12 {
-            try await link.wait(0.12)
-            try checkAccepted()
-            r = djay.read(deck)
-            if r.playKnown, !r.playing, (r.elapsed ?? 99) <= 1.5 { break }
+            let parked = try await link.recoveringWindow {
+                let now = djay.read(deck)
+                guard now.playKnown, normalized(now.title) == want, let p = faderToward(deck), p <= 0.005 else {
+                    throw BridgeIssue("Can't verify the silent deck before cueing.")
+                }
+                // djay started it only now: pause it first.
+                if now.playing { return false }
+                try djay.menu(["Deck \(deck + 1)", "Go to Beginning"])
+                return true
+            }
+            guard parked else { continue }
+            for _ in 0..<12 {
+                try await link.wait(0.12)
+                try checkAccepted()
+                r = djay.read(deck)
+                if r.playKnown, r.playing || (r.elapsed ?? 99) <= 1.5 { break }
+            }
+            if !r.playing || normalized(r.title) != want { break }
         }
         let atStart = (r.elapsed ?? 99) <= 1.5
         guard normalized(r.title) == want, r.playKnown, !r.playing, atStart else {
@@ -325,8 +378,15 @@ extension Engine {
         flowState.loadedTitles[deck] = want
         link.songLoaded()
         await recoverPads(deck)
-        if flowState.pendingStream == deck { flowState.pendingStream = nil }
-        flowState.pendingTitle = ""
+        if autoPlayed {
+            if flowState.pendingStream == deck { flowState.pendingStream = nil }
+            flowState.pendingTitle = ""
+        } else {
+            // djay starts every song it loads (303 of 303 so far), and this
+            // one hasn't started yet: keep expecting it.
+            flowState.pendingStream = deck
+            flowState.pendingTitle = want
+        }
         flowState.previousTitle = ""
         setDeckState(deck, "Loaded")
         if flowState.jumpOriginal[deck] == nil { try await prepareJumpSize() }
@@ -334,30 +394,49 @@ extension Engine {
     }
 
     func tryLoad(_ track: TrackRow, on deck: Int) async throws -> Bool {
+        guard let link else { throw CancellationError() }
+        let alerts = link.loadAlerts, want = normalized(track.title)
+        var slow = false
         do {
             try await load(track, on: deck)
             return true
         } catch is StreamUnavailable {
-            flowState.loadSkips += 1
             flowState.pendingStream = deck
-            note("Stream unavailable on deck \(deck + 1) · trying another song")
+            slow = link.loadAlerts == alerts          // djay didn't refuse it
+            note(slow ? "Deck \(deck + 1) is slow to load · giving it a moment"
+                      : "djay refused a song for deck \(deck + 1) · trying another song")
         } catch is DeckSettling {
-            note("A late stream arrived on deck \(deck + 1) · choosing again")
+            note("A late song arrived on deck \(deck + 1) · choosing again")
         }
-        try await settleSilentDeck(deck)
+        let started = try await settleSilentDeck(deck)
+        if slow, link.loadAlerts == alerts, flowState.loadedTitles[deck] == want,
+           (decks[deck].duration ?? 0) > 0, (decks[deck].remaining ?? 0) > 0 {
+            do {
+                try await parkLoaded(deck, want: want, autoPlayed: started) {
+                    if link.loadAlerts != alerts { throw StreamUnavailable() }
+                }
+                note("The slow song arrived on deck \(deck + 1)")
+                return true
+            } catch is StreamUnavailable {
+                try await settleSilentDeck(deck)
+            }
+        }
+        flowState.loadSkips += 1
         setDeckState(deck, decks[deck].title.isEmpty ? "Idle" : "Paused")
         return false
     }
 
-    /// After a timeout, Apple Music may still deliver the stream, and djay
-    /// may start it. Wait until the masked deck is paused and unchanged for
-    /// three readings (bounded), so the next load sees a still deck.
-    func settleSilentDeck(_ deck: Int) async throws {
+    /// After a timeout, Apple Music may still deliver the song, and djay may
+    /// start it. Pause it if so, and wait until the masked deck is unchanged
+    /// for three readings (bounded), so the next load sees a still deck.
+    /// Returns true if djay had started the late song.
+    @discardableResult
+    func settleSilentDeck(_ deck: Int) async throws -> Bool {
         guard let djay, let link else { throw CancellationError() }
         var last: (title: String, remaining: Double?)?
-        var still = 0
+        var still = 0, limit = 4.0, started = false
         let began = ContinuousClock.now
-        while seconds(since: began) < 4, still < 3 {
+        while seconds(since: began) < limit, still < 3 {
             try await link.wait(0.41)
             guard let muted = faderToward(deck), muted <= 0.005 else {
                 flowState.hasControl = false
@@ -378,14 +457,36 @@ extension Engine {
                 flowState.hasControl = false
                 throw BridgeIssue("No pending load on this deck. Control released.")
             }
+            if r.playing, isLateSong(deck, r) {
+                // The song is Relay's own request and the deck is muted, so
+                // this can't be music that anybody hears or chose to start.
+                flowState.loadedTitles[deck] = nil
+                flowState.loadingTitle = flowState.pendingTitle
+                defer { flowState.loadingTitle = nil }
+                try await pause(deck)
+                try await link.recoveringWindow {
+                    guard isLateSong(deck, djay.read(deck)), djay.toggleState("Play / Pause", deck) == false else { return }
+                    try djay.menu(["Deck \(deck + 1)", "Go to Beginning"])
+                }
+                started = true
+                note("djay started a late song on deck \(deck + 1) · Relay paused it and returned to the start")
+                last = nil
+                still = 0
+                limit = max(limit, seconds(since: began) + 4)
+                continue
+            }
             guard !r.playing, djay.sourceIsAppleMusic, djay.selectedPlaylist() == selectedPlaylist,
-                  FlowPolicy.settlingTitle(normalized(r.title), requested: flowState.pendingTitle, previous: flowState.previousTitle) else {
-                // A late start and an operator pressing Play are indistinguishable.
+                  isLateSong(deck, r) || FlowPolicy.settlingTitle(normalized(r.title), requested: flowState.pendingTitle, previous: flowState.previousTitle) else {
+                // Another song, or one that Relay didn't start: the owner's.
                 flowState.hasControl = false
                 throw BridgeIssue("Playback or selection changed after a timeout. Control released.")
             }
             let now = (title: normalized(r.title), remaining: r.remaining)
-            if let l = last, l.title == now.title, l.remaining == now.remaining { still += 1 } else { still = 0 }
+            if let l = last, l.title == now.title, l.remaining == now.remaining { still += 1 } else {
+                still = 0
+                // A title that just arrived still gets its clock and length.
+                if last != nil { limit = min(8, max(limit, seconds(since: began) + 2.5)) }
+            }
             last = now
         }
         guard still >= 3, let last else {
@@ -393,7 +494,10 @@ extension Engine {
             throw BridgeIssue("The silent deck didn't settle. Control released.")
         }
         flowState.loadedTitles[deck] = last.title
+        // The song came and has had its self-start: nothing more is expected.
+        if started, last.title == flowState.pendingTitle { flowState.pendingStream = nil }
         refresh()
+        return started
     }
 
     // MARK: beat jump size
@@ -527,9 +631,14 @@ extension Engine {
     }
 
     func requirePausedDecks() throws {
+        try yieldToLateSong()
         let r = refresh()
         guard r.allSatisfy({ $0.playKnown }) else { throw BridgeIssue("djay isn't showing both Play buttons.") }
-        guard !r[0].playing, !r[1].playing else { throw BridgeIssue("Pause both decks in djay first. Nothing was changed.") }
+        guard !r[0].playing, !r[1].playing else {
+            guard flowState.hasControl else { throw BridgeIssue("Pause both decks in djay first. Nothing was changed.") }
+            flowState.hasControl = false
+            throw BridgeIssue("A deck started while Relay was preparing both. Control released.")
+        }
     }
 
     /// Remembers djay's measured tempo and key for this set and for later sets.
@@ -591,51 +700,112 @@ extension Engine {
 
     // MARK: set preparation
 
-    /// A human-initiated set may join exactly one audible deck. In particular
-    /// a runner, check or extras session never takes control of either player.
+    /// A set that the owner starts joins the one song they are hearing. A deck
+    /// that the crossfader mutes is only parked first. A runner, check or
+    /// extras session never takes control of a playing deck.
     func verifyStart(allowAdoption: Bool) async throws -> Int? {
         guard let link, let djay else { throw CancellationError() }
-        let before = refresh()
         func takeControl() {
             flowState.hasControl = true
             link.sessionGate = { [weak self] in
                 guard self?.flowState.hasControl == true else { throw CancellationError() }
             }
         }
-        let decision = FlowPolicy.start(playing: before.map { $0.playKnown ? $0.playing : nil },
-                                        fader: djay.crossfader(), allowAdoption: allowAdoption)
-        switch decision {
-        case .refuse:
-            throw BridgeIssue(allowAdoption
-                ? "Pause both decks or leave one playing with the crossfader fully on its side."
-                : "Pause both decks in djay first. Nothing was changed.")
-        case .paused:
-            // Protect a playing deck even if its first Play reading was stale.
-            try await link.wait(1.2)
-            try requirePausedDecks()
-            for i in 0...1 {
-                guard before[i].title == decks[i].title, before[i].remaining == decks[i].remaining,
-                      decks[i].title.isEmpty || decks[i].remaining != nil else {
-                    throw BridgeIssue("A deck changed during startup. Nothing was changed.")
+        for _ in 0..<3 {
+            let before = refresh()
+            let decision = FlowPolicy.start(playing: before.map { $0.playKnown ? $0.playing : nil },
+                                            fader: djay.crossfader(), allowAdoption: allowAdoption)
+            switch decision {
+            case .refuse:
+                throw BridgeIssue(!allowAdoption ? "Pause both decks in djay first. Nothing was changed."
+                    : before.allSatisfy { $0.playKnown && $0.playing } ? "Two songs are playing at once. Pause one in djay, then start again."
+                    : "Relay can't read djay's Play buttons and crossfader. Show both decks in djay, then start again.")
+            case .quiet(let muted):
+                takeControl()
+                try await parkMutedDeck(muted)
+            case .ease(let live):
+                takeControl()
+                try await bringFader(to: live)
+            case .paused:
+                // Protect a playing deck even if its first Play reading was stale.
+                try await link.wait(1.2)
+                try requirePausedDecks()
+                for i in 0...1 {
+                    guard before[i].title == decks[i].title, before[i].remaining == decks[i].remaining,
+                          decks[i].title.isEmpty || decks[i].remaining != nil else {
+                        throw BridgeIssue("A deck changed during startup. Nothing was changed.")
+                    }
                 }
+                takeControl()
+                flowState.loadedTitles = decks.map { normalized($0.title) }
+                return nil
+            case .adopt(let live):
+                let r = before[live]
+                guard !r.title.isEmpty, let remaining = r.remaining, remaining > 45,
+                      !r.loopOn, djay.toggleState("Loop", live) == false, (r.tempo ?? r.bpm) != nil else {
+                    throw BridgeIssue("The live deck needs a readable tempo and clock, with its loop off and time for the next song.")
+                }
+                // Control may be held already, after parking a muted deck.
+                flowState.loadedTitles = before.map { normalized($0.title) }
+                try await confirmAdoption(live, before: before)
+                takeControl()
+                flowState.live = live
+                flowState.loadedTitles = decks.map { normalized($0.title) }
+                followPartialMap(live)
+                observeLiveSection(live, reading: decks[live])
+                return live
             }
-            takeControl()
-            flowState.loadedTitles = decks.map { normalized($0.title) }
-            return nil
-        case .adopt(let live):
-            let r = before[live]
-            guard !r.title.isEmpty, let remaining = r.remaining, remaining > 45,
-                  !r.loopOn, djay.toggleState("Loop", live) == false, (r.tempo ?? r.bpm) != nil else {
-                throw BridgeIssue("The live deck needs a readable tempo and clock, with its loop off and time for the next song.")
-            }
-            try await confirmAdoption(live, before: before)
-            takeControl()
-            flowState.live = live
-            flowState.loadedTitles = decks.map { normalized($0.title) }
-            followPartialMap(live)
-            observeLiveSection(live, reading: decks[live])
-            return live
         }
+        flowState.hasControl = false
+        throw BridgeIssue("djay's decks kept changing while Relay started. Pause both, then start again.")
+    }
+
+    /// The owner pressed Start while a deck plays that the crossfader fully
+    /// mutes. One Pause press, checked again right before it.
+    private func parkMutedDeck(_ deck: Int) async throws {
+        guard let djay, let link else { throw CancellationError() }
+        let title = djay.read(deck).title, other = djay.toggleState("Play / Pause", 1 - deck)
+        try await link.recoveringWindow {
+            guard djay.toggleState("Play / Pause", deck) == true, let share = faderToward(deck), share <= 0.005,
+                  other != nil, djay.toggleState("Play / Pause", 1 - deck) == other, djay.read(deck).title == title else {
+                flowState.hasControl = false
+                throw BridgeIssue("The decks changed as Relay started. Nothing was changed.")
+            }
+            try djay.press(djay.deckName("Play / Pause", deck))
+        }
+        for _ in 0..<30 {
+            try await link.wait(0.05)
+            if djay.toggleState("Play / Pause", deck) == false {
+                note("Deck \(deck + 1) was playing with the crossfader away from it · Relay paused it")
+                return
+            }
+        }
+        flowState.hasControl = false
+        throw BridgeIssue("Deck \(deck + 1) didn't pause. One Pause press was sent.")
+    }
+
+    /// One song plays with the crossfader part-way: bring the fader over to it
+    /// in djay's own 2% steps, so its level only rises, and smoothly.
+    private func bringFader(to live: Int) async throws {
+        guard let djay, let link else { throw CancellationError() }
+        for _ in 0..<60 {
+            guard let share = faderToward(live), djay.toggleState("Play / Pause", live) == true,
+                  djay.toggleState("Play / Pause", 1 - live) == false else {
+                flowState.hasControl = false
+                throw BridgeIssue("The decks changed as Relay started. Control released.")
+            }
+            if share >= 0.995 {
+                note("Crossfader brought over to deck \(live + 1)")
+                return
+            }
+            try link.press(.crossfadeStep(live == 1 ? .right : .left))
+            for _ in 0..<12 {
+                try await link.wait(0.03)
+                if let now = faderToward(live), now > share + 0.001 { break }
+            }
+        }
+        flowState.hasControl = false
+        throw BridgeIssue("The crossfader didn't follow. Move it fully to the playing deck, then start again.")
     }
 
     func confirmAdoption(_ live: Int, before: [DeckReading]) async throws {
@@ -671,6 +841,8 @@ extension Engine {
         flowState.observeDeck = partial ? live : nil
         flowState.observedIndex = nil
         flowState.lastBars = nil
+        flowState.observedReading = nil
+        flowState.observedLength = nil
     }
 
     /// For a song already in progress, only record sections observed in
@@ -680,33 +852,53 @@ extension Engine {
               normalized(r.title) == flowState.loadedTitles[deck],
               let left = r.sectionBars, left > 0, normalized(r.section) != "trim" else { return }
         let label = r.section.isEmpty ? "Phrase" : r.section
+        // djay redraws the name and the count separately, so one reading can
+        // pair a new name with the old count. Act on a change only when two
+        // readings in a row agree on it.
+        let prior = flowState.observedReading
+        flowState.observedReading = (label, left)
+        let steady = prior.map { $0.label == label && (0...2).contains($0.left - left) } ?? false
         if !maps[deck].indices.contains(flowState.observedIndex ?? -1) {
             flowState.observedIndex = locate(deck, r)
         }
-        let previous = flowState.observedIndex
-        let reset = left > (flowState.lastBars ?? left)
-        // A label can arrive mid-phrase. Keep the measured boundary,
-        // even if djay briefly hides it again during analysis.
-        if let i = previous, !reset, maps[deck][i].name == "Phrase", !r.section.isEmpty {
-            maps[deck][i] = SongSection(name: label, bars: maps[deck][i].bars)
-        }
-        if previous.map({ !r.section.isEmpty && maps[deck][$0].name != label }) ?? true || reset {
-            let next = previous.map { $0 + 1 } ?? maps[deck].count
-            if next == maps[deck].count {
-                // An unlocated reading on a mapped song is not a new section.
-                guard previous != nil || maps[deck].isEmpty else { flowState.lastBars = left; return }
-                if maps[deck].isEmpty { flowState.observedBoundary[deck] = Double(left) }
-                maps[deck].append(SongSection(name: label, bars: left))
-                flowState.observedIndex = next
-            } else if maps[deck][next].name == label || r.section.isEmpty || maps[deck][next].name == "Phrase" {
-                if maps[deck][next].name == "Phrase", !r.section.isEmpty {
-                    maps[deck][next] = SongSection(name: label, bars: maps[deck][next].bars)
-                }
-                flowState.observedIndex = next
-            } else {
-                flowState.observedIndex = locate(deck, r)
+        if let i = flowState.observedIndex {
+            let reset = left > (flowState.lastBars ?? left)
+            // A label can arrive mid-phrase. Keep the measured boundary,
+            // even if djay briefly hides it again during analysis.
+            if !reset, maps[deck][i].name == "Phrase", !r.section.isEmpty {
+                maps[deck][i] = SongSection(name: label, bars: maps[deck][i].bars)
             }
+            if reset || (!r.section.isEmpty && maps[deck][i].name != label) {
+                guard steady, let prior else { return }
+                let next = i + 1
+                if next == maps[deck].count {
+                    let shown = max(prior.left, left)
+                    let counted = countedBars(deck, next, left: left).flatMap { (shown...shown + 2).contains($0) ? $0 : nil }
+                    maps[deck].append(SongSection(name: label, bars: counted ?? shown))
+                    flowState.observedIndex = next
+                } else if maps[deck][next].name == label || r.section.isEmpty || maps[deck][next].name == "Phrase" {
+                    if maps[deck][next].name == "Phrase", !r.section.isEmpty {
+                        maps[deck][next] = SongSection(name: label, bars: maps[deck][next].bars)
+                    }
+                    flowState.observedIndex = next
+                } else {
+                    flowState.observedIndex = locate(deck, r)
+                }
+                flowState.observedLength = nil
+            } else if steady, i == maps[deck].count - 1, !mapIsComplete(deck),
+                      let bars = countedBars(deck, i, left: left), bars != maps[deck][i].bars {
+                // A scan that stopped early has only djay's paused count for
+                // its last section. The live countdown is right.
+                if let seen = flowState.observedLength, seen.index == i, seen.bars == bars {
+                    maps[deck][i] = SongSection(name: maps[deck][i].name, bars: bars)
+                } else { flowState.observedLength = (i, bars) }
+            }
+        } else if maps[deck].isEmpty {
+            flowState.observedBoundary[deck] = Double(left)
+            maps[deck] = [SongSection(name: label, bars: left)]
+            flowState.observedIndex = 0
         }
+        // Otherwise an unlocated reading on a mapped song: not a new section.
         flowState.lastBars = left
         // An adopted track has no Relay Play press. Use a relative bar
         // coordinate within the observed prefix. sampleGrid refines phase
@@ -716,6 +908,15 @@ extension Engine {
             let bar = end - Double(left) + 0.5
             grids[deck] = BarGrid(anchor: .now, bar: bar, period: 240 / bpm, provisional: true)
         }
+    }
+
+    /// A live section's length: from where it starts on the grid to where
+    /// djay's countdown says it ends. nil until the grid has found its bar.
+    private func countedBars(_ deck: Int, _ index: Int, left: Int) -> Int? {
+        guard let grid = grids[deck], !grid.provisional, let start = startBar(deck, index) else { return nil }
+        // The countdown includes the bar that is playing.
+        let bars = Int((grid.bar(at: .now) + Double(left) - 0.5 - start).rounded())
+        return (left...left + 64).contains(bars) ? bars : nil
     }
 
     var flowPreparationExpired: Bool {
@@ -733,7 +934,7 @@ extension Engine {
         guard budget > 0.7 else { return }
         flowState.preparationDeadline = .now.advanced(by: .seconds(budget))
         defer { flowState.preparationDeadline = nil }
-        try await scanStructure(deck)
+        try await settling { _ = try await scanStructure(deck) }
         if flowPreparationExpired { note("Map time reserved for the next transition") }
     }
 
@@ -954,22 +1155,21 @@ extension Engine {
             // has runway, wait for the labels and map again (silent deck), so
             // the first move is planned from the incoming song's structure.
             let mapWait = ContinuousClock.now
-            var lastReport = -10.0
+            var lastReport = -10.0, tries = 0
             while maps[deck].isEmpty, seconds(since: mapWait) < 25, preparationTimeAvailable() > 40 {
                 try await link.wait(seconds(since: started) < 15 ? 0.25 : 0.75)
                 try await checkLive(live)
                 refresh()
                 let waited = seconds(since: mapWait)
-                // Some songs get a label but never a bar count. Set 12 spent
-                // 25 s on each of them; djay's counts otherwise follow within 3 s.
-                let labelled = decks[deck].bpm != nil && !decks[deck].section.isEmpty && decks[deck].sectionBars == nil
-                if labelled, waited > 9, preparationTimeAvailable() > 60, attempted.count < 4 { break }
+                // djay names this song's sections, but no jump could be proven.
+                if tries >= 3, preparationTimeAvailable() > 60, attempted.count < 4 { break }
                 if waited - lastReport >= 6 {
                     lastReport = waited
                     let d = decks[deck]
                     note("Deck \(deck + 1) waiting for djay · BPM \(d.bpm == nil ? "no" : "yes") · label \(d.section.isEmpty ? "none" : d.section) \(d.sectionBars.map(String.init) ?? "–") · clock \(d.remaining == nil ? "no" : "yes") · at \(Int(d.elapsed ?? -1)) s")
                 }
-                if decks[deck].sectionBars != nil || decks[deck].section.lowercased() == "trim" {
+                if decks[deck].sectionName != nil {
+                    tries += 1
                     try await mapForSet(deck, budget: min(35, preparationTimeAvailable() - 30))
                 }
             }
@@ -1064,11 +1264,11 @@ extension Engine {
         recentArtists = [artistsOf(first.artist)]
         flowState.playedTitles = [normalized(first.title)]
         var openingPair: TrackRow?
-        if adoption == nil, seconds(since: started) < 9.1 {
+        if adoption == nil, seconds(since: started) < 10.6 {
             // One masked load only. Reuse the measured pair after Play. Do
             // not open FX while joining a live set or waiting for a stream.
             openingPair = try await pausedCandidate(eligible, used: &used, limit: 1,
-                deadline: started.advanced(by: .seconds(11.3)), progress: 1 / Double(estimate))
+                deadline: started.advanced(by: .seconds(12.8)), progress: 1 / Double(estimate))
         }
         try await prepareTempoSession()
         await quantizeOn()
@@ -1080,15 +1280,7 @@ extension Engine {
             } else if options.fx {
                 evidence?.feature("fxtab", 0, "skipped · no verified parked pair within startup budget")
             }
-            // Use a bounded prefix if analysis is ready. If it isn't, start
-            // playback and map labels passively from the first downbeat.
-            if openingPair == nil, decks[live].bpm != nil {
-                try await mapForSet(live, budget: min(3.5, 11 - seconds(since: started)))
-            }
-            try await cueFirstBeat(live)
-            try requirePausedDecks()
-            try await jump(to: live)
-            try await play(live)
+            try await playOpening(live)
         }
         var liveFrom = ContinuousClock.now
         let startup = seconds(since: started)
@@ -1219,6 +1411,27 @@ extension Engine {
         if options.pauseAtEnd { try requirePausedDecks() }
         evidence?.completed = true
         say("Set complete · \(mix.handoffs) transitions. " + (options.pauseAtEnd ? "Both decks paused." : "The last song keeps playing."))
+    }
+
+    /// Map, cue and start the opening song. A slow song can arrive on the
+    /// other deck, and start by itself, at any point until Play. The
+    /// crossfader mutes it, so pause it and carry on.
+    private func playOpening(_ live: Int) async throws {
+        var mapped = false
+        try await settling {
+            try yieldToLateSong()
+            // The first mix can only aim at a drop if the song is mapped.
+            // If djay isn't ready, follow its labels from the first downbeat.
+            if !mapped, decks[live].bpm != nil {
+                mapped = true
+                try await mapForSet(live, budget: min(3.5, 13.4 - seconds(since: started)))
+            }
+            try await cueFirstBeat(live)
+            try requirePausedDecks()
+            try await jump(to: live)
+            try yieldToLateSong()
+            try await play(live)
+        }
     }
 
     // Only automated checks pause their own final track. Never touch a
@@ -1365,8 +1578,12 @@ extension Engine {
             }
             guard let candidate = chosen, fitsRunway(candidate, live: live) else { break }
             do {
-                if let entry = candidate.entry { try await cueSection(into, entry) }
-                else { try await cueFirstBeat(into) }
+                try await settling {
+                    if let entry = candidate.entry { try await cueSection(into, entry) }
+                    else { try await cueFirstBeat(into) }
+                }
+                // Cued and still. From here on its Play button is Relay's.
+                if flowState.pendingStream == into { flowState.pendingStream = nil }
                 prepared = candidate
                 break
             } catch let mismatch as CueMismatch {
@@ -1398,7 +1615,7 @@ extension Engine {
         } else {
             // The old plan cannot fit. Preserve a confirmed cue, never rush
             // its negative-beat steps or fall back to an unplanned hard cut.
-            if prepared == nil { try await cueFirstBeat(into) }
+            if prepared == nil { try await settling { try await cueFirstBeat(into) } }
             try await checkLive(live)
             refresh()
             var urgent = try fixedPlan("emergency", out: live, outgoing: outgoing, incoming: incoming, index: index)
@@ -1453,6 +1670,8 @@ struct FlowState {
     var observeDeck: Int?
     var observedIndex: Int?
     var lastBars: Int?
+    var observedReading: (label: String, left: Int)?
+    var observedLength: (index: Int, bars: Int)?
     var observedBoundary = [0.0, 0.0]
     var loadedTitles: [String?] = [nil, nil]
     var loadingTitle: String?
@@ -1481,7 +1700,16 @@ struct FlowState {
 
 /// Pure decisions shared by the runner and its offline simulations.
 enum FlowPolicy {
-    enum Opening: Equatable { case paused, adopt(Int), refuse }
+    enum Opening: Equatable {
+        case paused
+        /// Join the one song that is heard.
+        case adopt(Int)
+        /// One song plays, with the crossfader not fully on its side.
+        case ease(Int)
+        /// A deck plays that the crossfader fully mutes. Pause it, then look again.
+        case quiet(Int)
+        case refuse
+    }
 
     /// The section a song is in `offset` bars after `entry` starts, or nil past the map.
     static func landing(_ map: [SongSection], entry: Int, offset: Int) -> Int? {
@@ -1521,9 +1749,11 @@ enum FlowPolicy {
         guard playing.count == 2, playing.allSatisfy({ $0 != nil }) else { return .refuse }
         if playing == [false, false] { return .paused }
         guard allowAdoption, let position = fader, (0...1).contains(position) else { return .refuse }
-        if playing == [true, false], position <= 0.005 { return .adopt(0) }
-        if playing == [false, true], position >= 0.995 { return .adopt(1) }
-        return .refuse
+        let muted = position <= 0.005 ? 1 : position >= 0.995 ? 0 : nil
+        if let muted, playing[muted] == true { return .quiet(muted) }
+        if playing == [true, true] { return .refuse }           // both are heard
+        let live = playing[0] == true ? 0 : 1
+        return muted == nil ? .ease(live) : .adopt(live)
     }
 
     static func settlingTitle(_ current: String, requested: String, previous: String) -> Bool {

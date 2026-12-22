@@ -201,10 +201,13 @@ extension Engine {
             }
             if position != nil, !r.title.isEmpty, r.playKnown, r.playing, let value = r.remaining, value > 0 {
                 let other = 1 - live
-                if flowState.hasControl, flowState.loadingTitle == nil, flowState.pendingStream != other {
-                    let otherTitle = djay.value(djay.deckName("Title", other)) ?? ""
-                    guard djay.toggleState("Play / Pause", other) == false,
-                          normalized(otherTitle) == flowState.loadedTitles[other] else {
+                if flowState.hasControl, flowState.loadingTitle == nil {
+                    let title = normalized(djay.value(djay.deckName("Title", other)) ?? "")
+                    let still = djay.toggleState("Play / Pause", other) == false
+                    // A song that Relay asked for may still arrive and start.
+                    let late = flowState.pendingStream == other && (title == flowState.pendingTitle ||
+                        still && FlowPolicy.settlingTitle(title, requested: flowState.pendingTitle, previous: flowState.previousTitle))
+                    guard still && title == flowState.loadedTitles[other] || late else {
                         flowState.hasControl = false
                         throw BridgeIssue("The parked deck changed. Control released.")
                     }
@@ -239,7 +242,14 @@ extension Engine {
         for attempt in 0...2 {
             // A retry starts from a fresh sample and waits a full display redraw,
             // so one transient reading can't fail every attempt.
-            if attempt > 0 { before = [djay.read(0), djay.read(1)] }
+            if attempt > 0 {
+                if let late = flowState.pendingStream, isLateSong(late, djay.read(late)) {
+                    // checkLive has just seen the opener play. Settle around it.
+                    flowState.live = live
+                    try await settleSilentDeck(late)
+                }
+                before = [djay.read(0), djay.read(1)]
+            }
             try await idle(1.25)
             if let live { try await checkLive(live) }
             let after = [djay.read(0), djay.read(1)]

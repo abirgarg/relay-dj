@@ -19,7 +19,9 @@ test("Swift cue replay verifies masked seeks, changed analysis, stale jumps, sho
         "import Foundation",
         part("DjayControls", "struct SongSection", "struct TrackRow"),
         part("AX", "struct BridgeIssue", "// The one external"),
-        part("Aspects/Structure", "import CryptoKit", "    /// The mapped section") + "}",
+        part("Aspects/Structure", "import CryptoKit", "    /// The mapped section a deck is in") + "}",
+        read("AnalysisCache").slice(read("AnalysisCache").indexOf("struct SectionStore")),
+        '#sourceLocation(file: "CueReplay.swift", line: 1)',
         fs.readFileSync(path.join(__dirname, "CueReplay.swift"), "utf8")
     ].join("\n");
     const cache = process.env.SWIFT_MODULECACHE_PATH || path.join(os.tmpdir(), "relay-flow-swift-modules");

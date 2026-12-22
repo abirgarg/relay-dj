@@ -99,7 +99,11 @@ enum RuntimeRunner {
         r.sectionBars = 6
         engine.observeLiveSection(0, reading: r)
         precondition(engine.maps[0].count == 1)
+        // djay redraws the name and the count separately. One odd reading
+        // changes nothing; two that agree do.
         r.sectionBars = 16
+        engine.observeLiveSection(0, reading: r)
+        precondition(engine.maps[0].count == 1)
         engine.observeLiveSection(0, reading: r)
         precondition(engine.maps[0].count == 2 && engine.maps[0].last?.bars == 16)
         // Scanned before djay's labels: a plain phrase takes the live label.
@@ -108,6 +112,8 @@ enum RuntimeRunner {
         engine.flowState.lastBars = 1
         r.section = "Drop"
         r.sectionBars = 16
+        engine.observeLiveSection(0, reading: r)
+        precondition(engine.flowState.observedIndex == 0)
         engine.observeLiveSection(0, reading: r)
         precondition(engine.flowState.observedIndex == 1)
         precondition(engine.maps[0] == [SongSection(name: "Intro", bars: 8), SongSection(name: "Drop", bars: 16)])

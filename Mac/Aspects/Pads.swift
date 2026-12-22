@@ -236,10 +236,9 @@ extension Engine {
     func tidyPads(_ deck: Int) async { await recoverPads(deck) }
     func cleanUpPads() async { for d in 0...1 { await recoverPads(d) } }
 
+    /// By name and clock. A parked deck's bar count can be another section's.
     private func atPadEntry(_ deck: Int, _ index: Int, _ r: DeckReading) -> Bool {
-        guard maps[deck].indices.contains(index), r.elapsed != nil, r.sectionBars == maps[deck][index].bars,
-              r.section == maps[deck][index].name, maps[deck][index].bars > 0 else { return false }
-        return locate(deck, r) == index
+        r.elapsed != nil && parkedAt(deck, index, r)
     }
 
     /// A beat-one cut has no spare second for the display clock to change.
@@ -266,25 +265,22 @@ extension Engine {
         let sent = ContinuousClock.now
         let current = djay.read(deck)
         let trim = before.section.lowercased() == "trim"
-        guard let start = before.elapsed, let bpm = before.bpm, let bars = before.sectionBars,
-              (bars > 0 || trim), samePadSource(before, current), current.elapsed == start,
-              current.section == before.section, current.sectionBars == before.sectionBars,
+        guard let start = before.elapsed, before.sectionName != nil, samePadSource(before, current), current.elapsed == start,
+              current.section == before.section,
               djay.value(djay.deckName("Beat Jump Forward", deck)) == "Phrase",
               padMasked(deck, current), budget - seconds(since: sent) > 0.45 else { throw BridgeIssue("Pad jump requires an idle, masked deck in Phrase mode.") }
         try link.press(.beatJump(deck, forward: true))
         onSent()
-        let expected = Double(bars) * 240 / bpm
         var previous: DeckReading?
         while seconds(since: sent) < budget - 0.10 {
             try await link.wait(0.045)
             try automationTick()
             let r = djay.read(deck)
             guard padMasked(deck, r), samePadSource(before, r) else { throw BridgeIssue("Lost the silent deck during a pad jump.") }
-            guard let clock = r.elapsed, clock > start, (r.remaining ?? 0) > 0,
-                  !r.section.isEmpty, r.section.lowercased() != "trim", (r.sectionBars ?? 0) > 0,
-                  trim ? clock <= 6 : abs(clock - start - expected) <= max(1.5, expected * 0.025),
+            guard let clock = r.elapsed, clock > start || (trim && clock == start), (r.remaining ?? 0) > 0,
+                  !r.section.isEmpty, r.section.lowercased() != "trim",
                   entry.map({ atPadEntry(deck, $0, r) }) ?? true else { previous = nil; continue }
-            if let previous, previous.elapsed == r.elapsed, previous.section == r.section, previous.sectionBars == r.sectionBars {
+            if let previous, previous.elapsed == r.elapsed, previous.section == r.section {
                 evidence?.feature("padJump", deck, "phrase landing verified")
                 return
             }
@@ -422,7 +418,7 @@ extension Engine {
             return
         }
         let before = djay.read(d)
-        guard before.elapsed == 0, StructureState.Track(before) != nil, before.sectionBars != nil, !before.section.isEmpty,
+        guard before.elapsed == 0, StructureState.Track(before) != nil, !before.section.isEmpty,
               djay.value(djay.deckName("Beat Jump Forward", d)) == "Phrase" else {
             evidence?.feature("padJump", d, "skipped · need Phrase mode at track start")
             return
@@ -445,7 +441,7 @@ extension Engine {
                 try await link.wait(0.05)
                 let restored = djay.read(d)
                 guard padMasked(d, restored), samePadSource(before, restored) else { throw BridgeIssue("Lost the masked deck during the pad check.") }
-                let atStart = restored.elapsed == 0 && restored.section == before.section && restored.sectionBars == before.sectionBars
+                let atStart = restored.elapsed == 0 && restored.section == before.section
                 if seenStart && atStart {
                     guard !failed else { throw BridgeIssue("Phrase jump unconfirmed. Deck returned to the beginning.") }
                     evidence?.feature("padJump", d, "restored")

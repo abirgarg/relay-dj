@@ -107,8 +107,11 @@ test("loading only targets a paused, silent deck and parks it at the start", () 
     const load = engine.split(/\n    (?:private )?func load\(/)[1].split(/\n    (?:private )?func |\n    \/\/ MARK/)[0];
     a.match(load, /guard !playing\(deck\) else/);
     a.match(load, /Relay won't load it/);
-    a.match(load, /"Go to Beginning"/);
-    a.match(load, /if playing\(deck\) \{\s*autoPlayed = true\s*try await pause\(deck\)/);
+    a.match(load, /try await parkLoaded\(deck, want: want[^\n]+\n    \}\n/);
+    // Only a muted deck that shows the requested song is paused and rewound.
+    const park = engine.split(/\n    private func parkLoaded\(/)[1].split(/\n    (?:private )?func |\n    \/\/ MARK/)[0];
+    a.match(park, /if playing\(deck\) \{\s*autoPlayed = true\s*try await pause\(deck\)/);
+    a.match(park, /normalized\(now\.title\) == want, let p = faderToward\(deck\), p <= 0\.005 else \{\s*throw[^\n]+\s*\}[\s\S]*?if now\.playing \{ return false \}\s*try djay\.menu\(\["Deck \\\(deck \+ 1\)", "Go to Beginning"\]\)/);
 });
 
 test("log lines never carry song titles into reports", () => {

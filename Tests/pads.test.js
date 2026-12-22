@@ -237,6 +237,7 @@ struct DeckReading {
     var sectionBars: Int? = 8
     var bpm: Double? = 120, volume: Double? = 1
     var remaining: Double? { guard let elapsed, let duration else { return nil }; return duration - elapsed }
+    var sectionName: String? { section.isEmpty ? nil : section }
 }
 struct StructureState {
     struct Track: Equatable {
@@ -295,6 +296,10 @@ func axText(_ e: AXUIElement, _ key: String) -> String { fatalError("unexpected 
     }
     func locate(_ d: Int, _ r: DeckReading) -> Int? { maps[d].firstIndex { $0.name == r.section } }
     func startBar(_ d: Int, _ i: Int) -> Double? { Double(i*8) }
+    // 120 BPM: a bar lasts two seconds. Production compares name and clock.
+    func parkedAt(_ d: Int, _ i: Int, _ r: DeckReading) -> Bool {
+        maps[d].indices.contains(i) && maps[d][i].name == r.section && abs((r.elapsed ?? -9) - Double(i*16)) <= 1
+    }
     func automationTick() throws { ticks += 1 }
     func roll(_ d: Int, size: Int, seconds: Double) async throws {
         precondition([3,4].contains(size))

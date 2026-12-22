@@ -53,3 +53,51 @@ struct AnalysisCache {
         if let data = try? JSONEncoder().encode(entries) { try? data.write(to: url, options: .atomic) }
     }
 }
+
+/// Whole section maps that Relay measured on a silent deck, kept between sets
+/// so that a known song starts with its structure ready. Keys are hashes of
+/// the song (StructureState.Track.key): only section names and times are
+/// written. A stored map is used only after the loaded song shows the same
+/// opening, and every section Relay cues to is still checked against djay.
+struct SectionStore: Codable {
+    private struct Map: Codable {
+        var names: [String]
+        var bars: [Int]
+        var starts: [Double]
+    }
+    /// A new djay may analyse songs differently, so its version is part of the file.
+    private var djay: String
+    private var maps: [String: Map]
+    private static let limit = 3000
+
+    private static var url: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Relay Decks", isDirectory: true)
+            .appendingPathComponent("section-maps.json")
+    }
+
+    static func load(djay version: String, from file: URL? = url) -> [String: StructureState.Entry] {
+        guard !version.isEmpty, let file, let data = try? Data(contentsOf: file),
+              let store = try? JSONDecoder().decode(SectionStore.self, from: data), store.djay == version else { return [:] }
+        return store.maps.compactMapValues { map in
+            guard map.names.count == map.bars.count, map.names.count == map.starts.count, map.names.count > 1,
+                  map.bars.allSatisfy({ (0...4000).contains($0) }), map.starts.allSatisfy(\.isFinite),
+                  zip(map.starts, map.starts.dropFirst()).allSatisfy({ $0 >= $1 }) else { return nil }
+            return StructureState.Entry(sections: zip(map.names, map.bars).map { SongSection(name: $0, bars: $1) },
+                                        complete: true, starts: map.starts)
+        }
+    }
+
+    static func save(_ cache: [String: StructureState.Entry], djay version: String, to file: URL? = url) {
+        guard !version.isEmpty, let file else { return }
+        let whole = cache.filter { entry in
+            entry.value.complete && entry.value.sections.contains { !["phrase", "trim"].contains($0.name.lowercased()) }
+        }
+        let maps = Dictionary(uniqueKeysWithValues: whole.prefix(limit).map { key, entry in
+            (key, Map(names: entry.sections.map(\.name), bars: entry.sections.map(\.bars), starts: entry.starts))
+        })
+        guard let data = try? JSONEncoder().encode(SectionStore(djay: version, maps: maps)) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+}

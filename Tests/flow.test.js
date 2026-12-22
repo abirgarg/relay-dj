@@ -27,16 +27,24 @@ test("offline Swift simulation of starts, stop signals, tempo edges and phrase r
         for allow in [true, false] {
             precondition(FlowPolicy.start(playing: [false, false], fader: 0.5, allowAdoption: allow) == .paused)
             for fader in [0.0, 0.5, 1.0] {
-                precondition(FlowPolicy.start(playing: [true, true], fader: fader, allowAdoption: allow) == .refuse)
-                precondition(FlowPolicy.start(playing: [true, nil], fader: fader, allowAdoption: allow) == .refuse)
-                precondition(FlowPolicy.start(playing: [nil, false], fader: fader, allowAdoption: allow) == .refuse)
-                let left = FlowPolicy.start(playing: [true, false], fader: fader, allowAdoption: allow)
-                let right = FlowPolicy.start(playing: [false, true], fader: fader, allowAdoption: allow)
-                precondition(left == (allow && fader == 0 ? .adopt(0) : .refuse))
-                precondition(right == (allow && fader == 1 ? .adopt(1) : .refuse))
+                func start(_ playing: [Bool?]) -> FlowPolicy.Opening {
+                    FlowPolicy.start(playing: playing, fader: fader, allowAdoption: allow)
+                }
+                // An unread Play button, or a check: never touch a playing deck.
+                precondition(start([true, nil]) == .refuse && start([nil, false]) == .refuse)
+                guard allow else {
+                    precondition([[true, true], [true, false], [false, true]].allSatisfy { start($0) == .refuse })
+                    continue
+                }
+                // The heard song is joined, a muted one parked, and two heard songs are the owner's to sort out.
+                precondition(start([true, true]) == (fader == 0 ? .quiet(1) : fader == 1 ? .quiet(0) : .refuse))
+                precondition(start([true, false]) == (fader == 0 ? .adopt(0) : fader == 1 ? .quiet(0) : .ease(0)))
+                precondition(start([false, true]) == (fader == 1 ? .adopt(1) : fader == 0 ? .quiet(1) : .ease(1)))
             }
         }
-        precondition(FlowPolicy.start(playing: [true, false], fader: nil, allowAdoption: true) == .refuse)
+        for fader in [nil, -0.1, 1.1, Double.nan] {
+            precondition(FlowPolicy.start(playing: [true, false], fader: fader, allowAdoption: true) == .refuse)
+        }
         for title in ["", "old", "request"] {
             precondition(FlowPolicy.settlingTitle(title, requested: "request", previous: "old"))
         }
@@ -223,25 +231,33 @@ test("beat jump size: set to Phrase after the idle check, read back every press,
 
 test("a timed-out stream is settled and skipped; only that deck's late stream is tolerated", () => {
     const load = flow.split("func load(")[1].split("func tryLoad(")[0];
-    assert.match(load, /if flowState\.pendingStream == deck, target\.playKnown, !target\.playing,\s+normalized\(target\.title\) == flowState\.pendingTitle \{ throw DeckSettling\(\) \}/);
+    // How these behave together is replayed in start.test.js.
+    const late = flow.split("func isLateSong(")[1].split("func load(")[0];
+    for (const s of ["pendingStream == deck", "flowState.live != deck", "== flowState.pendingTitle", "<= 0.005"]) assert.ok(late.includes(s), s);
+    assert.match(load, /if target\.playKnown, isLateSong\(deck, target\) \{ throw DeckSettling\(\) \}\s+flowState\.hasControl = false/);
     // The live (source) deck changing always releases.
     assert.match(load, /source\.playKnown, source\.playing == before\[other\]\.playing[\s\S]*?flowState\.hasControl = false/);
     const tryLoad = flow.split("func tryLoad(")[1].split("func settleSilentDeck(")[0];
     assert.match(tryLoad, /flowState\.pendingStream = deck/);
     assert.match(tryLoad, /catch is DeckSettling/);
-    assert.match(tryLoad, /try await settleSilentDeck\(deck\)\s*setDeckState[\s\S]*return false/);
+    // A slow song counts as loaded only if djay didn't refuse it and it is really there.
+    assert.match(tryLoad, /try await settleSilentDeck\(deck\)\s+if slow, link\.loadAlerts == alerts, flowState\.loadedTitles\[deck\] == want/);
+    assert.match(tryLoad, /flowState\.loadSkips \+= 1\s+setDeckState[^\n]+\s+return false/);
     const settle = flow.split("func settleSilentDeck(")[1].split("// MARK: beat jump size")[0];
-    assert.match(settle, /seconds\(since: began\) < 4, still < 3/, "bounded");
+    assert.match(settle, /still = 0, limit = 4\.0[\s\S]*while seconds\(since: began\) < limit, still < 3/, "bounded");
+    assert.match(settle, /limit = min\(8, /);
     assert.match(settle, /muted <= 0\.005 else \{\s*flowState\.hasControl = false/);
     assert.match(settle, /guard flowState\.pendingStream == deck else \{\s*flowState\.hasControl = false/);
     assert.match(settle, /guard !r\.playing, djay\.sourceIsAppleMusic/);
     assert.match(settle, /guard still >= 3, let last else/);
-    assert.doesNotMatch(settle, /try await pause\(/);
+    // The only Pause is for Relay's own late song. Any other playback releases.
+    assert.equal((settle.match(/try await pause\(/g) || []).length, 1);
+    assert.match(settle, /if r\.playing, isLateSong\(deck, r\) \{[\s\S]*?try await pause\(deck\)/);
     assert.match(settle, /try await checkLive\(live\)/);
     // A refused song takes the same path. It is checked after every wait.
     assert.match(load, /guard link\.loadAlerts != alerts else \{ return \}[\s\S]*?throw StreamUnavailable\(\)/);
     assert.equal((load.match(/try checkAccepted\(\)/g) || []).length, 3);
-    assert.match(load, /loadedTitles\[deck\] = want\s*link\.songLoaded\(\)/);
+    assert.match(load, /private func parkLoaded\([\s\S]*loadedTitles\[deck\] = want\s*link\.songLoaded\(\)/);
     assert.match(flow, /if flowState\.pendingStream == deck \{ flowState\.pendingStream = nil \}/);
 });
 

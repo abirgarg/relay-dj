@@ -31,6 +31,9 @@ final class DjayLink {
     private(set) var loadAlertsInARow = 0
     func songLoaded() { loadAlertsInARow = 0 }
     private(set) var cancelled = false
+    private(set) lazy var djayVersion = app.bundleURL.flatMap {
+        Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    } ?? ""
     /// Mixing while djay sits behind other apps: djay isn't brought forward
     /// and needn't be in front. Every other check still applies.
     let background: Bool

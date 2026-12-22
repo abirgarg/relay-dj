@@ -292,7 +292,7 @@ struct Home: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Get djay ready").font(.title3.bold())
                     Text("1  Open djay in Two Decks with Apple Music → Playlists showing.")
-                    Text("2  Pause both decks or leave one playing with the crossfader fully on its side.")
+                    Text("2  Pause both decks, or leave one song playing for Relay to continue.")
                     Text("3  Click Read djay, then choose a playlist to start the set.")
                 }.foregroundStyle(.secondary)
             } else {
