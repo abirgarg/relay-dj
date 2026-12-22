@@ -276,7 +276,8 @@ test("unknown style names fall back to mainstage, native leaves it to djay", () 
 test("pacing per style: hard techno 60–120 s, festival fast, hypnotic long", () => {
     a.ok(P.trackShare(600, 5, 240, "festival") <= 110);
     a.ok(P.trackShare(600, 5, 240, "edit") <= 95);
-    a.ok(P.trackShare(1800, 6, 400, "hypnotic") >= 150);
+    a.ok(P.trackShare(1800, 6, 400, "hypnotic") > P.trackShare(1800, 6, 400, "techno") + 30);
+    a.ok(P.trackShare(1800, 6, 400, "hypnotic") <= 125);     // the owner: songs play too long
     for (const n of [3, 10, 30]) {
         const t = P.trackShare(1800, n, 400, "techno");
         a.ok(t >= 60 && t <= 120, "techno " + t);

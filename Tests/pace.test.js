@@ -52,7 +52,7 @@ test("the next turn changes length with musical context; only the long styles pa
         const time = (style,i,prev) => P.turnSeconds(1800,18,305,style,bpm,i,0.78,"peak",prev);
         for (const style of ["mainstage","auto","techno","festival","edit","latin","cut","hypnotic"]) {
             const first = time(style,1,[]), afterDrop = time(style,3,["dropSwap"]), push = time(style,3,["layerBlend"]);
-            a.ok(first <= (style==="hypnotic" ? 125 : 70));
+            a.ok(first <= (style==="hypnotic" ? 105 : 70));
             // The long styles give a big moment room; the others answer it.
             const roomy = ["techno","latin","hypnotic"].includes(style);
             a.ok((roomy ? afterDrop > push : afterDrop === push) && push >= 30, [style,bpm,push,afterDrop].join(" "));

@@ -5,6 +5,7 @@ Relay is a free, local automatic DJ for djay Pro on macOS. It reads an Apple Mus
 - fast loops (1, 1/2, 1/4 beat) that build into a drop and let go on it, never at a song's end
 - echo, flanger and gate from djay's FX tab, in the mixes and between them
 - layered drum, filter and hypnotic blends with a bass swap on the 1
+- an opening in the build before the first drop, then a new song about every minute (Hypnotic stays longer)
 
 Every move is timed on a bar grid and lands on a section boundary of the playing song. If a mix fails, one song plays on, both decks' settings go back and Relay tries again.
 

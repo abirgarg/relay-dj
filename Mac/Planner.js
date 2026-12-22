@@ -152,7 +152,7 @@ const STYLES = {
     techno: { name: "Hard techno", leads: [8, 16, 32], rise: [0.58, 0.88], pace: [50, 72], curve: "techno",
         moves: { rollingSwap: 3, percussionTrade: 2.45, pressureSwap: 2.8, drumLayer: 2.6, echoBlend: 2.4, tensionSwitch: 1.8, switchUp: 1.3 },
         fallback: ["rollingSwap", "pressureSwap", "drumLayer", "percussionTrade", "echoBlend"] },
-    hypnotic: { name: "Hypnotic", leads: [32, 64, 16], rise: [0.3, 0.5], pace: [104, 150], curve: "hypnotic",
+    hypnotic: { name: "Hypnotic", leads: [32, 64, 16], rise: [0.3, 0.5], pace: [96, 124], curve: "hypnotic",
         moves: { hypnoticWeave: 3, pulseLayer: 2.6, breathingBlend: 2.8, filterBlend: 2.4, layerBlend: 1.9 },
         fallback: ["hypnoticWeave", "breathingBlend", "pulseLayer", "filterBlend", "layerBlend"] },
     festival: { name: "Festival", leads: [8, 16], rise: [0.56, 0.97], pace: [38, 54], curve: "festival",
@@ -1821,7 +1821,7 @@ function turnSeconds(total, count, duration, style, bpm, index, progress, shape,
     const s = resolveStyle(style), even = trackShare(total, count, duration, s);
     if (!validBpm(bpm) || s === "native") return even;
     const bar = 240 / bpm;
-    const opening = { mainstage: 24, auto: 24, festival: 24, edit: 24, techno: 32, hypnotic: 56, latin: 32, cut: 24 };
+    const opening = { mainstage: 24, auto: 24, festival: 24, edit: 24, techno: 32, hypnotic: 48, latin: 32, cut: 24 };
     const target = Math.round(even / (8 * bar)) * 8;
     const last = MOVES[recent.at(-1)];
     // Only the long styles let a song run on after a big moment. The others
