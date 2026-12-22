@@ -453,6 +453,29 @@ for out in 0...1 {
         precondition(altered && e.keys == [.crossfade(e.side)])
     }
 
+    // djay shows Relay's own Pause before pause() confirms it. A lane still
+    // moving in that gap must not read it as the owner taking over.
+    let gap = Engine(out)
+    var seen = 0
+    gap.afterWait = { e in
+        guard e.pauseAt != nil, !e.decks[e.out].playing, e.movesState.running, e.movesState.outgoingPauseSeconds == nil else { return }
+        seen += 1
+        do { try e.guardMixInput() } catch { fatalError("Relay's own Pause released control") }
+    }
+    try await gap.verify(.ramp)
+    precondition(seen > 0, "The Pause gap was never exercised")
+    // The same reading without a Pause from Relay is a takeover.
+    let taken = Engine(out)
+    taken.afterWait = { e in
+        guard e.movesState.running, e.movesState.incomingMotionSeconds != nil, e.pauseAt == nil else { return }
+        e.decks[e.out].playing = false
+    }
+    do {
+        try await taken.run(.ramp)
+        fatalError("An owner's Pause was accepted")
+    } catch is BridgeIssue {}
+    precondition(!taken.flowState.hasControl && taken.toggles == [1 - out] && taken.evidence!.handoffs.isEmpty)
+
     let delayed = Engine(out)
     delayed.pauseDelay = 10
     do {

@@ -525,7 +525,10 @@ extension Engine {
     func guardMixInput() throws {
         guard movesState.running, let out = movesState.out, let djay else { return }
         let into = 1 - out
-        guard ownsPair(), djay.toggleState("Play / Pause", out) == (movesState.outgoingPauseSeconds == nil),
+        // djay shows our own Pause a moment before pause() confirms it. Until
+        // then either state is ours; a Pause that Relay never sent is not.
+        guard ownsPair(), let source = djay.toggleState("Play / Pause", out),
+              source == (movesState.outgoingPauseSeconds == nil) || flowState.pausePending.contains(out),
               let playing = djay.toggleState("Play / Pause", into),
               movesState.startedIncoming ? (playing || movesState.incomingStartSeconds == nil) : !playing else {
             flowState.hasControl = false

@@ -59,6 +59,35 @@ test("every move is prep → layer → swap → exit on phrase lines", () => {
     }
 });
 
+// Crossfader (constant power) and channel faders only: the level each song has
+// left at a beat, in dB. EQ and the songs themselves come on top.
+function levels(p, beat) {
+    const lanes = { xf: 0, in: 1, out: 1 };
+    const play = p.steps.find(s => s.do === "play").beat;
+    for (const s of p.steps.slice().sort((x, y) => x.beat - y.beat)) {
+        if (s.beat > beat) break;
+        const lane = s.do.startsWith("xf.") ? "xf" : s.arg?.lane === "volume" ? s.deck : null;
+        const to = s.do === "xf.slam" ? 1 : s.do === "fader.restore" ? 1 : s.arg?.to;
+        if (!lane || !Number.isFinite(to)) continue;
+        const part = s.arg?.beats ? Math.min(1, (beat - s.beat) / s.arg.beats) : 1;
+        lanes[lane] += (to - lanes[lane]) * part;
+    }
+    const db = x => 20 * Math.log10(Math.max(x, 1e-4)), angle = lanes.xf * Math.PI / 2;
+    return { out: db(Math.cos(angle) * lanes.out), in: beat < play ? -80 : db(Math.sin(angle) * lanes.in) };
+}
+
+test("a layered blend has no hole: the new song is on top right after the 1", () => {
+    // Set 11 measured 5–7 LU less here with the crossfader left at centre.
+    for (const id of ["layerBlend", "filterBlend", "rollingSwap", "pressureSwap", "drumLayer", "echoBlend", "drumAnswer", "percussionTrade"]) {
+        const p = force(id);
+        for (let beat = p.steps.find(s => s.do === "play").beat; beat < 0; beat++)
+            a.ok(levels(p, beat).out >= -3.1, `${id} thins the old song at ${beat}: ${levels(p, beat).out}`);
+        for (let beat = 4; beat <= 32; beat++)
+            a.ok(levels(p, beat).in >= -1, `${id} holds the new song back at ${beat}: ${levels(p, beat).in}`);
+        a.ok(levels(p, 8).out >= -12, `${id} keeps the old song as texture`);
+    }
+});
+
 test("each move turns off any optional control without leaving a hole", () => {
     const optional = ["eq", "filter", "loops", "rolls", "fx", "echo", "flanger", "gate", "volume", "gain", "xfCurve", "sync",
         "songFXEcho", "songFXGate", "songFXReverb", "quantize"];

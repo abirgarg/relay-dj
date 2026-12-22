@@ -605,6 +605,13 @@ const trade = (m, bands, at, beats) => m.bass === "eq" ? tech().eq.trade({ at, b
 const outFilter = m => m.caps.filter === true && m.bass !== "filter";
 const inFilter = m => m.caps.filter === true && m.bass !== "filter";
 const blendIn = (m, beats, to = 0.5) => tech().crossfader.blendIn({ at: m.P, beats, to });
+// Below centre the outgoing song keeps its weight until the swap.
+const LAYER = 0.42;
+// The new song lands on the 1. Leaving the crossfader at centre after the
+// bass swap keeps both songs 3 dB down, which measured as a 5–7 LU hole on
+// the drop. The old song stays under it as texture until the exit.
+const pushOn1 = () => tech().crossfader.ramp({ at: 0, beats: 4, to: 0.75, curve: "easeOut" })
+    .map(s => ({ ...s, label: "Push on the 1" }));
 const exitRamp = (from, to, curve = "sCurve") => tech().crossfader.ramp({ at: from, beats: to - from, to: 1, curve });
 // An echo on the outgoing deck: the Song FX tab when a free Echo was
 // verified, otherwise the deck FX echo, otherwise nothing.
@@ -643,24 +650,24 @@ const BUILD = {
     // outgoing thins out and leaves on the next phrase.
     layerBlend(m) {
         const t = tech(), pause = 33, s = [];
-        s.push(...setupSteps(m, { pause }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
-        s.push(...blendIn(m, Math.min(16, m.B / 2)));
+        s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
+        s.push(...blendIn(m, Math.min(16, m.B / 2), LAYER));
         s.push(...trade(m, ["mid"], -Math.max(16, m.B / 4), Math.max(8, m.B / 8)));
         s.push(...bassSwap(m, "snap"));
         if (m.bass === "eq") s.push(...t.eq.sweep({ at: 4, deck: "out", band: "high", to: "duck", beats: 8, curve: "sCurve" }));
         if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 32, beats: 16, to: 0.65 }));
-        s.push(...exitRamp(16, 32), pauseStep(pause));
+        s.push(...pushOn1(), ...exitRamp(16, 32), pauseStep(pause));
         return s;
     },
     // Incoming opens out of a low-pass while the outgoing high-passes away.
     filterBlend(m) {
         const t = tech(), pause = 33, s = [];
-        s.push(...setupSteps(m, { pause }), ...bassPrep(m, { mid: "duck" }));
+        s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "duck" }));
         if (inFilter(m)) s.push(...t.knobs.lpfIn({ at: m.P + m.B / 2, beats: m.B / 2, from: 0.3 }));
-        s.push(playStep(m.P), ...blendIn(m, 8));
+        s.push(playStep(m.P), ...blendIn(m, 8, LAYER));
         s.push(...trade(m, ["mid"], -16, 8));
         if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 0, beats: 16, to: 0.65 }));
-        s.push(...bassSwap(m, "snap"), ...exitRamp(8, 32), pauseStep(pause));
+        s.push(...bassSwap(m, "snap"), ...pushOn1(), ...exitRamp(8, 32), pauseStep(pause));
         return s;
     },
     // Hard techno: drums in fast, highs then mids change hands, a roll on the
@@ -670,14 +677,14 @@ const BUILD = {
         const echo = echoAccent(m, 16);
         const pause = 33;
         const roll = fill(m, 0, "loop");
-        s.push(...setupSteps(m, { pause, outFader: !roll.length }), ...bassPrep(m, { mid: "deep", high: "duck" }), playStep(m.P));
-        s.push(...blendIn(m, 4));
+        s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep", high: "duck" }), playStep(m.P));
+        s.push(...blendIn(m, 4, LAYER));
         if (m.bass === "eq") s.push(...trade(m, ["high"], m.P + (m.L === 8 ? 8 : 16), m.L === 8 ? 4 : 16));
         s.push(...trade(m, ["mid"], -16, 8));
         s.push(...roll, ...bassSwap(m, "snap"));
         if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 16, beats: 12, to: 0.7 }));
         if (echo) s.push(...echo.steps);
-        s.push(...exitRamp(16, 32), pauseStep(pause));
+        s.push(...pushOn1(), ...exitRamp(16, 32), pauseStep(pause));
         return s;
     },
     // A high-pass squeeze on the outgoing, crossfader chops on the incoming
@@ -685,22 +692,22 @@ const BUILD = {
     pressureSwap(m) {
         const t = tech(), pause = 33, s = [];
         const chops = t.crossfader.stabFeasible(m.bpm, 0.5) ? t.crossfader.stabs({ at: -8, beats: 4, every: 0.5, gate: "in", bpm: m.bpm }) : [];
-        s.push(...setupSteps(m, { pause, outFader: !chops.length }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
+        s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
         s.push(...blendIn(m, 8), ...trade(m, ["mid"], m.P + (m.L === 8 ? 8 : 16), m.L === 8 ? 8 : 16));
         if (outFilter(m)) s.push(...t.knobs.filterRise({ at: 0, beats: 16, to: 0.65 }));
-        s.push(...chops, ...bassSwap(m, "snap"), ...exitRamp(16, 32), pauseStep(pause));
+        s.push(...chops, ...bassSwap(m, "snap"), ...pushOn1(), ...exitRamp(16, 32), pauseStep(pause));
         return s;
     },
     // A long drum layer: incoming percussion only, mids trade a phrase
     // early, the outgoing highs dim and the bass rolls over on the 1.
     drumLayer(m) {
         const t = tech(), pause = 33, s = [];
-        s.push(...setupSteps(m, { pause }), ...bassPrep(m, { mid: "deep" }), playStep(m.P));
-        s.push(...blendIn(m, 16), ...trade(m, ["mid"], -32, 16));
+        s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep" }), playStep(m.P));
+        s.push(...blendIn(m, 16, LAYER), ...trade(m, ["mid"], -32, 16));
         if (m.bass === "eq") s.push(...t.eq.sweep({ at: -16, deck: "out", band: "high", to: "whisper", beats: 8, curve: "sCurve" }));
         s.push(...bassSwap(m, "roll"));
         if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 32, beats: 16, to: 0.65 }));
-        s.push(...exitRamp(8, 32), pauseStep(pause));
+        s.push(...pushOn1(), ...exitRamp(8, 32), pauseStep(pause));
         return s;
     },
     // Layer, swap on the 1, then throw the outgoing into an echo as the
@@ -709,12 +716,12 @@ const BUILD = {
         const t = tech(), s = [];
         const echo = echoAccent(m, 24);
         const pause = 33;
-        s.push(...setupSteps(m, { pause }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
-        s.push(...blendIn(m, 8), ...trade(m, ["mid"], -16, 8), ...bassSwap(m, "snap"));
+        s.push(...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "duck" }), playStep(m.P));
+        s.push(...blendIn(m, 8, LAYER), ...trade(m, ["mid"], -16, 8), ...bassSwap(m, "snap"));
         if (outFilter(m)) s.push(...t.knobs.hpfOut({ at: 24, beats: 16, to: 0.65 }));
         if (echo) s.push(...echo.steps);
         else s.push(...fill(m, 32, "loop"));
-        s.push(...exitRamp(24, 32, "easeIn"), pauseStep(pause));
+        s.push(...pushOn1(), ...exitRamp(24, 32, "easeIn"), pauseStep(pause));
         return s;
     },
     // 32–64 bars: highs trade, then mids, the bass glides over four beats on
@@ -844,14 +851,14 @@ const BUILD = {
     // alternating two-bar swells. No stutter over the syncopation.
     drumAnswer(m) {
         const t = tech(), pause = 33;
-        const s = [...setupSteps(m, { pause }), ...bassPrep(m, { mid: "deep", high: "duck" }),
+        const s = [...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep", high: "duck" }),
             playStep(m.P), ...blendIn(m, 4, 0.38), ...trade(m, ["high"], -24, 4),
             ...t.crossfader.ramp({ at: -16, beats: 4, to: 0.5, curve: "easeOut" }),
             ...trade(m, ["mid"], -8, 4), ...bassSwap(m, "roll")];
         if (inFilter(m)) s.push(...t.knobs.breathe({ at: -16, deck: "in", depth: -0.1, every: 8, beats: 8 }));
         if (outFilter(m)) s.push(...t.knobs.breathe({ at: -8, deck: "out", depth: 0.1, every: 8, beats: 8 }),
             ...t.knobs.hpfOut({ at: 24, beats: 16, to: 0.6 }));
-        s.push(...exitRamp(8, 32), pauseStep(pause));
+        s.push(...pushOn1(), ...exitRamp(8, 32), pauseStep(pause));
         return s;
     },
     // Live edits: tease the new hook, chop it for two beats over the old
@@ -871,12 +878,12 @@ const BUILD = {
     // pocket for the outgoing percussion, then take the old drums away.
     percussionTrade(m) {
         const t = tech(), pause = 33;
-        const s = [...setupSteps(m, { pause }), ...bassPrep(m, { mid: "deep", high: "whisper" }),
+        const s = [...setupSteps(m, { pause, outFader: false }), ...bassPrep(m, { mid: "deep", high: "whisper" }),
             playStep(m.P), ...blendIn(m, 8, 0.44), ...trade(m, ["high"], -24, 4),
             ...trade(m, ["mid"], -8, 4), ...bassSwap(m, "roll")];
         if (outFilter(m)) s.push(...t.knobs.breathe({ at: 4, deck: "out", depth: 0.1, every: 4, beats: 8 }),
             ...t.knobs.hpfOut({ at: 28, beats: 12, to: 0.65 }));
-        s.push(...exitRamp(12, 32), pauseStep(pause));
+        s.push(...pushOn1(), ...exitRamp(12, 32), pauseStep(pause));
         return s;
     },
     // Hypnotic: two swells under a long mid exchange, then the top line

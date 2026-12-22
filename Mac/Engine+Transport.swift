@@ -158,6 +158,9 @@ extension Engine {
             }
             if r.playKnown, !r.playing {
                 flowState.pausePending.remove(deck)
+                if movesState.running, movesState.out == deck, movesState.outgoingPauseSeconds == nil {
+                    movesState.outgoingPauseSeconds = seconds(since: started)
+                }
                 grids[deck] = nil
                 flowState.progress[deck] = PlaybackProgress()
                 setDeckState(deck, "Paused")
