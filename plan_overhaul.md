@@ -8,7 +8,7 @@ A crazy Tomorrowland, hard techno and hypnotic DJ, not a music mixer: much happe
 
 ## Status · 23 Dec
 
-Work is on `relay-dj-overhaul`. `main` is at `9b3453e`.
+Work is on `relay-dj-overhaul`. It was merged into `main` on 23 Dec, after all five styles passed live.
 
 | Step | State | Evidence |
 |---|---|---|
@@ -50,7 +50,7 @@ Work is on `relay-dj-overhaul`. `main` is at `9b3453e`.
 - **Live tests:** run and record whenever ready, without asking. Recordings are temporary files, deleted after the analysis. Wait while the owner plays music in djay.
 - **Tempo:** one lane of ±4 to 6 % per step that rises slowly. Never half-time, never a slow switch.
 - **"Could not load track":** Relay may press OK on that exact alert and load a different song. Any other dialog stops Relay.
-- **Git:** push `relay-dj-overhaul` when the work is done (their go-ahead of 22 Dec). Merging into `main` needs a separate yes. Commits carry only the owner's name. `Checks/` and `Video/` are never committed.
+- **Git:** push `relay-dj-overhaul` when the work is done (their go-ahead of 22 Dec). Merged into `main` on 23 Dec with the owner's yes. Each later merge needs a new one. Commits carry only the owner's name. `Checks/` and `Video/` are never committed.
 
 **Banned in every mix**, each with a unit test (C3)
 - halving a loop below 1 beat at a song's end
